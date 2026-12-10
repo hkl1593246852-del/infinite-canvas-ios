@@ -37,7 +37,6 @@ jobs:
           fi
           xcodebuild -version
           swift --version || true
-          xcodebuild -showsdks | tail -20
           pod --version
 
       - name: Setup Bun
@@ -67,8 +66,6 @@ jobs:
         run: |
           PROJ=$(ls -d *.xcodeproj | head -1)
           echo "project=$PROJ"
-          echo "--- targets ---"
-          xcodebuild -project "$PROJ" -list 2>&1 | head -40 || true
           echo "--- shared schemes ---"
           ls -1 "$PROJ/xcshareddata/xcschemes" 2>/dev/null || echo "(none)"
           echo "--- workspace schemes ---"
@@ -83,33 +80,25 @@ jobs:
           TARGET="${PROJ%.xcodeproj}"
           echo "project=$PROJ workspace=$WS target=$TARGET"
 
+          # Swift 5 语言模式 + 最小严格并发：expo-modules-jsi 在 Swift 6.2 语言模式下会报数据竞争
+          COMMON_FLAGS=(
+            -configuration Release
+            -sdk iphoneos
+            -archivePath "$RUNNER_TEMP/App.xcarchive"
+            SWIFT_VERSION=5
+            SWIFT_STRICT_CONCURRENCY=minimal
+            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_REQUIRED=NO
+            CODE_SIGN_IDENTITY=
+            DEVELOPMENT_TEAM=
+          )
+
           if [ -f "$PROJ/xcshareddata/xcschemes/$TARGET.xcscheme" ]; then
             echo "mode = workspace + shared scheme"
-            xcodebuild \
-              -workspace "$WS" \
-              -scheme "$TARGET" \
-              -configuration Release \
-              -sdk iphoneos \
-              -destination "generic/platform=iOS" \
-              -archivePath "$RUNNER_TEMP/App.xcarchive" \
-              CODE_SIGNING_ALLOWED=NO \
-              CODE_SIGNING_REQUIRED=NO \
-              CODE_SIGN_IDENTITY="" \
-              DEVELOPMENT_TEAM="" \
-              archive
+            xcodebuild -workspace "$WS" -scheme "$TARGET" -destination "generic/platform=iOS" "${COMMON_FLAGS[@]}" archive
           else
             echo "mode = project + target"
-            xcodebuild \
-              -project "$PROJ" \
-              -target "$TARGET" \
-              -configuration Release \
-              -sdk iphoneos \
-              -archivePath "$RUNNER_TEMP/App.xcarchive" \
-              CODE_SIGNING_ALLOWED=NO \
-              CODE_SIGNING_REQUIRED=NO \
-              CODE_SIGN_IDENTITY="" \
-              DEVELOPMENT_TEAM="" \
-              archive
+            xcodebuild -project "$PROJ" -target "$TARGET" "${COMMON_FLAGS[@]}" archive
           fi
 
       - name: Package IPA
@@ -216,6 +205,7 @@ jobs:
           PLIST
           xcodebuild -workspace "$WS" -scheme "$TARGET" -configuration Release -sdk iphoneos \
             -destination "generic/platform=iOS" -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            SWIFT_VERSION=5 SWIFT_STRICT_CONCURRENCY=minimal \
             DEVELOPMENT_TEAM="$TEAM_ID" archive
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/App.xcarchive" \
             -exportPath "$RUNNER_TEMP/export" -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
