@@ -7,7 +7,10 @@ on:
   push:
     branches: [main]
     paths:
-      - "ios-native/**"
+      - "src/**"
+      - "app.json"
+      - "package.json"
+      - "assets/**"
       - ".github/workflows/ios.yml"
 
 concurrency:
@@ -27,7 +30,6 @@ jobs:
         run: |
           xcodebuild -version
           sw_vers
-          ruby -v
           pod --version
 
       - name: Setup Bun
@@ -49,22 +51,29 @@ jobs:
       - name: Install CocoaPods
         working-directory: ios
         run: |
-          pod install --repo-update
+          pod install
           ls -d *.xcworkspace
 
-      - name: Detect workspace and scheme
+      - name: Detect workspace and app scheme
         id: meta
         working-directory: ios
         run: |
           set -euo pipefail
           WS=$(ls -d *.xcworkspace | head -1)
-          SCHEME=$(xcodebuild -workspace "$WS" -list 2>/dev/null | awk '
-            /Schemes:/ {flag=1; next}
-            flag && NF {gsub(/^[[:space:]]+/,""); print; exit}
-          ')
+          BASE="${WS%.xcworkspace}"
+          ALL=$(xcodebuild -workspace "$WS" -list 2>/dev/null | sed -n '/Schemes:/,/^$/p' | sed '1d' | sed 's/^[[:space:]]*//' | sed '/^$/d' || true)
+          echo "all schemes:"
+          echo "$ALL"
+          # 优先选与 workspace 同名的 scheme（主 app），退而求其次排除 Pods-/依赖 target
+          SCHEME=$(echo "$ALL" | grep -x "$BASE" || true)
+          if [ -z "$SCHEME" ]; then
+            SCHEME=$(echo "$ALL" | grep -v -iE '^(pods|boost|glog|fmt|RCT|Yoga|React)' | head -1 || true)
+          fi
+          if [ -z "$SCHEME" ]; then SCHEME="$BASE"; fi
+          echo "workspace=$WS"
+          echo "scheme=$SCHEME"
           echo "workspace=$WS" >> "$GITHUB_OUTPUT"
           echo "scheme=$SCHEME" >> "$GITHUB_OUTPUT"
-          echo "workspace=$WS scheme=$SCHEME"
 
       - name: Archive (unsigned)
         working-directory: ios
@@ -86,10 +95,18 @@ jobs:
       - name: Package IPA
         run: |
           set -euo pipefail
-          APP_PATH=$(find "$RUNNER_TEMP/App.xcarchive/Products/Applications" -maxdepth 1 -name "*.app" | head -1)
+          echo "archive tree:"
+          find "$RUNNER_TEMP/App.xcarchive" -maxdepth 3 -type d | head -20
+          APP_PATH=$(find "$RUNNER_TEMP/App.xcarchive" -maxdepth 6 -type d -name "*.app" | head -1)
+          if [ -z "$APP_PATH" ]; then
+            echo "no .app found inside archive"
+            find "$RUNNER_TEMP/App.xcarchive" -maxdepth 4 | head -60
+            exit 1
+          fi
           echo "app = $APP_PATH"
-          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP_PATH/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP_PATH/Info.plist" || true
           /usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" "$APP_PATH/Info.plist" || true
+          rm -rf "$RUNNER_TEMP/Payload"
           mkdir -p "$RUNNER_TEMP/Payload"
           cp -R "$APP_PATH" "$RUNNER_TEMP/Payload/"
           cd "$RUNNER_TEMP"
@@ -160,7 +177,12 @@ jobs:
           bunx expo prebuild --platform ios --clean --no-install
           (cd ios && pod install)
           WS=$(ls -d ios/*.xcworkspace | head -1)
-          SCHEME=$(xcodebuild -workspace "$WS" -list 2>/dev/null | awk '/Schemes:/{flag=1;next}flag&&NF{gsub(/^[[:space:]]+/,"");print;exit}')
+          BASE=$(basename "${WS%.xcworkspace}")
+          ALL=$(xcodebuild -workspace "$WS" -list 2>/dev/null | sed -n '/Schemes:/,/^$/p' | sed '1d' | sed 's/^[[:space:]]*//' | sed '/^$/d' || true)
+          SCHEME=$(echo "$ALL" | grep -x "$BASE" || true)
+          if [ -z "$SCHEME" ]; then SCHEME=$(echo "$ALL" | grep -v -iE '^(pods|boost|glog|fmt|RCT|Yoga|React)' | head -1 || true); fi
+          if [ -z "$SCHEME" ]; then SCHEME="$BASE"; fi
+          echo "scheme=$SCHEME"
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
