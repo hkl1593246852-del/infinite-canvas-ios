@@ -55,6 +55,19 @@ jobs:
         env:
           CI: "1"
 
+      - name: Patch expo-modules-jsi to Swift 5 language mode
+        run: |
+          set -euo pipefail
+          PKG=node_modules/expo-modules-jsi/apple/Package.swift
+          echo "--- before ---"
+          grep -n 'swiftLanguageModes' "$PKG" || true
+          grep -n 'swift-tools-version' "$PKG" || true
+          sed -i '' -E 's/swiftLanguageModes: \[\.v6\]/swiftLanguageModes: [.v5]/' "$PKG"
+          sed -i '' -E 's|^// swift-tools-version: 6\.2|// swift-tools-version: 6.0|' "$PKG"
+          echo "--- after ---"
+          grep -n 'swiftLanguageModes' "$PKG" || true
+          grep -n 'swift-tools-version' "$PKG" || true
+
       - name: Install CocoaPods
         working-directory: ios
         run: |
