@@ -55,19 +55,6 @@ jobs:
         env:
           CI: "1"
 
-      - name: Patch expo-modules-jsi to Swift 5 language mode
-        run: |
-          set -euo pipefail
-          PKG=node_modules/expo-modules-jsi/apple/Package.swift
-          echo "--- before ---"
-          grep -n 'swiftLanguageModes' "$PKG" || true
-          grep -n 'swift-tools-version' "$PKG" || true
-          sed -i '' -E 's/swiftLanguageModes: \[\.v6\]/swiftLanguageModes: [.v5]/' "$PKG"
-          sed -i '' -E 's|^// swift-tools-version: 6\.2|// swift-tools-version: 6.0|' "$PKG"
-          echo "--- after ---"
-          grep -n 'swiftLanguageModes' "$PKG" || true
-          grep -n 'swift-tools-version' "$PKG" || true
-
       - name: Install CocoaPods
         working-directory: ios
         run: |
@@ -93,13 +80,10 @@ jobs:
           TARGET="${PROJ%.xcodeproj}"
           echo "project=$PROJ workspace=$WS target=$TARGET"
 
-          # Swift 5 语言模式 + 最小严格并发：expo-modules-jsi 在 Swift 6.2 语言模式下会报数据竞争
           COMMON_FLAGS=(
             -configuration Release
             -sdk iphoneos
             -archivePath "$RUNNER_TEMP/App.xcarchive"
-            SWIFT_VERSION=5
-            SWIFT_STRICT_CONCURRENCY=minimal
             CODE_SIGNING_ALLOWED=NO
             CODE_SIGNING_REQUIRED=NO
             CODE_SIGN_IDENTITY=
@@ -150,6 +134,7 @@ jobs:
             echo ""
             echo "| 项 | 值 |"
             echo "| --- | --- |"
+            echo "| Expo SDK | 57 |"
             echo "| Bundle ID | \`com.xiaonian.infinitecanvas\` |"
             echo "| 产物 | 工件 \`infinite-canvas-ios-unsigned\` 里的 \`InfiniteCanvas-unsigned.ipa\` |"
             echo ""
@@ -218,7 +203,6 @@ jobs:
           PLIST
           xcodebuild -workspace "$WS" -scheme "$TARGET" -configuration Release -sdk iphoneos \
             -destination "generic/platform=iOS" -archivePath "$RUNNER_TEMP/App.xcarchive" \
-            SWIFT_VERSION=5 SWIFT_STRICT_CONCURRENCY=minimal \
             DEVELOPMENT_TEAM="$TEAM_ID" archive
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/App.xcarchive" \
             -exportPath "$RUNNER_TEMP/export" -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
