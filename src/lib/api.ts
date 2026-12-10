@@ -1,0 +1,129 @@
+import type { ApiEnvelope, AuthSession, AuthUser, CanvasProject } from "./types";
+
+export class ApiError extends Error {
+    status: number;
+    constructor(message: string, status: number) {
+        super(message);
+        this.name = "ApiError";
+        this.status = status;
+    }
+}
+
+type RequestOptions = {
+    method?: "GET" | "POST" | "DELETE";
+    body?: unknown;
+    token?: string | null;
+    timeoutMs?: number;
+};
+
+function normalizeBase(base: string) {
+    return base.trim().replace(/\/+$/, "");
+}
+
+export async function apiRequest<T>(baseUrl: string, path: string, options: RequestOptions = {}): Promise<T> {
+    const { method = "GET", body, token, timeoutMs = 20000 } = options;
+    const url = `${normalizeBase(baseUrl)}${path.startsWith("/") ? path : `/${path}`}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+        const res = await fetch(url, {
+            method,
+            signal: controller.signal,
+            headers: {
+                Accept: "application/json",
+                ...(body ? { "Content-Type": "application/json" } : {}),
+                ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: body ? JSON.stringify(body) : undefined,
+        });
+
+        const text = await res.text();
+        let payload: ApiEnvelope<T> | null = null;
+        try {
+            payload = text ? (JSON.parse(text) as ApiEnvelope<T>) : null;
+        } catch {
+            payload = null;
+        }
+
+        if (!res.ok) {
+            const msg = payload?.msg || (text ? text.slice(0, 160) : `HTTP ${res.status}`);
+            throw new ApiError(msg, res.status);
+        }
+        if (!payload) throw new ApiError("接口返回格式异常", res.status);
+        if (typeof payload.code === "number" && payload.code !== 0) {
+            throw new ApiError(payload.msg || "接口返回失败", res.status);
+        }
+        return payload.data;
+    } catch (error) {
+        if (error instanceof ApiError) throw error;
+        if (error instanceof Error && error.name === "AbortError") {
+            throw new ApiError("请求超时，检查服务器地址与网络", 0);
+        }
+        throw new ApiError(
+            error instanceof Error ? `连接失败：${error.message}` : "连接失败，检查服务器地址",
+            0,
+        );
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+export function login(baseUrl: string, username: string, password: string) {
+    return apiRequest<AuthSession>(baseUrl, "/api/auth/login", {
+        method: "POST",
+        body: { username, password },
+    });
+}
+
+export function fetchCurrentUser(baseUrl: string, token: string) {
+    return apiRequest<AuthUser>(baseUrl, "/api/auth/me", { token });
+}
+
+export function listCanvasProjects(baseUrl: string, token: string) {
+    return apiRequest<CanvasProject[]>(baseUrl, "/api/v1/canvas/projects", { token });
+}
+
+/** 画布图片/音视频经服务端存储时，前端用这个路径取回二进制。 */
+export function storageUrl(baseUrl: string, storageKey: string) {
+    const base = normalizeBase(baseUrl);
+    return `${base}/api/v1/files/${encodeURIComponent(storageKey)}`;
+}
+
+/** 直连 GouGouAPI 的图片生成（令牌只存在这台手机上，画布服务器不经手）。 */
+export type ImageGenRequest = {
+    fitBaseUrl: string;
+    fitKey: string;
+    prompt: string;
+    model: string;
+    size?: string;
+    n?: number;
+};
+
+export type ImageGenItem = {
+    b64_json?: string;
+    url?: string;
+    revised_prompt?: string;
+};
+
+export async function generateImages(req: ImageGenRequest): Promise<ImageGenItem[]> {
+    const base = normalizeBase(req.fitBaseUrl);
+    const res = await fetch(`${base}/v1/images/generations`, {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${req.fitKey}`,
+        },
+        body: JSON.stringify({
+            model: req.model,
+            prompt: req.prompt,
+            n: req.n ?? 1,
+            size: req.size ?? "1024x1024",
+            response_format: "b64_json",
+        }),
+    });
+    const text = await res.text();
+    if (!res.ok) throw new ApiError(text.slice(0, 200) || `HTTP ${res.status}`, res.status);
+    const json = JSON.parse(text) as { data?: ImageGenItem[] };
+    return json.data ?? [];
+}

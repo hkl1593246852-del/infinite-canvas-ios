@@ -1,0 +1,186 @@
+name: Build iOS IPA
+
+# 在 GitHub 的 macOS runner 上把 React Native 工程编译成可安装的 .ipa
+# 触发：手动运行，或推送到 main 且改动 ios-native/
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "ios-native/**"
+      - ".github/workflows/ios.yml"
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          sw_vers
+          ruby -v
+          pod --version
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck
+        run: bunx tsc --noEmit
+
+      - name: Prebuild iOS project (continuous native generation)
+        run: bunx expo prebuild --platform ios --clean --no-install
+        env:
+          CI: "1"
+
+      - name: Install CocoaPods
+        working-directory: ios
+        run: |
+          pod install --repo-update
+          ls -d *.xcworkspace
+
+      - name: Detect workspace and scheme
+        id: meta
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          WS=$(ls -d *.xcworkspace | head -1)
+          SCHEME=$(xcodebuild -workspace "$WS" -list 2>/dev/null | awk '
+            /Schemes:/ {flag=1; next}
+            flag && NF {gsub(/^[[:space:]]+/,""); print; exit}
+          ')
+          echo "workspace=$WS" >> "$GITHUB_OUTPUT"
+          echo "scheme=$SCHEME" >> "$GITHUB_OUTPUT"
+          echo "workspace=$WS scheme=$SCHEME"
+
+      - name: Archive (unsigned)
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -workspace "${{ steps.meta.outputs.workspace }}" \
+            -scheme "${{ steps.meta.outputs.scheme }}" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            archive
+
+      - name: Package IPA
+        run: |
+          set -euo pipefail
+          APP_PATH=$(find "$RUNNER_TEMP/App.xcarchive/Products/Applications" -maxdepth 1 -name "*.app" | head -1)
+          echo "app = $APP_PATH"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP_PATH/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" "$APP_PATH/Info.plist" || true
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R "$APP_PATH" "$RUNNER_TEMP/Payload/"
+          cd "$RUNNER_TEMP"
+          ditto -c -k --sequesterRsrc --keepParent Payload InfiniteCanvas-unsigned.ipa
+          ls -lh InfiniteCanvas-unsigned.ipa
+          unzip -l InfiniteCanvas-unsigned.ipa | head -25
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: infinite-canvas-ios-unsigned
+          path: ${{ runner.temp }}/InfiniteCanvas-unsigned.ipa
+          retention-days: 30
+
+      - name: Summary
+        run: |
+          {
+            echo "## iOS 构建完成"
+            echo ""
+            echo "| 项 | 值 |"
+            echo "| --- | --- |"
+            echo "| 工程 | \`${{ steps.meta.outputs.workspace }}\` / \`${{ steps.meta.outputs.scheme }}\` |"
+            echo "| Bundle ID | \`com.xiaonian.infinitecanvas\` |"
+            echo "| 产物 | 工件 \`infinite-canvas-ios-unsigned\` 里的 \`InfiniteCanvas-unsigned.ipa\` |"
+            echo ""
+            echo "未签名 IPA 用 Sideloadly / AltStore / SideStore 以你自己的 Apple ID 重签后装到 iPhone。"
+            echo "App 内服务器地址在「设置」里填，改地址不用重打包。"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # 可选：仓库变量 IOS_SIGNING=true 且配好证书 secrets 后，产出已签名 IPA
+  signed:
+    if: ${{ vars.IOS_SIGNING == 'true' }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    needs: build
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Import signing material
+        env:
+          CERT_B64: ${{ secrets.IOS_CERTIFICATE_BASE64 }}
+          CERT_PASS: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          PROFILE_B64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          KEYCHAIN_PASS: ${{ secrets.IOS_KEYCHAIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          echo "$CERT_B64" | base64 -d > "$RUNNER_TEMP/cert.p12"
+          echo "$PROFILE_B64" | base64 -d > "$RUNNER_TEMP/profile.mobileprovision"
+          security create-keychain -p "$KEYCHAIN_PASS" build.keychain
+          security default-keychain -s build.keychain
+          security unlock-keychain -p "$KEYCHAIN_PASS" build.keychain
+          security import "$RUNNER_TEMP/cert.p12" -k build.keychain -P "$CERT_PASS" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASS" build.keychain
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          cp "$RUNNER_TEMP/profile.mobileprovision" ~/Library/MobileDevice/Provisioning\ Profiles/
+
+      - name: Build signed IPA
+        env:
+          TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          bun install --frozen-lockfile
+          bunx expo prebuild --platform ios --clean --no-install
+          (cd ios && pod install)
+          WS=$(ls -d ios/*.xcworkspace | head -1)
+          SCHEME=$(xcodebuild -workspace "$WS" -list 2>/dev/null | awk '/Schemes:/{flag=1;next}flag&&NF{gsub(/^[[:space:]]+/,"");print;exit}')
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>development</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>teamID</key><string>${TEAM_ID}</string>
+            <key>stripSwiftSymbols</key><true/>
+            <key>compileBitcode</key><false/>
+          </dict></plist>
+          PLIST
+          xcodebuild -workspace "$WS" -scheme "$SCHEME" -configuration Release -sdk iphoneos \
+            -destination "generic/platform=iOS" -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            DEVELOPMENT_TEAM="$TEAM_ID" archive
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            -exportPath "$RUNNER_TEMP/export" -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
+          ls -lh "$RUNNER_TEMP/export"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: infinite-canvas-ios-signed
+          path: ${{ runner.temp }}/export/*.ipa
+          retention-days: 30

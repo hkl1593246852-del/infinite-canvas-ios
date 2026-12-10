@@ -1,0 +1,304 @@
+import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "expo-router";
+import {
+    ActivityIndicator,
+    Alert,
+    KeyboardAvoidingView,
+    Platform,
+    Pressable,
+    ScrollView,
+    StyleSheet,
+    Switch,
+    Text,
+    TextInput,
+    View,
+} from "react-native";
+
+import { apiRequest, login } from "../lib/api";
+import { DEFAULT_FIT_BASE_URL, useAppStore } from "../lib/store";
+import { colors, radius } from "../lib/theme";
+
+export default function SettingsScreen() {
+    const router = useRouter();
+    const {
+        serverUrl,
+        fitBaseUrl,
+        fitKey,
+        token,
+        user,
+        setServerUrl,
+        setFit,
+        setSession,
+        logout,
+    } = useAppStore();
+
+    const [server, setServer] = useState(serverUrl);
+    const [fitBase, setFitBase] = useState(fitBaseUrl || DEFAULT_FIT_BASE_URL);
+    const [fitToken, setFitToken] = useState(fitKey);
+    const [username, setUsername] = useState("");
+    const [password, setPassword] = useState("");
+    const [busy, setBusy] = useState<null | "probe" | "login" | "save">(null);
+    const [probeResult, setProbeResult] = useState<string | null>(null);
+    const [remember, setRemember] = useState(true);
+
+    useEffect(() => {
+        setServer(serverUrl);
+        setFitBase(fitBaseUrl);
+        setFitToken(fitKey);
+    }, [serverUrl, fitBaseUrl, fitKey]);
+
+    const probe = useCallback(async () => {
+        setBusy("probe");
+        setProbeResult(null);
+        try {
+            const data = await apiRequest<{ modelChannel?: { defaultImageModel?: string } }>(
+                server,
+                "/api/settings",
+            );
+            const model = data?.modelChannel?.defaultImageModel || "未配置默认模型";
+            setProbeResult(`连接成功 · 默认生图模型：${model}`);
+        } catch (e) {
+            setProbeResult(e instanceof Error ? e.message : "连接失败");
+        } finally {
+            setBusy(null);
+        }
+    }, [server]);
+
+    const doLogin = useCallback(async () => {
+        if (!username.trim() || !password) {
+            Alert.alert("账号密码没填完", "先填用户名和密码。");
+            return;
+        }
+        setBusy("login");
+        try {
+            const session = await login(server, username.trim(), password);
+            setSession(session.token, session.user);
+            setServerUrl(server);
+            Alert.alert("登录成功", `已登录为 ${session.user.displayName || session.user.username}`);
+        } catch (e) {
+            Alert.alert("登录失败", e instanceof Error ? e.message : "未知错误");
+        } finally {
+            setBusy(null);
+        }
+    }, [password, server, setServerUrl, setSession, username]);
+
+    const save = useCallback(() => {
+        setBusy("save");
+        setServerUrl(server);
+        setFit(fitBase, fitToken);
+        setTimeout(() => {
+            setBusy(null);
+            Alert.alert("已保存", "地址与令牌已存在本机。");
+        }, 200);
+    }, [fitBase, fitToken, server, setFit, setServerUrl]);
+
+    return (
+        <KeyboardAvoidingView
+            style={{ flex: 1, backgroundColor: colors.bg }}
+            behavior={Platform.OS === "ios" ? "padding" : undefined}
+        >
+            <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+                <Text style={styles.sectionTitle}>画布服务器</Text>
+                <View style={styles.section}>
+                    <TextInput
+                        style={styles.input}
+                        value={server}
+                        onChangeText={setServer}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        keyboardType="url"
+                        placeholder="http://172.16.0.46:3000"
+                        placeholderTextColor={colors.textFaint}
+                    />
+                    <Text style={styles.hint}>
+                        电脑上跑的后端与前端地址。局域网填内网 IP，外网填隧道或服务器域名。
+                    </Text>
+                    <View style={styles.row}>
+                        <Pressable style={styles.ghostBtn} onPress={() => void probe()} disabled={busy !== null}>
+                            {busy === "probe" ? (
+                                <ActivityIndicator color={colors.text} size="small" />
+                            ) : (
+                                <Text style={styles.ghostBtnText}>测试连接</Text>
+                            )}
+                        </Pressable>
+                        <Pressable
+                            style={styles.ghostBtn}
+                            onPress={() => setRemember((v) => !v)}
+                        >
+                            <Text style={styles.ghostBtnText}>{remember ? "记住登录" : "每次登录"}</Text>
+                            <Switch
+                                value={remember}
+                                onValueChange={setRemember}
+                                trackColor={{ true: colors.accent, false: colors.border }}
+                                thumbColor={colors.text}
+                                style={{ transform: [{ scale: 0.75 }] }}
+                            />
+                        </Pressable>
+                    </View>
+                    {probeResult ? <Text style={styles.probe}>{probeResult}</Text> : null}
+                </View>
+
+                <Text style={styles.sectionTitle}>画布账号</Text>
+                <View style={styles.section}>
+                    {token ? (
+                        <View style={{ gap: 10 }}>
+                            <Text style={styles.loggedIn}>
+                                已登录：{user?.displayName || user?.username || "未知用户"}
+                            </Text>
+                            <Pressable
+                                style={[styles.ghostBtn, { alignSelf: "flex-start" }]}
+                                onPress={() => {
+                                    logout();
+                                    Alert.alert("已退出登录", "本机登录态已清除。");
+                                }}
+                            >
+                                <Text style={[styles.ghostBtnText, { color: colors.danger }]}>退出登录</Text>
+                            </Pressable>
+                        </View>
+                    ) : (
+                        <View style={{ gap: 10 }}>
+                            <TextInput
+                                style={styles.input}
+                                value={username}
+                                onChangeText={setUsername}
+                                autoCapitalize="none"
+                                autoCorrect={false}
+                                placeholder="用户名"
+                                placeholderTextColor={colors.textFaint}
+                            />
+                            <TextInput
+                                style={styles.input}
+                                value={password}
+                                onChangeText={setPassword}
+                                secureTextEntry
+                                placeholder="密码"
+                                placeholderTextColor={colors.textFaint}
+                            />
+                            <Pressable
+                                style={[styles.primaryBtn, busy === "login" && styles.btnDisabled]}
+                                onPress={() => void doLogin()}
+                                disabled={busy !== null}
+                            >
+                                {busy === "login" ? (
+                                    <ActivityIndicator color={colors.accentText} />
+                                ) : (
+                                    <Text style={styles.primaryBtnText}>登录</Text>
+                                )}
+                            </Pressable>
+                            <Text style={styles.hint}>
+                                用自建服务器上的账号（默认 admin / infinite-canvas）。画布项目会随账号同步。
+                            </Text>
+                        </View>
+                    )}
+                </View>
+
+                <Text style={styles.sectionTitle}>GouGouAPI（出图直连）</Text>
+                <View style={styles.section}>
+                    <TextInput
+                        style={styles.input}
+                        value={fitBase}
+                        onChangeText={setFitBase}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        keyboardType="url"
+                        placeholder="https://gougouapi.com"
+                        placeholderTextColor={colors.textFaint}
+                    />
+                    <TextInput
+                        style={[styles.input, { marginTop: 10 }]}
+                        value={fitToken}
+                        onChangeText={setFitToken}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        secureTextEntry
+                        placeholder="令牌（sk-…）"
+                        placeholderTextColor={colors.textFaint}
+                    />
+                    <Text style={styles.hint}>
+                        令牌只存在这台手机上，出图请求由手机直接发往 GouGouAPI，画布服务器不经手。
+                    </Text>
+                </View>
+
+                <Pressable style={styles.saveBtn} onPress={save} disabled={busy !== null}>
+                    {busy === "save" ? (
+                        <ActivityIndicator color={colors.accentText} />
+                    ) : (
+                        <Text style={styles.primaryBtnText}>保存设置</Text>
+                    )}
+                </Pressable>
+
+                <Pressable style={styles.linkBtn} onPress={() => router.push("/image")}>
+                    <Text style={styles.linkBtnText}>去生图工作台 →</Text>
+                </Pressable>
+
+                <Text style={styles.footer}>
+                    无限画布 iOS 原生客户端 · 基于 tigerowo/infinite-canvas（AGPL-3.0）的界面与接口
+                </Text>
+            </ScrollView>
+        </KeyboardAvoidingView>
+    );
+}
+
+const styles = StyleSheet.create({
+    content: { padding: 16, paddingBottom: 48, gap: 8 },
+    sectionTitle: {
+        color: colors.textDim,
+        fontSize: 12,
+        fontWeight: "600",
+        marginTop: 12,
+        marginBottom: 6,
+        letterSpacing: 0.4,
+    },
+    section: {
+        backgroundColor: colors.surface,
+        borderRadius: radius.lg,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: colors.border,
+        padding: 14,
+        gap: 10,
+    },
+    input: {
+        backgroundColor: colors.bg,
+        borderRadius: radius.md,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: colors.border,
+        color: colors.text,
+        fontSize: 15,
+        paddingHorizontal: 12,
+        paddingVertical: 12,
+    },
+    hint: { color: colors.textFaint, fontSize: 12, lineHeight: 18 },
+    row: { flexDirection: "row", gap: 10, alignItems: "center" },
+    ghostBtn: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        paddingHorizontal: 14,
+        paddingVertical: 9,
+        borderRadius: radius.md,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: colors.border,
+        backgroundColor: colors.surfaceAlt,
+    },
+    ghostBtnText: { color: colors.text, fontSize: 13, fontWeight: "600" },
+    primaryBtn: {
+        backgroundColor: colors.accent,
+        borderRadius: radius.md,
+        paddingVertical: 13,
+        alignItems: "center",
+    },
+    btnDisabled: { opacity: 0.6 },
+    primaryBtnText: { color: colors.accentText, fontSize: 15, fontWeight: "700" },
+    saveBtn: {
+        marginTop: 18,
+        backgroundColor: colors.accent,
+        borderRadius: radius.md,
+        paddingVertical: 14,
+        alignItems: "center",
+    },
+    linkBtn: { marginTop: 12, alignItems: "center", paddingVertical: 10 },
+    linkBtnText: { color: colors.accent, fontSize: 14, fontWeight: "600" },
+    probe: { color: colors.success, fontSize: 12 },
+    loggedIn: { color: colors.text, fontSize: 15, fontWeight: "600" },
+    footer: { color: colors.textFaint, fontSize: 11, textAlign: "center", marginTop: 26, lineHeight: 17 },
+});

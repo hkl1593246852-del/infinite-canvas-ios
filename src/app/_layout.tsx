@@ -1,0 +1,32 @@
+import "react-native-gesture-handler";
+import { Stack } from "expo-router";
+import { StatusBar } from "expo-status-bar";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+
+import { colors } from "../lib/theme";
+
+export default function RootLayout() {
+    return (
+        <GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.bg }}>
+            <SafeAreaProvider>
+                <StatusBar style="light" />
+                <Stack
+                    screenOptions={{
+                        headerStyle: { backgroundColor: colors.bg },
+                        headerTintColor: colors.text,
+                        headerTitleStyle: { fontSize: 17, fontWeight: "600" },
+                        headerShadowVisible: false,
+                        contentStyle: { backgroundColor: colors.bg },
+                        animation: "slide_from_right",
+                    }}
+                >
+                    <Stack.Screen name="index" options={{ title: "无限画布" }} />
+                    <Stack.Screen name="settings" options={{ title: "设置" }} />
+                    <Stack.Screen name="image" options={{ title: "生图工作台" }} />
+                    <Stack.Screen name="canvas/[id]" options={{ title: "画布" }} />
+                </Stack>
+            </SafeAreaProvider>
+        </GestureHandlerRootView>
+    );
+}

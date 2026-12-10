@@ -1,0 +1,57 @@
+{
+  "expo": {
+    "name": "InfiniteCanvas",
+    "slug": "infinite-canvas",
+    "version": "1.0.0",
+    "scheme": "infinitecanvas",
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.xiaonian.infinitecanvas",
+      "buildNumber": "1",
+      "requireFullScreen": false,
+      "infoPlist": {
+        "CFBundleDisplayName": "无限画布",
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": true,
+          "NSAllowsLocalNetworking": true
+        },
+        "NSCameraUsageDescription": "拍摄参考图并上传到你的画布服务器",
+        "NSPhotoLibraryUsageDescription": "从相册选择参考图",
+        "NSPhotoLibraryAddUsageDescription": "把生成的图片和视频保存到相册",
+        "NSMicrophoneUsageDescription": "录制音频参考",
+        "UISupportedInterfaceOrientations": [
+          "UIInterfaceOrientationPortrait",
+          "UIInterfaceOrientationLandscapeLeft",
+          "UIInterfaceOrientationLandscapeRight"
+        ],
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "com.xiaonian.infinitecanvas",
+      "adaptiveIcon": {
+        "backgroundColor": "#0b0b0b",
+        "foregroundImage": "./assets/adaptive-icon.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 180,
+          "resizeMode": "contain",
+          "backgroundColor": "#0b0b0b"
+        }
+      ]
+    ]
+  }
+}
