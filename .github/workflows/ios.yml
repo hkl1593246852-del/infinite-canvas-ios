@@ -1,7 +1,7 @@
 name: Build iOS IPA
 
 # 在 GitHub 的 macOS runner 上把 React Native 工程编译成可安装的 .ipa
-# 触发：手动运行，或推送到 main 且改动 ios-native/
+# 触发：手动运行，或推送到 main 且改动源码/配置
 on:
   workflow_dispatch:
   push:
@@ -26,10 +26,18 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Toolchain
+      - name: Select newest Xcode and report toolchain
         run: |
+          echo "--- installed Xcode ---"
+          ls -d /Applications/Xcode*.app || true
+          NEWEST=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1 || true)
+          if [ -n "$NEWEST" ]; then
+            echo "selecting $NEWEST"
+            sudo xcode-select -s "$NEWEST/Contents/Developer"
+          fi
           xcodebuild -version
-          sw_vers
+          swift --version || true
+          xcodebuild -showsdks | tail -20
           pod --version
 
       - name: Setup Bun
@@ -52,45 +60,57 @@ jobs:
         working-directory: ios
         run: |
           pod install
-          ls -d *.xcworkspace
+          ls -d *.xcworkspace *.xcodeproj
 
-      - name: Detect workspace and app scheme
-        id: meta
+      - name: Inspect native project
         working-directory: ios
         run: |
-          set -euo pipefail
-          WS=$(ls -d *.xcworkspace | head -1)
-          BASE="${WS%.xcworkspace}"
-          ALL=$(xcodebuild -workspace "$WS" -list 2>/dev/null | sed -n '/Schemes:/,/^$/p' | sed '1d' | sed 's/^[[:space:]]*//' | sed '/^$/d' || true)
-          echo "all schemes:"
-          echo "$ALL"
-          # 优先选与 workspace 同名的 scheme（主 app），退而求其次排除 Pods-/依赖 target
-          SCHEME=$(echo "$ALL" | grep -x "$BASE" || true)
-          if [ -z "$SCHEME" ]; then
-            SCHEME=$(echo "$ALL" | grep -v -iE '^(pods|boost|glog|fmt|RCT|Yoga|React)' | head -1 || true)
-          fi
-          if [ -z "$SCHEME" ]; then SCHEME="$BASE"; fi
-          echo "workspace=$WS"
-          echo "scheme=$SCHEME"
-          echo "workspace=$WS" >> "$GITHUB_OUTPUT"
-          echo "scheme=$SCHEME" >> "$GITHUB_OUTPUT"
+          PROJ=$(ls -d *.xcodeproj | head -1)
+          echo "project=$PROJ"
+          echo "--- targets ---"
+          xcodebuild -project "$PROJ" -list 2>&1 | head -40 || true
+          echo "--- shared schemes ---"
+          ls -1 "$PROJ/xcshareddata/xcschemes" 2>/dev/null || echo "(none)"
+          echo "--- workspace schemes ---"
+          xcodebuild -workspace "$(ls -d *.xcworkspace | head -1)" -list 2>&1 | head -40 || true
 
       - name: Archive (unsigned)
         working-directory: ios
         run: |
           set -euo pipefail
-          xcodebuild \
-            -workspace "${{ steps.meta.outputs.workspace }}" \
-            -scheme "${{ steps.meta.outputs.scheme }}" \
-            -configuration Release \
-            -sdk iphoneos \
-            -destination "generic/platform=iOS" \
-            -archivePath "$RUNNER_TEMP/App.xcarchive" \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            DEVELOPMENT_TEAM="" \
-            archive
+          PROJ=$(ls -d *.xcodeproj | head -1)
+          WS=$(ls -d *.xcworkspace | head -1)
+          TARGET="${PROJ%.xcodeproj}"
+          echo "project=$PROJ workspace=$WS target=$TARGET"
+
+          if [ -f "$PROJ/xcshareddata/xcschemes/$TARGET.xcscheme" ]; then
+            echo "mode = workspace + shared scheme"
+            xcodebuild \
+              -workspace "$WS" \
+              -scheme "$TARGET" \
+              -configuration Release \
+              -sdk iphoneos \
+              -destination "generic/platform=iOS" \
+              -archivePath "$RUNNER_TEMP/App.xcarchive" \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              DEVELOPMENT_TEAM="" \
+              archive
+          else
+            echo "mode = project + target"
+            xcodebuild \
+              -project "$PROJ" \
+              -target "$TARGET" \
+              -configuration Release \
+              -sdk iphoneos \
+              -archivePath "$RUNNER_TEMP/App.xcarchive" \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              DEVELOPMENT_TEAM="" \
+              archive
+          fi
 
       - name: Package IPA
         run: |
@@ -128,12 +148,10 @@ jobs:
             echo ""
             echo "| 项 | 值 |"
             echo "| --- | --- |"
-            echo "| 工程 | \`${{ steps.meta.outputs.workspace }}\` / \`${{ steps.meta.outputs.scheme }}\` |"
             echo "| Bundle ID | \`com.xiaonian.infinitecanvas\` |"
             echo "| 产物 | 工件 \`infinite-canvas-ios-unsigned\` 里的 \`InfiniteCanvas-unsigned.ipa\` |"
             echo ""
             echo "未签名 IPA 用 Sideloadly / AltStore / SideStore 以你自己的 Apple ID 重签后装到 iPhone。"
-            echo "App 内服务器地址在「设置」里填，改地址不用重打包。"
           } >> "$GITHUB_STEP_SUMMARY"
 
   # 可选：仓库变量 IOS_SIGNING=true 且配好证书 secrets 后，产出已签名 IPA
@@ -145,6 +163,12 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          NEWEST=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1 || true)
+          if [ -n "$NEWEST" ]; then sudo xcode-select -s "$NEWEST/Contents/Developer"; fi
+          xcodebuild -version
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -176,13 +200,9 @@ jobs:
           bun install --frozen-lockfile
           bunx expo prebuild --platform ios --clean --no-install
           (cd ios && pod install)
+          PROJ=$(ls -d ios/*.xcodeproj | head -1)
+          TARGET=$(basename "${PROJ%.xcodeproj}")
           WS=$(ls -d ios/*.xcworkspace | head -1)
-          BASE=$(basename "${WS%.xcworkspace}")
-          ALL=$(xcodebuild -workspace "$WS" -list 2>/dev/null | sed -n '/Schemes:/,/^$/p' | sed '1d' | sed 's/^[[:space:]]*//' | sed '/^$/d' || true)
-          SCHEME=$(echo "$ALL" | grep -x "$BASE" || true)
-          if [ -z "$SCHEME" ]; then SCHEME=$(echo "$ALL" | grep -v -iE '^(pods|boost|glog|fmt|RCT|Yoga|React)' | head -1 || true); fi
-          if [ -z "$SCHEME" ]; then SCHEME="$BASE"; fi
-          echo "scheme=$SCHEME"
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -194,7 +214,7 @@ jobs:
             <key>compileBitcode</key><false/>
           </dict></plist>
           PLIST
-          xcodebuild -workspace "$WS" -scheme "$SCHEME" -configuration Release -sdk iphoneos \
+          xcodebuild -workspace "$WS" -scheme "$TARGET" -configuration Release -sdk iphoneos \
             -destination "generic/platform=iOS" -archivePath "$RUNNER_TEMP/App.xcarchive" \
             DEVELOPMENT_TEAM="$TEAM_ID" archive
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/App.xcarchive" \
