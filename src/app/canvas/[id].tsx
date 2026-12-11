@@ -128,7 +128,7 @@ export default function CanvasScreen() {
     const [error, setError] = useState<string | null>(null);
     const [vp, setVp] = useState<Viewport>({ tx: 16, ty: 16, k: 0.6 });
     const [selectedIds, setSelectedIds] = useState<string[]>([]);
-    const [mode, setMode] = useState<"select" | "pan">("select");
+    const [boxArmed, setBoxArmed] = useState(false);
     const [box, setBox] = useState<Box>(null);
     const [guides, setGuides] = useState<{ x: number | null; y: number | null }>({ x: null, y: null });
     const [dirty, setDirty] = useState(false);
@@ -273,6 +273,9 @@ export default function CanvasScreen() {
     }, [catalog, imageModel]);
 
     /* ---------- 画布背景手势：选择模式单指框选，平移模式单指平移，双指始终缩放 ---------- */
+    const boxingRef = useRef(false);
+    const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
     const stagePan = useMemo(
         () =>
             PanResponder.create({
@@ -283,11 +286,20 @@ export default function CanvasScreen() {
                     stage.current.startTy = vpRef.current.ty;
                     stage.current.pinch = 0;
                     stage.current.box = { x: evt.nativeEvent.locationX, y: evt.nativeEvent.locationY };
-                    if (mode === "select") setBox(null);
+                    boxingRef.current = boxArmed;
+                    setBox(null);
+                    if (longPressTimer.current) clearTimeout(longPressTimer.current);
+                    longPressTimer.current = setTimeout(() => {
+                        boxingRef.current = true;
+                        h.longPress();
+                    }, 320);
                 },
                 onPanResponderMove: (evt, g) => {
                     const touches = evt.nativeEvent.touches;
                     if (touches.length >= 2) {
+                        if (longPressTimer.current) clearTimeout(longPressTimer.current);
+                        boxingRef.current = false;
+                        setBox(null);
                         const dx = touches[0].pageX - touches[1].pageX;
                         const dy = touches[0].pageY - touches[1].pageY;
                         const dist = Math.sqrt(dx * dx + dy * dy);
@@ -296,25 +308,30 @@ export default function CanvasScreen() {
                             setVp((prev) => ({ ...prev, k: clamp(prev.k * ratio, MIN_ZOOM, MAX_ZOOM) }));
                         }
                         stage.current.pinch = dist;
-                        stage.current.box = null;
                         return;
                     }
-                    if (mode === "pan" || Math.abs(g.dx) + Math.abs(g.dy) > 10) {
-                        if (mode === "select" && stage.current.box) {
-                            setBox({
-                                x1: stage.current.box.x,
-                                y1: stage.current.box.y,
-                                x2: stage.current.box.x + g.dx,
-                                y2: stage.current.box.y + g.dy,
-                            });
-                            return;
-                        }
-                        setVp((prev) => ({ ...prev, tx: stage.current.startTx + g.dx, ty: stage.current.startTy + g.dy }));
+                    if (!boxingRef.current && longPressTimer.current && Math.abs(g.dx) + Math.abs(g.dy) > 8) {
+                        clearTimeout(longPressTimer.current);
+                        longPressTimer.current = null;
                     }
+                    if (boxingRef.current && stage.current.box) {
+                        setBox({
+                            x1: stage.current.box.x,
+                            y1: stage.current.box.y,
+                            x2: stage.current.box.x + g.dx,
+                            y2: stage.current.box.y + g.dy,
+                        });
+                        return;
+                    }
+                    setVp((prev) => ({ ...prev, tx: stage.current.startTx + g.dx, ty: stage.current.startTy + g.dy }));
                 },
                 onPanResponderRelease: (_, g) => {
+                    if (longPressTimer.current) {
+                        clearTimeout(longPressTimer.current);
+                        longPressTimer.current = null;
+                    }
                     const moved = Math.abs(g.dx) + Math.abs(g.dy);
-                    if (mode === "select" && moved > 10 && stage.current.box) {
+                    if (boxingRef.current && stage.current.box && moved > 10) {
                         const v = vpRef.current;
                         const x1 = (Math.min(stage.current.box.x, stage.current.box.x + g.dx) - v.tx) / v.k;
                         const y1 = (Math.min(stage.current.box.y, stage.current.box.y + g.dy) - v.ty) / v.k;
@@ -331,19 +348,26 @@ export default function CanvasScreen() {
                             .map((n) => n.id);
                         setSelectedIds(hit);
                         h.select();
-                    } else if (moved < 6) {
+                    } else if (!boxingRef.current && moved < 6) {
                         setSelectedIds([]);
                     }
+                    boxingRef.current = false;
+                    setBoxArmed(false);
                     setBox(null);
                     stage.current.pinch = 0;
                     stage.current.box = null;
                 },
                 onPanResponderTerminate: () => {
+                    if (longPressTimer.current) {
+                        clearTimeout(longPressTimer.current);
+                        longPressTimer.current = null;
+                    }
+                    boxingRef.current = false;
                     setBox(null);
                     stage.current.pinch = 0;
                 },
             }),
-        [h, mode, nodes],
+        [boxArmed, h, nodes],
     );
 
     /* ---------- 节点操作 ---------- */
@@ -879,7 +903,7 @@ export default function CanvasScreen() {
                 {nodes.length === 0 ? (
                     <View pointerEvents="none" style={styles.emptyOverlay}>
                         <Text style={styles.emptyTitle}>空画布</Text>
-                        <Text style={styles.emptyText}>点左下「＋」加节点，长按节点看更多操作</Text>
+                        <Text style={styles.emptyText}>单指拖动平移，长按空白框选，点左下「＋」加节点</Text>
                     </View>
                 ) : null}
             </View>
@@ -908,11 +932,14 @@ export default function CanvasScreen() {
                 </Pressable>
                 <View style={styles.bottomRight}>
                     <Pressable
-                        style={[styles.smallRound, mode === "select" && { borderColor: c.accent }]}
-                        onPress={() => { h.select(); setMode((m) => (m === "select" ? "pan" : "select")); }}
+                        style={[styles.smallRound, boxArmed && { borderColor: c.accent }]}
+                        onPress={() => {
+                            h.select();
+                            setBoxArmed((v) => !v);
+                        }}
                         hitSlop={6}
                     >
-                        <Text style={styles.smallIcon}>{mode === "select" ? "▭" : "✥"}</Text>
+                        <Text style={styles.smallIcon}>▭</Text>
                     </Pressable>
                     <Pressable style={styles.smallRound} onPress={undo} hitSlop={6}>
                         <Text style={styles.smallIcon}>↶</Text>
