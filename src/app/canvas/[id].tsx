@@ -7,8 +7,10 @@ import {
     Modal,
     PanResponder,
     Pressable,
+    ScrollView,
     StyleSheet,
     Text,
+    useWindowDimensions,
     View,
 } from "react-native";
 import Slider from "@react-native-community/slider";
@@ -139,6 +141,9 @@ export default function CanvasScreen() {
     const [previewUri, setPreviewUri] = useState<string | null>(null);
     const [cameraNode, setCameraNode] = useState<string | null>(null);
     const [sideOpen, setSideOpen] = useState(true);
+    const { width: winW, height: winH } = useWindowDimensions();
+    const isLandscape = winW > winH;
+    const [toolbarExpanded, setToolbarExpanded] = useState(false);
     const [guides, setGuides] = useState<{ x: number | null; y: number | null }>({ x: null, y: null });
     const [dirty, setDirty] = useState(false);
     const [saving, setSaving] = useState(false);
@@ -208,6 +213,10 @@ export default function CanvasScreen() {
     useEffect(() => {
         navigation.setOptions({ headerShown: false });
     }, [navigation]);
+
+    useEffect(() => {
+        setToolbarExpanded(isLandscape);
+    }, [isLandscape]);
 
     const pushHistory = useCallback((p: CanvasProject) => {
         undoStack.current.push({ nodes: p.nodes, connections: p.connections });
@@ -1289,46 +1298,52 @@ export default function CanvasScreen() {
 
             </View>
 
-            <View style={[styles.bottomBar, { paddingBottom: insets.bottom + gap.md }]}>
+            <View style={[styles.bottomBar, { paddingBottom: insets.bottom + gap.sm }]}>
                 <Pressable style={styles.addBtn} onPress={() => { h.tap(); setAddOpen(true); }}>
                     <Text style={styles.addBtnText}>＋</Text>
                 </Pressable>
-                <View style={styles.bottomRight}>
-                    <Pressable
-                        style={[styles.smallRound, boxArmed && { borderColor: c.accent }]}
-                        onPress={() => {
-                            h.select();
-                            setBoxArmed((v) => !v);
-                        }}
-                        hitSlop={6}
-                    >
-                        <Text style={styles.smallIcon}>▭</Text>
-                    </Pressable>
-                    <Pressable style={styles.smallRound} onPress={() => { h.tap(); addNode(CanvasNodeType.Text); }} hitSlop={6}>
-                        <Text style={styles.smallIcon}>T</Text>
-                    </Pressable>
-                    <Pressable style={styles.smallRound} onPress={() => { h.tap(); addNode(CanvasNodeType.Image); }} hitSlop={6}>
-                        <Text style={styles.smallIcon}>▣</Text>
-                    </Pressable>
-                    <Pressable style={styles.smallRound} onPress={() => { h.tap(); addNode(CanvasNodeType.Video); }} hitSlop={6}>
-                        <Text style={styles.smallIcon}>▶</Text>
-                    </Pressable>
-                    <Pressable style={styles.smallRound} onPress={() => { h.tap(); addNode(CanvasNodeType.Audio); }} hitSlop={6}>
-                        <Text style={styles.smallIcon}>♪</Text>
-                    </Pressable>
-                    <Pressable style={styles.smallRound} onPress={() => { h.tap(); router.push("/director"); }} hitSlop={6}>
-                        <Text style={styles.smallIcon}>◱</Text>
-                    </Pressable>
-                    <Pressable style={styles.smallRound} onPress={undo} hitSlop={6}>
-                        <Text style={styles.smallIcon}>↶</Text>
-                    </Pressable>
-                    <Pressable style={styles.smallRound} onPress={redo} hitSlop={6}>
-                        <Text style={styles.smallIcon}>↷</Text>
-                    </Pressable>
-                    <Pressable style={styles.smallRound} onPress={() => { h.tap(); setMoreOpen(true); }} hitSlop={6}>
-                        <Text style={styles.smallIcon}>···</Text>
-                    </Pressable>
-                </View>
+
+                {/* 一行工具条，横向滑动，不占额外高度 */}
+                <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    style={styles.toolStrip}
+                    contentContainerStyle={styles.toolScroll}
+                >
+                    {[
+                        { key: "director", glyph: "◱", onPress: () => router.push("/director") },
+                        { key: "undo", glyph: "↶", onPress: undo },
+                        { key: "redo", glyph: "↷", onPress: redo },
+                        { key: "sel", glyph: "▭", onPress: () => setBoxArmed((v) => !v), active: boxArmed },
+                        { key: "text", glyph: "T", onPress: () => addNode(CanvasNodeType.Text) },
+                        { key: "image", glyph: "▣", onPress: () => addNode(CanvasNodeType.Image) },
+                        { key: "video", glyph: "▶", onPress: () => addNode(CanvasNodeType.Video) },
+                        { key: "audio", glyph: "♪", onPress: () => addNode(CanvasNodeType.Audio) },
+                        { key: "pano", glyph: "◍", onPress: () => addNode(CanvasNodeType.Panorama) },
+                        { key: "list", glyph: "▤", onPress: () => setListOpen(true) },
+                        { key: "upload", glyph: "⬆", onPress: () => setPromptOpen(true) },
+                        { key: "arrange", glyph: "▥", onPress: arrange },
+                        { key: "bg", glyph: "◫", onPress: () => setBackground((b) => (b === "dots" ? "grid" : b === "grid" ? "blank" : "dots")) },
+                        { key: "theme", glyph: "◐", onPress: () => toggleTheme() },
+                        { key: "clear", glyph: "✖", onPress: () => Alert.alert("清空画布", "所有节点和连线会被删除，可用撤销恢复。", [{ text: "取消", style: "cancel" }, { text: "清空", style: "destructive", onPress: () => patch((prev) => ({ ...prev, nodes: [], connections: [] })) }]) },
+                        { key: "erase", glyph: "⌫", onPress: deleteSelected, danger: true },
+                    ].map((t) => (
+                        <Pressable
+                            key={t.key}
+                            style={[styles.toolIcon, t.active && { borderColor: c.accent }]}
+                            onPress={() => {
+                                h.tap();
+                                t.onPress();
+                            }}
+                        >
+                            <Text style={[styles.toolGlyph, t.danger && { color: c.danger }]}>{t.glyph}</Text>
+                        </Pressable>
+                    ))}
+                </ScrollView>
+
+                <Pressable style={styles.smallRound} onPress={() => { h.tap(); setMoreOpen(true); }} hitSlop={6}>
+                    <Text style={styles.smallIcon}>···</Text>
+                </Pressable>
             </View>
 
             <NodeTypeSheet visible={addOpen} onClose={() => setAddOpen(false)} onPick={onPickNodeType} />
@@ -1751,6 +1766,27 @@ const useStyles = makeStyles((c) => ({
     },
     selectionText: { color: c.text, fontSize: font.sm, fontWeight: "600" },
     selectionAction: { color: c.accent, fontSize: font.sm, fontWeight: "600" },
+    bottomRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: gap.lg, paddingTop: gap.sm, gap: gap.sm },
+    toolStrip: { flex: 1, marginHorizontal: gap.sm },
+    toolScroll: { paddingHorizontal: 2, gap: 6, alignItems: "center" },
+    toolIcon: {
+        width: 40,
+        height: 40,
+        borderRadius: radius.sm,
+        backgroundColor: c.chipBg,
+        alignItems: "center",
+        justifyContent: "center",
+        borderWidth: 1,
+        borderColor: "transparent",
+    },
+    toolGlyph: { color: c.text, fontSize: font.lg },
+    expandBtn: {
+        paddingHorizontal: gap.md,
+        paddingVertical: 8,
+        borderRadius: radius.pill,
+        backgroundColor: c.chipBg,
+    },
+    expandText: { color: c.textDim, fontSize: font.xs, fontWeight: "600" },
     bottomBar: {
         flexDirection: "row",
         alignItems: "center",
