@@ -199,6 +199,7 @@ export default function CanvasScreen() {
     const vpRef = useRef(vp);
     vpRef.current = vp;
     const stage = useRef({ startTx: 0, startTy: 0, pinch: 0, box: null as null | { x: number; y: number } });
+    const lastPan = useRef({ dx: 0, dy: 0 });
 
     useEffect(() => {
         fetchCatalog(serverUrl)
@@ -338,8 +339,9 @@ export default function CanvasScreen() {
                 onStartShouldSetPanResponder: () => true,
                 onMoveShouldSetPanResponder: () => true,
                 onPanResponderGrant: (evt, g) => {
-                    stage.current.startTx = vpRef.current.tx - (g.dx || 0);
-                    stage.current.startTy = vpRef.current.ty - (g.dy || 0);
+                    lastPan.current = { dx: 0, dy: 0 };
+                    stage.current.startTx = vpRef.current.tx;
+                    stage.current.startTy = vpRef.current.ty;
                     stage.current.pinch = 0;
                     stage.current.box = { x: evt.nativeEvent.locationX, y: evt.nativeEvent.locationY };
                     boxingRef.current = moveMode ? false : true;
@@ -379,7 +381,10 @@ export default function CanvasScreen() {
                         });
                         return;
                     }
-                    setVp((prev) => ({ ...prev, tx: stage.current.startTx + g.dx, ty: stage.current.startTy + g.dy }));
+                    const ddx = g.dx - lastPan.current.dx;
+                    const ddy = g.dy - lastPan.current.dy;
+                    lastPan.current = { dx: g.dx, dy: g.dy };
+                    setVp((prev) => ({ ...prev, tx: prev.tx + ddx, ty: prev.ty + ddy }));
                 },
                 onPanResponderRelease: (_, g) => {
                     const moved = Math.abs(g.dx) + Math.abs(g.dy);
@@ -1278,6 +1283,11 @@ export default function CanvasScreen() {
                 <Pressable style={styles.sideToggle} onPress={() => { h.tap(); setSideOpen((v) => !v); }} hitSlop={6}>
                     <Text style={styles.sideToggleText}>▤</Text>
                 </Pressable>
+                {moveMode ? (
+                    <View style={styles.modeHint} pointerEvents="none">
+                        <Text style={styles.modeHintText}>✥ 抓手模式 · 按住拖动平移</Text>
+                    </View>
+                ) : null}
                 <Svg style={StyleSheet.absoluteFill} pointerEvents="none">
                     <Defs>
                         {background === "dots" ? (
@@ -1472,44 +1482,67 @@ export default function CanvasScreen() {
                       })()
                     : null}
                 {selectedIds.length === 1
-                    ? (() => {
-                          const n = nodes.find((x) => x.id === selectedIds[0]);
-                          if (!n) return null;
-                          const left = n.position.x * vp.k + vp.tx;
-                          const top = n.position.y * vp.k + vp.ty;
-                          return (
-                              <View style={[styles.nodeToolbar, { left, top: top - 34 }]}>
-                                  <Pressable
-                                      style={styles.nodeToolBtn}
-                                      onPress={() => {
-                                          h.tap();
-                                          setEditorId(n.id);
-                                      }}
-                                  >
-                                      <Text style={styles.nodeToolGlyph}>✎</Text>
-                                  </Pressable>
-                                  <Pressable
-                                      style={styles.nodeToolBtn}
-                                      onPress={() => {
-                                          h.tap();
-                                          copySelection();
-                                      }}
-                                  >
-                                      <Text style={styles.nodeToolGlyph}>⧉</Text>
-                                  </Pressable>
-                                  <Pressable
-                                      style={styles.nodeToolBtn}
-                                      onPress={() => {
-                                          h.warn();
-                                          deleteSelected();
-                                      }}
-                                  >
-                                      <Text style={[styles.nodeToolGlyph, { color: c.danger }]}>⌫</Text>
+                ? (() => {
+                      const n = nodes.find((x) => x.id === selectedIds[0]);
+                      if (!n) return null;
+                      const isText = n.type === CanvasNodeType.Text;
+                      const ratioLabel = "1:1";
+                      const countLabel = "1 张";
+                      return (
+                          <View style={[styles.nodePanel, { paddingBottom: gap.sm }]}>
+                              <View style={styles.nodePanelHead}>
+                                  <Text style={styles.nodePanelLabel}>参考内容</Text>
+                                  <Pressable style={styles.nodePanelAdd} onPress={() => void uploadAsset()} hitSlop={6}>
+                                      <Text style={styles.nodePanelAddText}>＋</Text>
                                   </Pressable>
                               </View>
-                          );
-                      })()
-                    : null}
+
+                              <TextInput
+                                  value={promptText}
+                                  onChangeText={setPromptText}
+                                  placeholder={isText ? "输入文本内容" : "描述要生成的图片内容"}
+                                  placeholderTextColor={c.textFaint}
+                                  multiline
+                                  style={styles.nodePanelInput}
+                              />
+
+                              <View style={styles.nodePanelTools}>
+                                  <Pressable onPress={() => setEditorId(n.id)} hitSlop={6}>
+                                      <Text style={styles.nodePanelIcon}>⤢</Text>
+                                  </Pressable>
+                                  <Pressable onPress={() => setListOpen(true)} hitSlop={6}>
+                                      <Text style={styles.nodePanelIcon}>▤</Text>
+                                  </Pressable>
+                                  <Pressable style={styles.nodePanelChip} onPress={() => setPromptOpen(true)}>
+                                      <Text style={styles.nodePanelChipText} numberOfLines={1}>
+                                          {imageModel}
+                                      </Text>
+                                      <Text style={styles.nodePanelChipChev}>⌄</Text>
+                                  </Pressable>
+                                  <Pressable style={styles.nodePanelChip} onPress={() => setPromptOpen(true)}>
+                                      <Text style={styles.nodePanelChipText}>
+                                          自动 · {ratioLabel} · {countLabel}
+                                      </Text>
+                                  </Pressable>
+                                  <Pressable style={styles.nodePanelChip} onPress={() => setCameraNode(n.id)}>
+                                      <Text style={styles.nodePanelChipText}>◉ 摄像机</Text>
+                                  </Pressable>
+                                  <View style={styles.nodePanelSpacer} />
+                                  <View style={styles.nodePanelChip}>
+                                      <Text style={styles.nodePanelChipText}>⚡{Math.round(credits)}</Text>
+                                  </View>
+                                  <Pressable
+                                      style={[styles.nodePanelSend, busy && { opacity: 0.5 }]}
+                                      onPress={() => void generateIntoNode(n.id)}
+                                      disabled={busy}
+                                  >
+                                      <Text style={styles.nodePanelSendText}>↑</Text>
+                                  </Pressable>
+                              </View>
+                          </View>
+                      );
+                  })()
+                : null}
                 {nodes.length === 0 ? (
                     <View pointerEvents="none" style={styles.emptyOverlay}>
                         <Text style={styles.emptyTitle}>空画布</Text>
@@ -2013,6 +2046,17 @@ const useStyles = makeStyles((c) => ({
         justifyContent: "center",
     },
     sideToggleText: { color: c.text, fontSize: font.md },
+    modeHint: {
+        position: "absolute",
+        alignSelf: "center",
+        top: gap.sm,
+        zIndex: 25,
+        backgroundColor: c.chipBg,
+        borderRadius: radius.pill,
+        paddingHorizontal: gap.md,
+        paddingVertical: 6,
+    },
+    modeHintText: { color: c.textDim, fontSize: font.xs },
     zoomWrap: {
         position: "absolute",
         left: gap.md,
@@ -2171,6 +2215,49 @@ const useStyles = makeStyles((c) => ({
         paddingTop: gap.sm,
         gap: gap.xs,
     },
+    nodePanelHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+    nodePanelLabel: { color: c.textDim, fontSize: font.xs },
+    nodePanelAdd: {
+        width: 28,
+        height: 28,
+        borderRadius: radius.sm,
+        borderWidth: 1,
+        borderColor: c.border,
+        alignItems: "center",
+        justifyContent: "center",
+    },
+    nodePanelAddText: { color: c.textDim, fontSize: font.md },
+    nodePanelTools: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: gap.sm,
+        marginTop: 2,
+    },
+    nodePanelIcon: { color: c.textDim, fontSize: font.md, paddingHorizontal: 2 },
+    nodePanelChip: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 4,
+        paddingHorizontal: gap.sm,
+        paddingVertical: 6,
+        borderRadius: radius.pill,
+        backgroundColor: c.surfaceAlt,
+        borderWidth: 1,
+        borderColor: c.border,
+        maxWidth: 150,
+    },
+    nodePanelChipText: { color: c.text, fontSize: font.xs },
+    nodePanelChipChev: { color: c.textFaint, fontSize: font.xs },
+    nodePanelSpacer: { flex: 1 },
+    nodePanelSend: {
+        width: 32,
+        height: 32,
+        borderRadius: 16,
+        backgroundColor: c.accent,
+        alignItems: "center",
+        justifyContent: "center",
+    },
+    nodePanelSendText: { color: c.accentText, fontSize: font.md, fontWeight: "800" },
     nodePanelInput: {
         backgroundColor: c.surface,
         borderRadius: radius.md,
