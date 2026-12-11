@@ -1,205 +1,257 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Asset } from "expo-asset";
 import { GLView, type ExpoWebGLRenderingContext } from "expo-gl";
 import * as MediaLibrary from "expo-media-library";
-import { Alert, PanResponder, ScrollView, Text, View } from "react-native";
+import { router, useLocalSearchParams } from "expo-router";
+import {
+    Aperture,
+    Box,
+    Camera as CameraIcon,
+    ChevronLeft,
+    Diamond,
+    Eye,
+    EyeOff,
+    Film,
+    Grid2x2,
+    Layers,
+    Pause,
+    PersonStanding,
+    Play,
+    RotateCcw,
+    Save,
+    SlidersHorizontal,
+    Tag,
+    UserPlus,
+    Video,
+} from "lucide-react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Alert, PanResponder, Pressable, ScrollView, Text, View } from "react-native";
 
+import { CharacterPanel, ScenePanel, SceneTree, TimelinePanel } from "../components/director/panels";
+import {
+    defaultScene,
+    hexToRgb,
+    makeCamera,
+    makeCharacter,
+    pushObjKey,
+    pushPoseKey,
+    sampleKeys,
+    samplePose,
+    DURATION,
+    type DObject,
+    type Ease,
+    type ObjKey,
+    type SceneSettings,
+} from "../components/director/types";
 import { listCanvasProjects, saveCanvasProject } from "../lib/api";
-import { loadGlbMesh, type GlbMesh } from "../lib/glb";
+import { loadGlbSkeleton, poseVertices, controlsKey, type Skeleton } from "../lib/skeleton";
 import { useHaptics } from "../lib/haptics";
 import { useAppStore } from "../lib/store";
-import { font, gap, makeStyles, radius, useColors } from "../lib/theme";
-import { Button, Chip, Section } from "../lib/ui";
+import { font, gap, makeStyles, radius, useColors, useIsDark } from "../lib/theme";
 
 /* ---------------- mat4 ---------------- */
 type M4 = Float32Array;
-const m4 = {
-    identity(): M4 {
-        const m = new Float32Array(16);
-        m[0] = m[5] = m[10] = m[15] = 1;
-        return m;
-    },
-    perspective(fov: number, aspect: number, near: number, far: number): M4 {
-        const f = 1 / Math.tan(fov / 2);
-        const m = new Float32Array(16);
-        m[0] = f / aspect;
-        m[5] = f;
-        m[10] = (far + near) / (near - far);
-        m[11] = -1;
-        m[14] = (2 * far * near) / (near - far);
-        return m;
-    },
-    lookAt(eye: [number, number, number], target: [number, number, number], up: [number, number, number]): M4 {
-        const z = norm(sub(eye, target));
-        const x = norm(cross(up, z));
-        const y = cross(z, x);
-        const m = new Float32Array(16);
-        m[0] = x[0];
-        m[1] = y[0];
-        m[2] = z[0];
-        m[4] = x[1];
-        m[5] = y[1];
-        m[6] = z[1];
-        m[8] = x[2];
-        m[9] = y[2];
-        m[10] = z[2];
-        m[12] = -dot(x, eye);
-        m[13] = -dot(y, eye);
-        m[14] = -dot(z, eye);
-        m[15] = 1;
-        return m;
-    },
-    mul(a: M4, b: M4): M4 {
-        const o = new Float32Array(16);
-        for (let cc = 0; cc < 4; cc++)
-            for (let r = 0; r < 4; r++)
-                o[cc * 4 + r] =
-                    a[r] * b[cc * 4] +
-                    a[4 + r] * b[cc * 4 + 1] +
-                    a[8 + r] * b[cc * 4 + 2] +
-                    a[12 + r] * b[cc * 4 + 3];
-        return o;
-    },
-    translate(x: number, y: number, z: number): M4 {
-        const m = m4.identity();
-        m[12] = x;
-        m[13] = y;
-        m[14] = z;
-        return m;
-    },
-    ry(a: number): M4 {
-        const m = m4.identity();
-        const c = Math.cos(a);
-        const s = Math.sin(a);
-        m[0] = c;
-        m[2] = -s;
-        m[8] = s;
-        m[10] = c;
-        return m;
-    },
-    scale(s: number): M4 {
-        const m = m4.identity();
-        m[0] = m[5] = m[10] = s;
-        return m;
-    },
+
+const I16 = (): M4 => {
+    const m = new Float32Array(16);
+    m[0] = m[5] = m[10] = m[15] = 1;
+    return m;
 };
 
-function sub(a: number[], b: number[]) {
-    return [a[0] - b[0], a[1] - b[1], a[2] - b[2]] as [number, number, number];
-}
-function cross(a: number[], b: number[]) {
-    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]] as [number, number, number];
-}
-function dot(a: number[], b: number[]) {
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-function norm(a: number[]): [number, number, number] {
-    const l = Math.hypot(a[0], a[1], a[2]) || 1;
-    return [a[0] / l, a[1] / l, a[2] / l];
+function mul(a: M4, b: M4): M4 {
+    const o = new Float32Array(16);
+    for (let c = 0; c < 4; c++)
+        for (let r = 0; r < 4; r++)
+            o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+    return o;
 }
 
-const VERT = `attribute vec3 a_pos; uniform mat4 u_mvp; void main(){ gl_Position = u_mvp * vec4(a_pos,1.0); }`;
-const FRAG = `precision mediump float; uniform vec3 u_color; void main(){ gl_FragColor = vec4(u_color,1.0); }`;
-
-function cube(size: number) {
-    const s = size / 2;
-    const p = [
-        [-s, -s, -s], [s, -s, -s], [s, s, -s], [-s, s, -s],
-        [-s, -s, s], [s, -s, s], [s, s, s], [-s, s, s],
-    ];
-    const idx = [
-        [0, 1, 2], [0, 2, 3], [4, 6, 5], [4, 7, 6],
-        [0, 4, 5], [0, 5, 1], [3, 2, 6], [3, 6, 7],
-        [1, 5, 6], [1, 6, 2], [0, 3, 7], [0, 7, 4],
-    ];
-    return idx.flatMap((t) => t.flatMap((i) => p[i]));
+function perspective(fovDeg: number, aspect: number, near: number, far: number): M4 {
+    const f = 1 / Math.tan((fovDeg * Math.PI) / 360);
+    const m = new Float32Array(16);
+    m[0] = f / aspect;
+    m[5] = f;
+    m[10] = (far + near) / (near - far);
+    m[11] = -1;
+    m[14] = (2 * far * near) / (near - far);
+    return m;
 }
 
-/* ---------------- 动画数据 ---------------- */
-type ObjKey = { t: number; x: number; z: number; ry: number; s: number };
-type CamKey = { t: number; yaw: number; pitch: number; dist: number; fov: number };
-type Actor = { id: string; name: string; color: [number, number, number]; keys: ObjKey[] };
-
-const DEFAULT_OBJ = { x: 0, z: 0, ry: 0, s: 1 };
-const DEFAULT_CAM = { yaw: 0.6, pitch: 0.35, dist: 7, fov: 55 };
-const DURATION = 10;
-
-function sample<T extends { t: number }>(keys: T[], t: number, fallback: T): T {
-    if (!keys.length) return fallback;
-    const sorted = [...keys].sort((a, b) => a.t - b.t);
-    if (t <= sorted[0].t) return sorted[0];
-    if (t >= sorted[sorted.length - 1].t) return sorted[sorted.length - 1];
-    for (let i = 0; i < sorted.length - 1; i++) {
-        const a = sorted[i];
-        const b = sorted[i + 1];
-        if (t >= a.t && t <= b.t) {
-            const k = (t - a.t) / Math.max(0.0001, b.t - a.t);
-            const out = { ...a } as T;
-            (Object.keys(a) as (keyof T)[]).forEach((key) => {
-                if (key === "t") return;
-                const av = a[key] as unknown as number;
-                const bv = b[key] as unknown as number;
-                (out[key] as unknown as number) = av + (bv - av) * k;
-            });
-            return out;
-        }
-    }
-    return sorted[0];
+function lookAt(eye: number[], target: number[], up: number[] = [0, 1, 0]): M4 {
+    const zx = eye[0] - target[0];
+    const zy = eye[1] - target[1];
+    const zz = eye[2] - target[2];
+    let l = Math.hypot(zx, zy, zz) || 1;
+    const z = [zx / l, zy / l, zz / l];
+    let xx = up[1] * z[2] - up[2] * z[1];
+    let xy = up[2] * z[0] - up[0] * z[2];
+    let xz = up[0] * z[1] - up[1] * z[0];
+    l = Math.hypot(xx, xy, xz) || 1;
+    const x = [xx / l, xy / l, xz / l];
+    const y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]];
+    const m = new Float32Array(16);
+    m[0] = x[0];
+    m[1] = y[0];
+    m[2] = z[0];
+    m[4] = x[1];
+    m[5] = y[1];
+    m[6] = z[1];
+    m[8] = x[2];
+    m[9] = y[2];
+    m[10] = z[2];
+    m[12] = -(x[0] * eye[0] + x[1] * eye[1] + x[2] * eye[2]);
+    m[13] = -(y[0] * eye[0] + y[1] * eye[1] + y[2] * eye[2]);
+    m[14] = -(z[0] * eye[0] + z[1] * eye[1] + z[2] * eye[2]);
+    m[15] = 1;
+    return m;
 }
 
-function pushKey<T extends { t: number }>(keys: T[], key: T): T[] {
-    const near = keys.find((k) => Math.abs(k.t - key.t) < 0.05);
-    if (near) return keys.map((k) => (k === near ? key : k));
-    return [...keys, key].sort((a, b) => a.t - b.t);
+function TRS(pos: number[], eulerDeg: number[], scale: number | number[]): M4 {
+    const s = typeof scale === "number" ? [scale, scale, scale] : scale;
+    const [ax, ay, az] = [(eulerDeg[0] * Math.PI) / 180, (eulerDeg[1] * Math.PI) / 180, (eulerDeg[2] * Math.PI) / 180];
+    const cx = Math.cos(ax),
+        sx = Math.sin(ax);
+    const cy = Math.cos(ay),
+        sy = Math.sin(ay);
+    const cz = Math.cos(az),
+        sz = Math.sin(az);
+    // R = Ry * Rx * Rz (Y 为主旋转)
+    const r00 = cy * cz + sy * sx * sz;
+    const r01 = cx * sz;
+    const r02 = -sy * cz + cy * sx * sz;
+    const r10 = -cy * sz + sy * sx * cz;
+    const r11 = cx * cz;
+    const r12 = sy * sz + cy * sx * cz;
+    const r20 = sy * cx;
+    const r21 = -sx;
+    const r22 = cy * cx;
+    const m = new Float32Array(16);
+    m[0] = r00 * s[0];
+    m[1] = r10 * s[0];
+    m[2] = r20 * s[0];
+    m[4] = r01 * s[1];
+    m[5] = r11 * s[1];
+    m[6] = r21 * s[1];
+    m[8] = r02 * s[2];
+    m[9] = r12 * s[2];
+    m[10] = r22 * s[2];
+    m[12] = pos[0];
+    m[13] = pos[1];
+    m[14] = pos[2];
+    m[15] = 1;
+    return m;
 }
+
+/** 投影到屏幕（点） */
+function project(mvp: M4, p: number[], width: number, height: number): { x: number; y: number; ok: boolean } {
+    const x = mvp[0] * p[0] + mvp[4] * p[1] + mvp[8] * p[2] + mvp[12];
+    const y = mvp[1] * p[0] + mvp[5] * p[1] + mvp[9] * p[2] + mvp[13];
+    const w = mvp[3] * p[0] + mvp[7] * p[1] + mvp[11] * p[2] + mvp[15];
+    if (w <= 0.0001) return { x: 0, y: 0, ok: false };
+    return { x: (x / w / 2 + 0.5) * width, y: (1 - (y / w / 2 + 0.5)) * height, ok: true };
+}
+
+const VERT = "attribute vec3 a_pos; uniform mat4 u_mvp; void main(){ gl_Position = u_mvp * vec4(a_pos,1.0); }";
+const FRAG = "precision mediump float; uniform vec3 u_color; void main(){ gl_FragColor = vec4(u_color,1.0); }";
+
+const STORE_KEY = "infinite-canvas-director-v1";
+
+type DragState = { mode: "orbit" | "pan"; lastX: number; lastY: number; lastDist: number; travel: number };
 
 export default function DirectorScreen() {
     const styles = useStyles();
     const c = useColors();
+    const dark = useIsDark();
     const h = useHaptics();
     const serverUrl = useAppStore((s) => s.serverUrl);
     const token = useAppStore((s) => s.token);
+    const params = useLocalSearchParams<{ id?: string }>();
 
-    const [actors, setActors] = useState<Actor[]>([
-        { id: "a1", name: "角色 1", color: [0.82, 0.48, 0.21], keys: [] },
-        { id: "a2", name: "角色 2", color: [0.24, 0.54, 0.91], keys: [] },
-        { id: "a3", name: "角色 3", color: [0.28, 0.67, 0.35], keys: [] },
-    ]);
-    const [camKeys, setCamKeys] = useState<CamKey[]>([]);
+    const [objects, setObjects] = useState<DObject[]>(() => [makeCharacter(0), makeCharacter(1), makeCharacter(2), makeCamera(0)]);
+    const [scene, setScene] = useState<SceneSettings>(() => defaultScene(!dark));
+    const [selectedId, setSelectedId] = useState<string | null>(null);
     const [time, setTime] = useState(0);
     const [playing, setPlaying] = useState(false);
+    const [mode, setMode] = useState<"director" | "camera">("director");
+    const [activeCam, setActiveCam] = useState<string | null>(() => "cam_default");
+    const [panel, setPanel] = useState<"none" | "scene" | "props" | "tree">("none");
+    const [tab, setTab] = useState<"props" | "pose">("pose");
+    const [labels, setLabels] = useState<{ id: string; name: string; x: number; y: number; color: string }[]>([]);
+    const [mesh, setMesh] = useState<Skeleton | null>(null);
     const [busy, setBusy] = useState(false);
-    const [crowd, setCrowd] = useState(0);
-    const [crowdRadius, setCrowdRadius] = useState(4);
-    const [pose, setPose] = useState<"stand" | "crouch" | "jump">("stand");
-    const [slot, setSlot] = useState(0);
+    const [meshError, setMeshError] = useState<string | null>(null);
 
+    /* 相机 */
+    const [orbit, setOrbit] = useState({ yaw: 0.62, pitch: 0.28, dist: 6.4, target: [0, 0.95, 0] as number[] });
 
-    const [mesh, setMesh] = useState<GlbMesh | null>(null);
+    const glRef = useRef<ExpoWebGLRenderingContext | null>(null);
+    const redrawRef = useRef<() => void>(() => undefined);
+    const viewSize = useRef({ w: 1, h: 1 });
+    const loopRef = useRef<number | null>(null);
+    const dragRef = useRef<DragState>({ mode: "orbit", lastX: 0, lastY: 0, lastDist: 0, travel: 0 });
+    const lastLabelAt = useRef(0);
+    const labelCountRef = useRef(0);
+    labelCountRef.current = labels.length;
+
+    const stateRef = useRef({ objects, scene, time, orbit, mode, activeCam, mesh, selectedId });
+    stateRef.current = { objects, scene, time, orbit, mode, activeCam, mesh, selectedId };
+
+    useEffect(() => {
+        if (activeCam && objects.some((o) => o.id === activeCam)) return;
+        const first = objects.find((o) => o.kind === "camera");
+        if (first) setActiveCam(first.id);
+    }, [activeCam, objects]);
+
+    const selected = useMemo(() => objects.find((o) => o.id === selectedId) ?? null, [objects, selectedId]);
+    const selectedRef = useRef<DObject | null>(null);
+    selectedRef.current = selected;
+
+    /* ---------------- 载入 GLB ---------------- */
     useEffect(() => {
         let alive = true;
         (async () => {
             try {
                 const asset = Asset.fromModule(require("../../assets/director/mannequin.glb"));
                 await asset.downloadAsync();
-                const loaded = await loadGlbMesh(asset.localUri ?? asset.uri);
-                if (alive) setMesh(loaded);
-            } catch {
-                // 加载失败时继续用立方体占位
+                const sk = await loadGlbSkeleton(asset.localUri ?? asset.uri);
+                if (alive) setMesh(sk);
+            } catch (e) {
+                if (alive) setMeshError(e instanceof Error ? e.message : "模型加载失败");
             }
         })();
         return () => {
             alive = false;
         };
     }, []);
-    const glRef = useRef<ExpoWebGLRenderingContext | null>(null);
-    const redrawRef = useRef<() => void>(() => undefined);
-    const loopRef = useRef<number | null>(null);
-    const timelineRef = useRef(1);
-    const stateRef = useRef({ actors, camKeys, time, crowd, crowdRadius, pose, mesh });
 
-    stateRef.current = { actors, camKeys, time, crowd, crowdRadius, pose, mesh };
+    /* ---------------- 本地持久化 ---------------- */
+    const loadedRef = useRef(false);
+    useEffect(() => {
+        (async () => {
+            try {
+                const raw = await AsyncStorage.getItem(STORE_KEY);
+                if (raw) {
+                    const data = JSON.parse(raw) as { objects?: DObject[]; scene?: SceneSettings };
+                    if (Array.isArray(data.objects) && data.objects.length) setObjects(data.objects);
+                    if (data.scene) setScene({ ...defaultScene(!dark), ...data.scene });
+                }
+            } catch {
+                /* 忽略损坏的本地存档 */
+            } finally {
+                loadedRef.current = true;
+            }
+        })();
+    }, [dark]);
 
+    useEffect(() => {
+        if (!loadedRef.current) return;
+        const id = setTimeout(() => {
+            void AsyncStorage.setItem(STORE_KEY, JSON.stringify({ objects, scene }));
+        }, 400);
+        return () => clearTimeout(id);
+    }, [objects, scene]);
+
+    /* ---------------- 播放 ---------------- */
     const repaint = useCallback(() => {
         requestAnimationFrame(() => redrawRef.current());
     }, []);
@@ -228,7 +280,8 @@ export default function DirectorScreen() {
         };
     }, [playing, repaint]);
 
-    const onContextCreate = useCallback(async (gl: ExpoWebGLRenderingContext) => {
+    /* ---------------- GL 初始化 ---------------- */
+    const onContextCreate = useCallback((gl: ExpoWebGLRenderingContext) => {
         glRef.current = gl;
         const compile = (type: number, src: string) => {
             const sh = gl.createShader(type)!;
@@ -241,195 +294,389 @@ export default function DirectorScreen() {
         gl.attachShader(program, compile(gl.FRAGMENT_SHADER, FRAG));
         gl.linkProgram(program);
         gl.useProgram(program);
+        gl.getExtension("OES_element_index_uint");
 
         const aPos = gl.getAttribLocation(program, "a_pos");
         const uMvp = gl.getUniformLocation(program, "u_mvp");
         const uColor = gl.getUniformLocation(program, "u_color");
-        const buf = gl.createBuffer();
 
-        const draw = (verts: number[], color: [number, number, number], mvp: M4) => {
-            gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        const lifts = new Map<string, number>();
+        const floorLift = (sk: Skeleton, poseId: string, controls: Record<string, number>, key: string) => {
+            const hit = lifts.get(key);
+            if (hit !== undefined) return hit;
+            const v = poseVertices(sk, poseId, controls);
+            let min = Infinity;
+            for (let i = 1; i < v.length; i += 3) if (v[i] < min) min = v[i];
+            const lift = min < 0 ? -min : 0;
+            lifts.set(key, lift);
+            return lift;
+        };
+
+        const scratch = gl.createBuffer()!;
+        const idxBuf = gl.createBuffer()!;
+        const posBufs = new Map<string, WebGLBuffer>();
+        const uploaded = new Set<string>();
+
+        const drawArray = (verts: number[], color: [number, number, number], mvp: M4, kind: number) => {
+            gl.bindBuffer(gl.ARRAY_BUFFER, scratch);
             gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.STATIC_DRAW);
             gl.enableVertexAttribArray(aPos);
             gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0);
             gl.uniformMatrix4fv(uMvp, false, mvp);
             gl.uniform3f(uColor, color[0], color[1], color[2]);
-            gl.drawArrays(gl.TRIANGLES, 0, verts.length / 3);
+            gl.drawArrays(kind, 0, verts.length / 3);
         };
 
         const redraw = () => {
-            const w = gl.drawingBufferWidth;
-            const hh = gl.drawingBufferHeight;
+            const sk = stateRef.current.mesh;
+            const snap = stateRef.current;
+            const w = gl.drawingBufferWidth || 1;
+            const hh = gl.drawingBufferHeight || 1;
             gl.viewport(0, 0, w, hh);
-            gl.clearColor(0.07, 0.07, 0.08, 1);
+            const sky = hexToRgb(snap.scene.skyColor);
+            gl.clearColor(sky[0], sky[1], sky[2], 1);
             gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
             gl.enable(gl.DEPTH_TEST);
+            gl.depthFunc(gl.LEQUAL);
 
-            const snap = stateRef.current;
-            const cam = sample(snap.camKeys, snap.time, { t: 0, ...DEFAULT_CAM });
-            const eye: [number, number, number] = [
-                Math.sin(cam.yaw) * Math.cos(cam.pitch) * cam.dist,
-                0.9 + Math.sin(cam.pitch) * cam.dist * 0.6,
-                Math.cos(cam.yaw) * Math.cos(cam.pitch) * cam.dist,
-            ];
-            const view = m4.lookAt(eye, [0, 0.9, 0], [0, 1, 0]);
-            const proj = m4.perspective((cam.fov * Math.PI) / 180, w / hh, 0.1, 120);
-            const vp = m4.mul(proj, view);
+            /* 相机 */
+            let view: M4;
+            let proj: M4;
+            const camObj = snap.objects.find((o) => o.id === snap.activeCam && o.kind === "camera") ?? null;
+            if (snap.mode === "camera" && camObj) {
+                const ry = (camObj.ry * Math.PI) / 180;
+                const eye = [camObj.pos[0], camObj.pos[1] + 0.9, camObj.pos[2]];
+                const target = [eye[0] - Math.sin(ry) * 6, eye[1] - 0.35, eye[2] - Math.cos(ry) * 6];
+                view = lookAt(eye, target);
+                proj = perspective(camObj.fov, w / hh, 0.05, 200);
+            } else {
+                const o = snap.orbit;
+                const eye = [
+                    o.target[0] + Math.sin(o.yaw) * Math.cos(o.pitch) * o.dist,
+                    o.target[1] + Math.sin(o.pitch) * o.dist,
+                    o.target[2] + Math.cos(o.yaw) * Math.cos(o.pitch) * o.dist,
+                ];
+                view = lookAt(eye, o.target);
+                proj = perspective(52, w / hh, 0.05, 200);
+            }
+            const vp = mul(proj, view);
 
-            const half = 10;
-            for (let i = -half; i <= half; i++) {
-                draw([-half, 0, i, half, 0, i, half, 0.01, i, -half, 0, i, half, 0.01, i, -half, 0.01, i], [0.16, 0.16, 0.18], vp);
-                draw([i, 0, -half, i, 0, half, i, 0.01, half, i, 0, -half, i, 0.01, half, i, 0.01, -half], [0.16, 0.16, 0.18], vp);
+            /* 场景根 */
+            const s = snap.scene;
+            const root = TRS(s.position, s.rotation, s.scale);
+
+            /* 地面网格 */
+            const gridColor = dark ? [0.24, 0.25, 0.28] : [0.78, 0.79, 0.82];
+            if (s.showGround) {
+                const lines: number[] = [];
+                for (let i = -6; i <= 6; i++) {
+                    lines.push(i, 0, -6, i, 0, 6);
+                    lines.push(-6, 0, i, 6, 0, i);
+                }
+                drawArray(lines, gridColor as [number, number, number], mul(vp, root), gl.LINES);
             }
 
-            let idxBuf: WebGLBuffer | null = null;
-            const body = cube(1.5);
-            const meshData = snap.mesh;
-            const drawActor = (color: [number, number, number], mvp: M4) => {
-                if (!meshData) {
-                    draw(body, color, mvp);
+            /* 角色 */
+            const charColorOf = (hex: string) => hexToRgb(hex);
+            snap.objects.forEach((o) => {
+                if (!o.visible) return;
+                const key = sampleKeys(o.keys, snap.time, {
+                    t: 0,
+                    pos: o.pos,
+                    ry: o.ry,
+                    scale: o.scale,
+                    ease: "linear" as Ease,
+                });
+                const poseId = samplePose(o.poseKeys, snap.time, o.poseId);
+                const pkey = controlsKey(poseId, o.controls);
+                const lift = o.kind === "character" && sk ? floorLift(sk, poseId, o.controls, pkey) : 0;
+                const model = mul(root, TRS([key.pos[0], key.pos[1] + lift, key.pos[2]], [0, key.ry, 0], key.scale));
+
+                if (o.kind === "camera") {
+                    // 机位线框
+                    const giz = [
+                        0, 0, 0, -0.45, 0.28, 0.7, 0, 0, 0, 0.45, 0.28, 0.7, 0, 0, 0, 0.45, -0.28, 0.7, 0, 0, 0, -0.45, -0.28, 0.7,
+                        -0.45, 0.28, 0.7, 0.45, 0.28, 0.7, 0.45, 0.28, 0.7, 0.45, -0.28, 0.7, 0.45, -0.28, 0.7, -0.45, -0.28, 0.7,
+                        -0.45, -0.28, 0.7, -0.45, 0.28, 0.7,
+                    ];
+                    drawArray(giz, charColorOf(o.colorHex), mul(vp, model), gl.LINES);
                     return;
                 }
+                if (!sk) {
+                    drawArray(
+                        [0, 0, 0, 0.4, 0, 0, 0, 0.4, 0, 0, 0, 0.4, 0.4, 0.4, 0, 0, 0.4, 0.4, 0.4, 0, 0, 0, 0.4, 0, 0.4, 0.4, 0.4],
+                        charColorOf(o.colorHex),
+                        mul(vp, model),
+                        gl.TRIANGLES,
+                    );
+                    return;
+                }
+                const verts = poseVertices(sk, poseId, o.controls);
+                let buf = posBufs.get(pkey);
+                if (!buf) {
+                    buf = gl.createBuffer()!;
+                    posBufs.set(pkey, buf);
+                }
                 gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-                gl.bufferData(gl.ARRAY_BUFFER, meshData.positions, gl.STATIC_DRAW);
+                if (!uploaded.has(pkey)) {
+                    gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
+                    uploaded.add(pkey);
+                }
                 gl.enableVertexAttribArray(aPos);
                 gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0);
-                if (!idxBuf) idxBuf = gl.createBuffer();
                 gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf);
-                gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, meshData.indices, gl.STATIC_DRAW);
-                gl.uniformMatrix4fv(uMvp, false, mvp);
-                gl.uniform3f(uColor, color[0], color[1], color[2]);
-                gl.drawElements(gl.TRIANGLES, meshData.indices.length, gl.UNSIGNED_INT, 0);
-            };
-            const poseOf = (ps: string) =>
-                ps === "crouch" ? { y: 0.45, sy: 0.6 } : ps === "jump" ? { y: 1.35, sy: 1.1 } : { y: 0.75, sy: 1 };
-            const poseT = poseOf(snap.pose);
-            snap.actors.forEach((actor, i) => {
-                const k = sample(actor.keys, snap.time, {
-                    t: 0,
-                    ...DEFAULT_OBJ,
-                    x: Math.cos((i / Math.max(1, snap.actors.length)) * Math.PI * 2) * 1.8,
-                    z: Math.sin((i / Math.max(1, snap.actors.length)) * Math.PI * 2) * 1.8,
-                });
-                const model = m4.mul(
-                    m4.translate(k.x, poseT.y * k.s, k.z),
-                    m4.mul(m4.ry(k.ry), m4.scale(k.s * (snap.pose === "stand" ? 1 : poseT.sy))),
-                );
-                drawActor(actor.color, m4.mul(vp, model));
+                gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, sk.indices, gl.STATIC_DRAW);
+                gl.uniformMatrix4fv(uMvp, false, mul(vp, model));
+                const rgb = charColorOf(o.colorHex);
+                gl.uniform3f(uColor, rgb[0], rgb[1], rgb[2]);
+                gl.drawElements(gl.TRIANGLES, sk.indices.length, gl.UNSIGNED_INT, 0);
             });
 
-            // 群众阵列
-            if (snap.crowd > 0) {
-                const small = cube(0.7);
-                const dim: [number, number, number] = [0.42, 0.44, 0.48];
-                for (let i = 0; i < snap.crowd; i++) {
-                    const a = (i / snap.crowd) * Math.PI * 2;
-                    const r = snap.crowdRadius;
-                    const cx = Math.cos(a) * r;
-                    const cz = Math.sin(a) * r;
-                    draw(small, dim, m4.mul(vp, m4.translate(cx, 0.35, cz)));
+            /* 选中环 */
+            const sel = snap.objects.find((o) => o.id === snap.selectedId);
+            if (sel) {
+                const ring: number[] = [];
+                for (let i = 0; i < 40; i++) {
+                    const a0 = (i / 40) * Math.PI * 2;
+                    const a1 = ((i + 1) / 40) * Math.PI * 2;
+                    ring.push(Math.cos(a0) * 0.55, 0.012, Math.sin(a0) * 0.55, Math.cos(a1) * 0.55, 0.012, Math.sin(a1) * 0.55);
                 }
+                const accent = hexToRgb(c.accent);
+                drawArray(ring, accent, mul(vp, mul(root, TRS(sel.pos, [0, 0, 0], sel.scale))), gl.LINES);
             }
 
-            draw(cube(0.22), [0.95, 0.75, 0.2], m4.mul(vp, m4.translate(eye[0], eye[1], eye[2])));
-
             gl.endFrameEXP();
+
+            /* 标签投影 */
+            if (s.showLabels) {
+                const now = Date.now();
+                if (now - lastLabelAt.current > 140) {
+                    lastLabelAt.current = now;
+                    const vs = viewSize.current;
+                    const next = snap.objects
+                        .filter((o) => o.visible)
+                        .map((o) => {
+                            const key = sampleKeys(o.keys, snap.time, {
+                                t: 0,
+                                pos: o.pos,
+                                ry: o.ry,
+                                scale: o.scale,
+                                ease: "linear" as Ease,
+                            });
+                            const topY = o.kind === "camera" ? key.pos[1] + 0.45 : key.pos[1] + 1.92 * key.scale;
+                            const p = project(
+                                mul(vp, mul(root, TRS([key.pos[0], topY, key.pos[2]], [0, 0, 0], 1))),
+                                [0, 0, 0],
+                                vs.w,
+                                vs.h,
+                            );
+                            return { id: o.id, name: o.name, x: p.x, y: p.y, color: o.colorHex, ok: p.ok };
+                        })
+                        .filter((x) => x.ok && x.x > -80 && x.x < viewSize.current.w + 80 && x.y > -40 && x.y < viewSize.current.h + 40)
+                        .map(({ id, name, x, y, color }) => ({ id, name, x, y, color }));
+                    setLabels(next);
+                }
+            } else if (labelCountRef.current > 0) {
+                setLabels([]);
+            }
         };
 
         redrawRef.current = redraw;
         redraw();
-    }, []);
+    }, [c.accent, dark]);
 
-    const applySlot = useCallback(
-        (n: number) => {
-            h.tap();
-            setSlot(n);
-            const presets = [
-                { yaw: 0.6, pitch: 0.35, dist: 7, fov: 55 },
-                { yaw: 2.2, pitch: 0.25, dist: 5.2, fov: 40 },
-                { yaw: -1.1, pitch: 0.6, dist: 9.5, fov: 70 },
-            ];
-            const p = presets[n % presets.length];
-            setCamKeys([{ t: 0, ...p }]);
-            repaint();
-        },
-        [h, repaint],
-    );
-    const keyAll = useCallback(() => {
+    /* ---------------- 手势 ---------------- */
+    const pan = useRef(
+        PanResponder.create({
+            onStartShouldSetPanResponder: () => true,
+            onMoveShouldSetPanResponder: () => true,
+            onPanResponderGrant: (e) => {
+                const touches = e.nativeEvent.touches;
+                dragRef.current = {
+                    mode: touches.length > 1 ? "pan" : "orbit",
+                    lastX: e.nativeEvent.locationX,
+                    lastY: e.nativeEvent.locationY,
+                    lastDist: 0,
+                    travel: 0,
+                };
+            },
+            onPanResponderMove: (e) => {
+                const touches = e.nativeEvent.touches;
+                const d = dragRef.current;
+                if (touches.length > 1) {
+                    const [a, b] = touches;
+                    const dist = Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY);
+                    if (d.lastDist > 0) {
+                        const k = d.lastDist / Math.max(1, dist);
+                        setOrbit((o) => ({ ...o, dist: Math.min(30, Math.max(1.2, o.dist * k)) }));
+                    }
+                    d.lastDist = dist;
+                    const mx = (a.pageX + b.pageX) / 2;
+                    const my = (a.pageY + b.pageY) / 2;
+                    if (d.lastX && d.mode === "pan") {
+                        const dx = mx - d.lastX;
+                        const dy = my - d.lastY;
+                        setOrbit((o) => {
+                            const yaw = o.yaw;
+                            const right = [Math.cos(yaw), 0, -Math.sin(yaw)];
+                            const fwd = [Math.sin(yaw), 0, Math.cos(yaw)];
+                            const k2 = o.dist * 0.0016;
+                            return {
+                                ...o,
+                                target: [
+                                    o.target[0] - right[0] * dx * k2 - fwd[0] * dy * k2,
+                                    o.target[1],
+                                    o.target[2] - right[2] * dx * k2 - fwd[2] * dy * k2,
+                                ],
+                            };
+                        });
+                    }
+                    d.mode = "pan";
+                    d.lastX = mx;
+                    d.lastY = my;
+                    repaint();
+                    return;
+                }
+                const x = e.nativeEvent.locationX;
+                const y = e.nativeEvent.locationY;
+                const dx = x - d.lastX;
+                const dy = y - d.lastY;
+                d.lastX = x;
+                d.lastY = y;
+                d.travel += Math.abs(dx) + Math.abs(dy);
+                if (Math.abs(dx) + Math.abs(dy) > 1) d.mode = "orbit";
+                setOrbit((o) => ({
+                    ...o,
+                    yaw: o.yaw - dx * 0.012,
+                    pitch: Math.min(1.35, Math.max(-0.25, o.pitch + dy * 0.008)),
+                }));
+                repaint();
+            },
+            onPanResponderRelease: (e) => {
+                const d = dragRef.current;
+                if (d.travel < 8) pick(e.nativeEvent.locationX, e.nativeEvent.locationY);
+            },
+        }),
+    ).current;
+
+    /* 点选 */
+    const pick = useCallback((x: number, y: number) => {
+        const snap = stateRef.current;
+        const vs = viewSize.current;
+        const o = snap.orbit;
+        const eye = [
+            o.target[0] + Math.sin(o.yaw) * Math.cos(o.pitch) * o.dist,
+            o.target[1] + Math.sin(o.pitch) * o.dist,
+            o.target[2] + Math.cos(o.yaw) * Math.cos(o.pitch) * o.dist,
+        ];
+        const vp = mul(perspective(52, vs.w / Math.max(1, vs.h), 0.05, 200), lookAt(eye, o.target));
+        const root = TRS(snap.scene.position, snap.scene.rotation, snap.scene.scale);
+        const best = { id: "", d: 52 };
+        snap.objects.forEach((obj) => {
+            if (!obj.visible) return;
+            const key = sampleKeys(obj.keys, snap.time, { t: 0, pos: obj.pos, ry: obj.ry, scale: obj.scale, ease: "linear" });
+            const mid = [key.pos[0], key.pos[1] + (obj.kind === "camera" ? 0.85 : 0.95 * key.scale), key.pos[2]];
+            const p = project(mul(vp, mul(root, TRS(mid, [0, 0, 0], 1))), [0, 0, 0], vs.w, vs.h);
+            if (!p.ok) return;
+            const d = Math.hypot(p.x - x, p.y - y);
+            if (d < best.d) {
+                best.id = obj.id;
+                best.d = d;
+            }
+        });
+        if (best.id) {
+            h.select();
+            setSelectedId(best.id);
+        } else {
+            setSelectedId(null);
+        }
+    }, [h]);
+
+    /* ---------------- 操作 ---------------- */
+    const patchObject = useCallback((id: string, patch: Partial<DObject>) => {
+        setObjects((list) => list.map((o) => (o.id === id ? { ...o, ...patch } : o)));
+        repaint();
+    }, [repaint]);
+
+    const addCharacter = useCallback(() => {
         h.tap();
-        setActors((list) =>
-            list.map((a, i) => {
-                const cur = sample(a.keys, time, {
+        setObjects((list) => {
+            const next = makeCharacter(list.filter((o) => o.kind === "character").length);
+            setSelectedId(next.id);
+            return [...list, next];
+        });
+    }, [h]);
+
+    const addCamera = useCallback(() => {
+        h.tap();
+        setObjects((list) => {
+            const next = makeCamera(list.filter((o) => o.kind === "camera").length);
+            setActiveCam(next.id);
+            setSelectedId(next.id);
+            return [...list, next];
+        });
+    }, [h]);
+
+    const removeSelected = useCallback(() => {
+        if (!selected) return;
+        h.warn();
+        setObjects((list) => list.filter((o) => o.id !== selected.id));
+        setSelectedId(null);
+        setPanel("none");
+    }, [h, selected]);
+
+    const addKey = useCallback(() => {
+        if (!selected) return;
+        h.tap();
+        setObjects((list) =>
+            list.map((o) => {
+                if (o.id !== selected.id) return o;
+                const cur = sampleKeys(o.keys, time, {
                     t: 0,
-                    ...DEFAULT_OBJ,
-                    x: Math.cos((i / Math.max(1, list.length)) * Math.PI * 2) * 1.8,
-                    z: Math.sin((i / Math.max(1, list.length)) * Math.PI * 2) * 1.8,
+                    pos: o.pos,
+                    ry: o.ry,
+                    scale: o.scale,
+                    ease: "linear" as Ease,
                 });
-                return { ...a, keys: pushKey(a.keys, { ...cur, t: time }) };
+                return {
+                    ...o,
+                    keys: pushObjKey(o.keys, {
+                        t: time,
+                        pos: [cur.pos[0], cur.pos[1], cur.pos[2]],
+                        ry: cur.ry,
+                        scale: cur.scale,
+                        ease: "linear",
+                    }),
+                    poseKeys: pushPoseKey(o.poseKeys, { t: time, poseId: samplePose(o.poseKeys, time, o.poseId) }),
+                };
             }),
         );
-        setCamKeys((keys) => pushKey(keys, { ...sample(keys, time, { t: 0, ...DEFAULT_CAM }), t: time }));
         repaint();
-    }, [h, repaint, time]);
+    }, [h, repaint, selected, time]);
 
-    const nudge = useCallback(
-        (delta: number) => {
-            h.select();
-            setTime((t) => Math.max(0, Math.min(DURATION, t + delta)));
-            repaint();
-        },
-        [h, repaint],
-    );
-
-    const addActor = useCallback(() => {
-        if (actors.length >= 8) {
-            Alert.alert("角色上限", "最多 8 个。");
-            return;
-        }
-        h.tap();
-        const palette: [number, number, number][] = [
-            [0.85, 0.27, 0.27],
-            [0.55, 0.35, 0.82],
-            [0.2, 0.7, 0.7],
-            [0.9, 0.6, 0.2],
-        ];
-        setActors((list) => [
-            ...list,
-            {
-                id: `a${Date.now().toString(36)}`,
-                name: `角色 ${list.length + 1}`,
-                color: palette[list.length % palette.length],
-                keys: [],
-            },
-        ]);
-    }, [actors.length, h]);
-
-    const clearKeys = useCallback(() => {
+    const removeKey = useCallback(() => {
+        if (!selected) return;
         h.warn();
-        setActors((list) => list.map((a) => ({ ...a, keys: [] })));
-        setCamKeys([]);
-        setTime(0);
+        setObjects((list) =>
+            list.map((o) =>
+                o.id === selected.id
+                    ? {
+                          ...o,
+                          keys: o.keys.filter((k) => Math.abs(k.t - time) > 0.12),
+                          poseKeys: o.poseKeys.filter((k) => Math.abs(k.t - time) > 0.12),
+                      }
+                    : o,
+            ),
+        );
         repaint();
-    }, [h, repaint]);
+    }, [h, repaint, selected, time]);
 
-    const scrub = useMemo(
-        () =>
-            PanResponder.create({
-                onStartShouldSetPanResponder: () => true,
-                onMoveShouldSetPanResponder: () => true,
-                onPanResponderGrant: (e) => {
-                    const x = e.nativeEvent.locationX;
-                    setTime(Math.max(0, Math.min(DURATION, (x / (timelineRef.current || 1)) * DURATION)));
-                    repaint();
-                },
-                onPanResponderMove: (e) => {
-                    const x = e.nativeEvent.locationX;
-                    setTime(Math.max(0, Math.min(DURATION, (x / (timelineRef.current || 1)) * DURATION)));
-                    repaint();
-                },
-            }),
-        [repaint],
-    );
+    const setEase = useCallback((ease: Ease) => {
+        if (!selected) return;
+        setObjects((list) =>
+            list.map((o) => (o.id === selected.id ? { ...o, keys: o.keys.map((k) => ({ ...k, ease })) } : o)),
+        );
+    }, [selected]);
 
     const snapshot = useCallback(async (): Promise<string | null> => {
         const gl = glRef.current;
@@ -440,18 +687,66 @@ export default function DirectorScreen() {
 
     const saveShot = useCallback(async () => {
         const uri = await snapshot();
-        if (!uri) return Alert.alert("先等场景渲染", "GL 视图还没就绪。");
+        if (!uri) {
+            Alert.alert("先等场景渲染", "GL 视图还没就绪。");
+            return;
+        }
         const perm = await MediaLibrary.requestPermissionsAsync();
-        if (!perm.granted) return Alert.alert("没有相册权限", "去系统设置里打开照片权限。");
+        if (!perm.granted) {
+            Alert.alert("没有相册权限", "去系统设置里打开照片权限。");
+            return;
+        }
         await MediaLibrary.createAssetAsync(uri);
         h.success();
         Alert.alert("已保存", "当前画面进了相册。");
     }, [h, snapshot]);
 
+    const exportSequence = useCallback(async () => {
+        if (busy) return;
+        const perm = await MediaLibrary.requestPermissionsAsync();
+        if (!perm.granted) {
+            Alert.alert("没有相册权限", "去系统设置里打开照片权限。");
+            return;
+        }
+        setBusy(true);
+        h.grab();
+        const frames = 24;
+        const backup = time;
+        const saved: string[] = [];
+        try {
+            for (let i = 0; i < frames; i++) {
+                const t = (i / frames) * DURATION;
+                setTime(t);
+                await new Promise((r) => setTimeout(r, 60));
+                repaint();
+                await new Promise((r) => setTimeout(r, 60));
+                const uri = await snapshot();
+                if (uri) {
+                    await MediaLibrary.createAssetAsync(uri);
+                    saved.push(uri);
+                }
+            }
+            h.success();
+            Alert.alert("序列帧完成", `${saved.length} 帧已进相册（${frames} 帧 / ${DURATION}s）。`);
+        } catch (e) {
+            Alert.alert("导出中断", e instanceof Error ? e.message : "未知错误");
+        } finally {
+            setTime(backup);
+            setBusy(false);
+            repaint();
+        }
+    }, [busy, h, repaint, snapshot, time]);
+
     const sendToCanvas = useCallback(async () => {
-        if (!token) return Alert.alert("先登录", "写入画布需要登录账号。");
+        if (!token) {
+            Alert.alert("先登录", "写入画布需要登录账号。");
+            return;
+        }
         const uri = await snapshot();
-        if (!uri) return Alert.alert("先等场景渲染", "GL 视图还没就绪。");
+        if (!uri) {
+            Alert.alert("先等场景渲染", "GL 视图还没就绪。");
+            return;
+        }
         setBusy(true);
         try {
             const list = await listCanvasProjects(serverUrl, token);
@@ -474,7 +769,12 @@ export default function DirectorScreen() {
                             status: "success",
                             references: [uri],
                             source: "director",
-                            directorProject: { time, actors: actors.length, camKeys: camKeys.length },
+                            directorProject: {
+                                time,
+                                objects: objects.length,
+                                cameras: objects.filter((o) => o.kind === "camera").length,
+                                keys: objects.reduce((n, o) => n + o.keys.length + o.poseKeys.length, 0),
+                            },
                         },
                     },
                 ],
@@ -487,127 +787,342 @@ export default function DirectorScreen() {
         } finally {
             setBusy(false);
         }
-    }, [actors.length, camKeys.length, h, serverUrl, time, token]);
+    }, [h, objects, serverUrl, time, token]);
 
-    const keyMarkers = useMemo(() => {
-        const all = [...camKeys.map((k) => k.t), ...actors.flatMap((a) => a.keys.map((k) => k.t))];
-        return Array.from(new Set(all.map((t) => Math.round(t * 10) / 10))).sort((a, b) => a - b);
-    }, [actors, camKeys]);
+    /* ---------------- 底栏 ---------------- */
+    const tool = useCallback(
+        (icon: React.ReactNode, label: string, onPress: () => void, active = false) => (
+            <Pressable
+                key={label}
+                onPress={onPress}
+                style={({ pressed }) => [styles.tool, active ? { backgroundColor: c.accentSoft } : null, pressed ? { opacity: 0.6 } : null]}
+            >
+                <View style={styles.toolIcon}>{icon}</View>
+                <Text style={[styles.toolLabel, active ? { color: c.accent } : null]} numberOfLines={1}>
+                    {label}
+                </Text>
+            </Pressable>
+        ),
+        [c.accent, c.accentSoft, styles],
+    );
+
+    const ic = (Comp: typeof Play, size = 17) => <Comp size={size} color={c.text} strokeWidth={1.9} />;
+
+    const activeCamObj = objects.find((o) => o.id === activeCam && o.kind === "camera") ?? null;
 
     return (
-        <ScrollView style={styles.root} contentContainerStyle={{ padding: gap.lg, paddingBottom: 48, gap: gap.md }}>
-            <View style={styles.viewer}>
-                <GLView style={{ flex: 1 }} onContextCreate={(gl) => void onContextCreate(gl)} />
-                <View style={styles.overlay} pointerEvents="none">
-                    <Text style={styles.overlayText}>
-                        t={time.toFixed(2)}s · 角色 {actors.length} · 关键帧 {keyMarkers.length}
+        <View style={styles.root}>
+            {/* 顶栏 */}
+            <View style={styles.top}>
+                <Pressable onPress={() => router.back()} hitSlop={10} style={styles.back}>
+                    <ChevronLeft size={20} color={c.text} strokeWidth={2} />
+                </Pressable>
+                <Text style={styles.title}>3D导演台</Text>
+                <View style={styles.seg}>
+                    {(["director", "camera"] as const).map((m) => (
+                        <Pressable
+                            key={m}
+                            onPress={() => {
+                                h.select();
+                                setMode(m);
+                                repaint();
+                            }}
+                            style={[styles.segItem, mode === m ? { backgroundColor: c.accent } : null]}
+                        >
+                            <Text style={[styles.segText, mode === m ? { color: c.accentText } : null]}>
+                                {m === "director" ? "导演视角" : "机位视角"}
+                            </Text>
+                        </Pressable>
+                    ))}
+                </View>
+                <Pressable onPress={() => void saveShot()} hitSlop={10} style={styles.back}>
+                    <Save size={18} color={c.textDim} strokeWidth={2} />
+                </Pressable>
+            </View>
+
+            {/* 视口 */}
+            <View
+                style={styles.stage}
+                onLayout={(e) => {
+                    viewSize.current = { w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height };
+                    repaint();
+                }}
+                {...pan.panHandlers}
+            >
+                <GLView style={{ flex: 1 }} onContextCreate={onContextCreate} />
+
+                {labels.map((l) => (
+                    <View key={l.id} pointerEvents="none" style={[styles.label, { left: l.x - 34, top: l.y - 16, borderColor: l.color }]}>
+                        <Text style={styles.labelText} numberOfLines={1}>
+                            {l.name}
+                        </Text>
+                    </View>
+                ))}
+
+                <View pointerEvents="none" style={styles.hud}>
+                    <Text style={styles.hudText}>
+                        t={time.toFixed(2)}s · 角色 {objects.filter((o) => o.kind === "character").length} · 机位{" "}
+                        {objects.filter((o) => o.kind === "camera").length}
                     </Text>
                 </View>
+
+                {meshError ? (
+                    <View pointerEvents="none" style={styles.hudWarn}>
+                        <Text style={styles.hudText}>{meshError}</Text>
+                    </View>
+                ) : null}
+
+                {mode === "camera" ? (
+                    <View pointerEvents="none" style={styles.hintPill}>
+                        <Text style={styles.hintText}>
+                            {activeCamObj ? `机位：${activeCamObj.name}` : "还没有机位，先加一个"}
+                        </Text>
+                    </View>
+                ) : null}
+
+                {/* 右侧面板 */}
+                {panel === "props" && selected ? (
+                    <View style={styles.rightWrap}>
+                        <CharacterPanel
+                            obj={selected}
+                            tab={tab}
+                            onTab={setTab}
+                            onPatch={(patch) => patchObject(selected.id, patch)}
+                            onClose={() => setPanel("none")}
+                            onDelete={removeSelected}
+                            snapStep={scene.snapToGrid ? 0.5 : 0.05}
+                        />
+                    </View>
+                ) : null}
+                {panel === "scene" ? (
+                    <View style={styles.rightWrap}>
+                        <ScenePanel
+                            scene={scene}
+                            onChange={(patch) => {
+                                setScene((s) => ({ ...s, ...patch }));
+                                repaint();
+                            }}
+                            onClose={() => setPanel("none")}
+                        />
+                    </View>
+                ) : null}
+                {panel === "tree" ? (
+                    <View style={styles.leftWrap}>
+                        <SceneTree
+                            objects={objects}
+                            selectedId={selectedId}
+                            onSelect={(id) => {
+                                setSelectedId(id);
+                                const o = objects.find((x) => x.id === id);
+                                if (o?.kind === "camera") setActiveCam(id);
+                                setPanel("props");
+                            }}
+                            onToggleVisible={(id) => {
+                                const o = objects.find((x) => x.id === id);
+                                if (o) patchObject(id, { visible: !o.visible });
+                            }}
+                            onToggleLock={(id) => {
+                                const o = objects.find((x) => x.id === id);
+                                if (o) patchObject(id, { locked: !o.locked });
+                            }}
+                            onAddCharacter={addCharacter}
+                            onAddCamera={addCamera}
+                            onClose={() => setPanel("none")}
+                        />
+                    </View>
+                ) : null}
             </View>
 
-            <View style={styles.row}>
-                <Button title={playing ? "暂停" : "播放"} onPress={() => { h.tap(); setPlaying((p) => !p); }} />
-                <Button title="打关键帧" variant="ghost" onPress={keyAll} />
-                <Button title="清空关键帧" variant="ghost" onPress={clearKeys} />
-            </View>
+            <TimelinePanel
+                objects={objects}
+                selectedId={selectedId}
+                time={time}
+                duration={DURATION}
+                onSeek={(t) => {
+                    setTime(t);
+                    repaint();
+                }}
+                onSelect={(id) => setSelectedId(id)}
+                onAddKey={addKey}
+                onRemoveKey={removeKey}
+                onEase={setEase}
+            />
 
-            <Section title="时间轴">
-                <View
-                    style={styles.timeline}
-                    onLayout={(e) => {
-                        timelineRef.current = e.nativeEvent.layout.width;
+            {/* 底栏 */}
+            <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.toolbar}
+                contentContainerStyle={styles.toolbarContent}
+            >
+                {tool(playing ? <Pause size={17} color={c.accent} strokeWidth={2} /> : ic(Play), playing ? "暂停" : "播放", () => {
+                    h.tap();
+                    setPlaying((p) => !p);
+                }, playing)}
+                {tool(ic(RotateCcw), "回起点", () => {
+                    h.tap();
+                    setTime(0);
+                    repaint();
+                })}
+                {tool(ic(UserPlus), "加角色", addCharacter)}
+                {tool(ic(Video), "加机位", addCamera)}
+                {tool(ic(Diamond), "打关键帧", addKey)}
+                {tool(ic(PersonStanding), "姿势", () => {
+                    h.tap();
+                    if (!selected) {
+                        Alert.alert("先选一个角色", "点画布里的角色再调姿势。");
+                        return;
+                    }
+                    setTab("pose");
+                    setPanel("props");
+                }, panel === "props" && tab === "pose")}
+                {tool(ic(SlidersHorizontal), "属性", () => {
+                    h.tap();
+                    setPanel(selected ? "props" : "scene");
+                }, panel === "props" || panel === "scene")}
+                {tool(ic(Layers), "场景", () => {
+                    h.tap();
+                    setPanel(panel === "tree" ? "none" : "tree");
+                }, panel === "tree")}
+                {tool(ic(Aperture), "视角", () => {
+                    h.tap();
+                    setMode((m) => (m === "director" ? "camera" : "director"));
+                    repaint();
+                }, mode === "camera")}
+                {tool(ic(Grid2x2), "网格", () => {
+                    h.select();
+                    setScene((s) => ({ ...s, showGround: !s.showGround }));
+                    repaint();
+                }, scene.showGround)}
+                {tool(ic(Tag), "标签", () => {
+                    h.select();
+                    setScene((s) => ({ ...s, showLabels: !s.showLabels }));
+                    repaint();
+                }, scene.showLabels)}
+                {tool(ic(Box), "吸附", () => {
+                    h.select();
+                    setScene((s) => ({ ...s, snapToGrid: !s.snapToGrid }));
+                }, scene.snapToGrid)}
+                {tool(ic(Film), busy ? "导出中" : "序列帧", () => void exportSequence(), busy)}
+                {tool(ic(CameraIcon), "发到画布", () => void sendToCanvas(), busy)}
+            </ScrollView>
+
+            <View style={styles.footer}>
+                <Pressable style={styles.footerItem} onPress={() => setPanel("scene")}>
+                    <Text style={styles.footerText}>3D场景</Text>
+                </Pressable>
+                <Pressable
+                    style={styles.footerItem}
+                    onPress={() => {
+                        if (selected) {
+                            setObjects((list) => list.map((o) => (o.id === selected.id ? { ...o, visible: !o.visible } : o)));
+                            repaint();
+                        }
                     }}
-                    {...scrub.panHandlers}
                 >
-                    <View style={[styles.playhead, { left: `${(time / DURATION) * 100}%` }]} />
-                    {keyMarkers.map((t) => (
-                        <View key={t} style={[styles.keyMark, { left: `${(t / DURATION) * 100}%` }]} />
-                    ))}
-                </View>
-                <View style={styles.row}>
-                    <Chip label="◀ 0.5s" onPress={() => nudge(-0.5)} />
-                    <Chip label="0.5s ▶" onPress={() => nudge(0.5)} />
-                    <Text style={styles.hint}>
-                        {time.toFixed(2)} / {DURATION}s
-                    </Text>
-                </View>
-                <Text style={styles.hint}>拖动条定位时间；橙色竖线是播放头，小方点表示该时间有关键帧。</Text>
-            </Section>
-
-            <Section title="机位">
-                <View style={styles.row}>
-                    {[0, 1, 2].map((n) => (
-                        <Chip key={n} label={`机位 ${n + 1}`} active={slot === n} onPress={() => applySlot(n)} />
-                    ))}
-                </View>
-                <Text style={styles.hint}>切换机位会重置机位关键帧为对应视角（广角 / 中景 / 高机位）。</Text>
-            </Section>
-
-            <Section title="群众阵列">
-                <View style={styles.row}>
-                    {[0, 6, 12, 24].map((n) => (
-                        <Chip key={n} label={n === 0 ? "关" : `${n} 人`} active={crowd === n} onPress={() => { h.tap(); setCrowd(n); repaint(); }} />
-                    ))}
-                </View>
-                <View style={styles.row}>
-                    {[2.5, 4, 6].map((r) => (
-                        <Chip key={r} label={`半径 ${r}m`} active={crowdRadius === r} onPress={() => { h.tap(); setCrowdRadius(r); repaint(); }} />
-                    ))}
-                </View>
-            </Section>
-
-            <Section title="姿势">
-                <View style={styles.row}>
-                    <Chip label="站立" active={pose === "stand"} onPress={() => { h.tap(); setPose("stand"); repaint(); }} />
-                    <Chip label="蹲下" active={pose === "crouch"} onPress={() => { h.tap(); setPose("crouch"); repaint(); }} />
-                    <Chip label="跳跃" active={pose === "jump"} onPress={() => { h.tap(); setPose("jump"); repaint(); }} />
-                </View>
-                <Text style={styles.hint}>姿势目前是占位方体的高度/比例变换，接人物模型后才能做真实骨骼姿势。</Text>
-            </Section>
-            <Section title="角色">
-                <View style={styles.row}>
-                    <Button title="＋ 加角色" variant="ghost" onPress={addActor} />
-                    <Text style={styles.hint}>{actors.length} / 8</Text>
-                </View>
-                <Text style={styles.hint}>
-                    打关键帧后，播放时按时间在关键帧之间线性插值（位置、朝向、缩放）。角色绕场景中心均匀排布作为默认姿态。
+                    {selected?.visible === false ? (
+                        <EyeOff size={14} color={c.textDim} strokeWidth={2} />
+                    ) : (
+                        <Eye size={14} color={c.textDim} strokeWidth={2} />
+                    )}
+                    <Text style={styles.footerText}>显隐</Text>
+                </Pressable>
+                <Text style={styles.footerHint} numberOfLines={1}>
+                    {selected ? selected.name : params.id ? `来源画布 ${params.id}` : "点画布选中，拖拽转视角"}
                 </Text>
-            </Section>
-
-            <Section title="输出">
-                <View style={styles.row}>
-                    <Button title="截图存相册" variant="ghost" onPress={() => void saveShot()} />
-                    <Button title={busy ? "发送中…" : "截图发到画布"} onPress={() => void sendToCanvas()} busy={busy} />
-                </View>
-                <Text style={styles.hint}>截图带上当前时间点与关键帧数量，写进画布节点的 directorProject 字段。</Text>
-            </Section>
-        </ScrollView>
+            </View>
+        </View>
     );
 }
 
 const useStyles = makeStyles((c) => ({
     root: { flex: 1, backgroundColor: c.bg },
-    viewer: { width: "100%", aspectRatio: 1.3, backgroundColor: c.canvasBg, borderRadius: radius.md, overflow: "hidden" },
-    overlay: {
+    top: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: gap.sm,
+        paddingHorizontal: gap.sm,
+        paddingVertical: 7,
+        backgroundColor: c.surface,
+        borderBottomWidth: 1,
+        borderBottomColor: c.border,
+    },
+    back: { width: 30, height: 30, alignItems: "center", justifyContent: "center" },
+    title: { color: c.text, fontSize: font.md, fontWeight: "700" },
+    seg: { flex: 1, flexDirection: "row", backgroundColor: c.surfaceAlt, borderRadius: radius.sm, padding: 2, gap: 2 },
+    segItem: { flex: 1, paddingVertical: 5, borderRadius: radius.sm - 2, alignItems: "center" },
+    segText: { color: c.textDim, fontSize: 11, fontWeight: "600" },
+    stage: { flex: 1, backgroundColor: c.canvasBg, overflow: "hidden" },
+    label: {
         position: "absolute",
-        left: gap.md,
-        top: gap.md,
+        maxWidth: 68,
+        paddingHorizontal: 5,
+        paddingVertical: 2,
+        borderRadius: 4,
+        borderWidth: 1,
+        backgroundColor: "rgba(0,0,0,0.55)",
+    },
+    labelText: { color: "#fff", fontSize: 10 },
+    hud: {
+        position: "absolute",
+        left: gap.sm,
+        top: gap.sm,
         backgroundColor: "rgba(0,0,0,0.45)",
         borderRadius: radius.sm,
-        paddingHorizontal: gap.sm,
+        paddingHorizontal: 7,
+        paddingVertical: 3,
+    },
+    hudWarn: {
+        position: "absolute",
+        left: gap.sm,
+        bottom: gap.sm,
+        maxWidth: 220,
+        backgroundColor: "rgba(180,40,40,0.75)",
+        borderRadius: radius.sm,
+        paddingHorizontal: 7,
+        paddingVertical: 3,
+    },
+    hudText: { color: "#fff", fontSize: 10 },
+    hintPill: {
+        position: "absolute",
+        alignSelf: "center",
+        top: 8,
+        backgroundColor: "rgba(0,0,0,0.5)",
+        borderRadius: radius.pill,
+        paddingHorizontal: 10,
         paddingVertical: 4,
     },
-    overlayText: { color: "#fff", fontSize: font.xs },
-    row: { flexDirection: "row", gap: gap.sm, flexWrap: "wrap", alignItems: "center" },
-    hint: { color: c.textFaint, fontSize: font.xs, lineHeight: 17 },
-    timeline: {
-        height: 44,
-        borderRadius: radius.sm,
-        backgroundColor: c.surfaceAlt,
-        borderWidth: 1,
-        borderColor: c.border,
-        justifyContent: "center",
+    hintText: { color: "#fff", fontSize: 10 },
+    rightWrap: { position: "absolute", top: 0, bottom: 0, right: 0 },
+    leftWrap: { position: "absolute", top: 0, bottom: 0, left: 0 },
+    toolbar: {
+        backgroundColor: c.surface,
+        borderTopWidth: 1,
+        borderTopColor: c.border,
+        maxHeight: 62,
     },
-    playhead: { position: "absolute", top: 0, bottom: 0, width: 2, backgroundColor: c.accent },
-    keyMark: { position: "absolute", top: 18, width: 6, height: 6, borderRadius: 1, backgroundColor: c.accent, opacity: 0.85 },
+    toolbarContent: { paddingHorizontal: gap.xs, paddingVertical: 5, gap: 2, alignItems: "center" },
+    tool: {
+        minWidth: 52,
+        paddingHorizontal: 6,
+        paddingVertical: 4,
+        borderRadius: radius.sm,
+        alignItems: "center",
+        gap: 2,
+    },
+    toolIcon: { height: 20, alignItems: "center", justifyContent: "center" },
+    toolLabel: { color: c.text, fontSize: 9 },
+    footer: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: gap.sm,
+        paddingHorizontal: gap.md,
+        paddingVertical: 6,
+        backgroundColor: c.surface,
+        borderTopWidth: 1,
+        borderTopColor: c.borderSoft,
+    },
+    footerItem: { flexDirection: "row", alignItems: "center", gap: 4 },
+    footerText: { color: c.textDim, fontSize: font.xs },
+    footerHint: { flex: 1, color: c.textFaint, fontSize: font.xs, textAlign: "right" },
 }));

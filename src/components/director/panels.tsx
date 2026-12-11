@@ -1,0 +1,599 @@
+import {
+    ChevronDown,
+    ChevronRight,
+    Eye,
+    EyeOff,
+    Lock,
+    Minus,
+    Plus,
+    Trash2,
+    Unlock,
+    X,
+} from "lucide-react-native";
+import { useState } from "react";
+import { Pressable, ScrollView, Switch, Text, View } from "react-native";
+
+import { POSE_GROUPS, POSES, type Controls } from "../../lib/skeleton";
+import { font, gap, makeStyles, radius, useColors } from "../../lib/theme";
+import type { DObject, Ease, SceneSettings } from "./types";
+
+/* ---------------- 通用控件 ---------------- */
+export function Step({
+    label,
+    value,
+    min,
+    max,
+    step = 1,
+    digits = 2,
+    onChange,
+}: {
+    label: string;
+    value: number;
+    min: number;
+    max: number;
+    step?: number;
+    digits?: number;
+    onChange: (v: number) => void;
+}) {
+    const styles = useStyles();
+    const h = useColors();
+    const clamp = (v: number) => Math.min(max, Math.max(min, Math.round(v / step) * step));
+    return (
+        <View style={styles.stepRow}>
+            <Text style={styles.stepLabel}>{label}</Text>
+            <View style={styles.stepper}>
+                <Pressable style={styles.stepBtn} onPress={() => onChange(clamp(value - step))} hitSlop={6}>
+                    <Minus size={13} color={h.textDim} strokeWidth={2} />
+                </Pressable>
+                <Text style={styles.stepValue}>{value.toFixed(digits)}</Text>
+                <Pressable style={styles.stepBtn} onPress={() => onChange(clamp(value + step))} hitSlop={6}>
+                    <Plus size={13} color={h.textDim} strokeWidth={2} />
+                </Pressable>
+            </View>
+        </View>
+    );
+}
+
+function Toggle({ label, value, onChange }: { label: string; value: boolean; onChange: (v: boolean) => void }) {
+    const styles = useStyles();
+    const c = useColors();
+    return (
+        <View style={styles.toggleRow}>
+            <Text style={styles.stepLabel}>{label}</Text>
+            <Switch
+                value={value}
+                onValueChange={onChange}
+                trackColor={{ false: c.border, true: c.accent }}
+                thumbColor="#fff"
+                style={{ transform: [{ scale: 0.8 }] }}
+            />
+        </View>
+    );
+}
+
+function Group({ title, children }: { title: string; children: React.ReactNode }) {
+    const styles = useStyles();
+    return (
+        <View style={styles.group}>
+            <Text style={styles.groupTitle}>{title}</Text>
+            <View style={styles.groupBody}>{children}</View>
+        </View>
+    );
+}
+
+function PanelShell({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+    const styles = useStyles();
+    const c = useColors();
+    return (
+        <View style={styles.shell}>
+            <View style={styles.shellHead}>
+                <Text style={styles.shellTitle}>{title}</Text>
+                <Pressable onPress={onClose} hitSlop={10} style={styles.iconBtn}>
+                    <X size={16} color={c.textDim} strokeWidth={2} />
+                </Pressable>
+            </View>
+            <ScrollView contentContainerStyle={{ padding: gap.md, gap: gap.md, paddingBottom: 90 }}>{children}</ScrollView>
+        </View>
+    );
+}
+
+/* ---------------- 3D 场景面板 ---------------- */
+export function ScenePanel({
+    scene,
+    onChange,
+    onClose,
+}: {
+    scene: SceneSettings;
+    onChange: (patch: Partial<SceneSettings>) => void;
+    onClose: () => void;
+}) {
+    const styles = useStyles();
+    return (
+        <PanelShell title="3D场景" onClose={onClose}>
+            <Group title="变换">
+                <Step label="场景缩放" value={scene.scale} min={0.1} max={3} step={0.01} onChange={(scale) => onChange({ scale })} />
+                {(["X", "Y", "Z"] as const).map((axis, i) => (
+                    <Step
+                        key={`p${axis}`}
+                        label={`平移 ${axis}`}
+                        value={scene.position[i]}
+                        min={-20}
+                        max={20}
+                        step={0.1}
+                        onChange={(v) => {
+                            const next = [...scene.position] as [number, number, number];
+                            next[i] = v;
+                            onChange({ position: next });
+                        }}
+                    />
+                ))}
+                {(["X", "Y", "Z"] as const).map((axis, i) => (
+                    <Step
+                        key={`r${axis}`}
+                        label={`旋转 ${axis}`}
+                        value={scene.rotation[i]}
+                        min={-180}
+                        max={180}
+                        step={1}
+                        digits={0}
+                        onChange={(v) => {
+                            const next = [...scene.rotation] as [number, number, number];
+                            next[i] = v;
+                            onChange({ rotation: next });
+                        }}
+                    />
+                ))}
+            </Group>
+
+            <Group title="全景背景">
+                <Text style={styles.hint}>天空颜色</Text>
+                <View style={styles.swatchRow}>
+                    {["#e9edf4", "#cfd8e6", "#8fa6c4", "#2a3140", "#12141a", "#1b2432"].map((hex) => (
+                        <Pressable
+                            key={hex}
+                            onPress={() => onChange({ skyColor: hex })}
+                            style={[
+                                styles.swatch,
+                                { backgroundColor: hex },
+                                scene.skyColor.toLowerCase() === hex ? styles.swatchOn : null,
+                            ]}
+                        />
+                    ))}
+                </View>
+            </Group>
+
+            <Group title="全景球">
+                <Step label="水平旋转" value={scene.panoramaYaw} min={-180} max={180} step={1} digits={0} onChange={(panoramaYaw) => onChange({ panoramaYaw })} />
+                <Step label="球形半径" value={scene.panoramaRadius} min={5} max={200} step={1} digits={0} onChange={(panoramaRadius) => onChange({ panoramaRadius })} />
+            </Group>
+
+            <Group title="开关项">
+                <Toggle label="角色标签" value={scene.showLabels} onChange={(showLabels) => onChange({ showLabels })} />
+                <Toggle label="网格吸附" value={scene.snapToGrid} onChange={(snapToGrid) => onChange({ snapToGrid })} />
+                <Toggle label="地面" value={scene.showGround} onChange={(showGround) => onChange({ showGround })} />
+            </Group>
+        </PanelShell>
+    );
+}
+
+/* ---------------- 角色面板 ---------------- */
+export function CharacterPanel({
+    obj,
+    tab,
+    onTab,
+    onPatch,
+    onClose,
+    onDelete,
+    snapStep = 0.05,
+}: {
+    obj: DObject;
+    tab: "props" | "pose";
+    onTab: (t: "props" | "pose") => void;
+    onPatch: (patch: Partial<DObject>) => void;
+    onClose: () => void;
+    onDelete: () => void;
+    snapStep?: number;
+}) {
+    const styles = useStyles();
+    const c = useColors();
+    const [openGroup, setOpenGroup] = useState<string | null>("左肩");
+
+    const setControl = (key: string, v: number) => onPatch({ controls: { ...obj.controls, [key]: v } });
+
+    return (
+        <PanelShell title={obj.kind === "camera" ? "机位" : "角色"} onClose={onClose}>
+            <View style={styles.tabs}>
+                {(["props", "pose"] as const).map((t) => (
+                    <Pressable key={t} onPress={() => onTab(t)} style={[styles.tab, tab === t ? styles.tabOn : null]}>
+                        <Text style={[styles.tabText, tab === t ? { color: c.accentText } : null]}>
+                            {t === "props" ? "属性" : "姿势"}
+                        </Text>
+                    </Pressable>
+                ))}
+            </View>
+
+            {tab === "props" ? (
+                <>
+                    <Group title="变换">
+                        <Step label="X" value={obj.pos[0]} min={-20} max={20} step={snapStep} onChange={(v) => onPatch({ pos: [v, obj.pos[1], obj.pos[2]] })} />
+                        <Step label="Y" value={obj.pos[1]} min={-5} max={10} step={snapStep} onChange={(v) => onPatch({ pos: [obj.pos[0], v, obj.pos[2]] })} />
+                        <Step label="Z" value={obj.pos[2]} min={-20} max={20} step={snapStep} onChange={(v) => onPatch({ pos: [obj.pos[0], obj.pos[1], v] })} />
+                        <Step label="朝向" value={obj.ry} min={-180} max={180} step={1} digits={0} onChange={(ry) => onPatch({ ry })} />
+                        <Step label="缩放" value={obj.scale} min={0.3} max={2.5} step={0.01} onChange={(scale) => onPatch({ scale })} />
+                        <Text style={styles.hint}>{snapStep > 0.1 ? "网格吸附：位置按 0.5m 对齐" : "自由摆放：位置按 0.05m 微调"}</Text>
+                        {obj.kind === "camera" ? (
+                            <Step label="视野" value={obj.fov} min={20} max={110} step={1} digits={0} onChange={(fov) => onPatch({ fov })} />
+                        ) : null}
+                    </Group>
+                    <Pressable style={styles.dangerBtn} onPress={onDelete}>
+                        <Trash2 size={14} color={c.danger} strokeWidth={2} />
+                        <Text style={[styles.dangerText, { color: c.danger }]}>删除这个{obj.kind === "camera" ? "机位" : "角色"}</Text>
+                    </Pressable>
+                </>
+            ) : (
+                <>
+                    <Group title="姿势预设">
+                        <View style={styles.poseGrid}>
+                            {POSES.map((p) => {
+                                const on = obj.poseId === p.id;
+                                return (
+                                    <Pressable
+                                        key={p.id}
+                                        onPress={() => onPatch({ poseId: p.id })}
+                                        style={[styles.poseChip, on ? { backgroundColor: c.accent, borderColor: c.accent } : null]}
+                                    >
+                                        <Text style={[styles.poseText, on ? { color: c.accentText } : null]}>{p.label}</Text>
+                                    </Pressable>
+                                );
+                            })}
+                        </View>
+                    </Group>
+
+                    <Group title="姿势调节">
+                        {POSE_GROUPS.map((g) => {
+                            const open = openGroup === g.title;
+                            return (
+                                <View key={g.title}>
+                                    <Pressable style={styles.groupHead} onPress={() => setOpenGroup(open ? null : g.title)}>
+                                        {open ? (
+                                            <ChevronDown size={13} color={c.textDim} strokeWidth={2} />
+                                        ) : (
+                                            <ChevronRight size={13} color={c.textDim} strokeWidth={2} />
+                                        )}
+                                        <Text style={styles.stepLabel}>{g.title}</Text>
+                                    </Pressable>
+                                    {open
+                                        ? g.items.map((it) => (
+                                              <Step
+                                                  key={it.key}
+                                                  label={it.label}
+                                                  value={(obj.controls as Controls)[it.key] ?? 0}
+                                                  min={it.min}
+                                                  max={it.max}
+                                                  step={1}
+                                                  digits={0}
+                                                  onChange={(v) => setControl(it.key, v)}
+                                              />
+                                          ))
+                                        : null}
+                                </View>
+                            );
+                        })}
+                    </Group>
+                </>
+            )}
+        </PanelShell>
+    );
+}
+
+/* ---------------- 左侧场景树 ---------------- */
+export function SceneTree({
+    objects,
+    selectedId,
+    onSelect,
+    onToggleVisible,
+    onToggleLock,
+    onAddCharacter,
+    onAddCamera,
+    onClose,
+}: {
+    objects: DObject[];
+    selectedId: string | null;
+    onSelect: (id: string) => void;
+    onToggleVisible: (id: string) => void;
+    onToggleLock: (id: string) => void;
+    onAddCharacter: () => void;
+    onAddCamera: () => void;
+    onClose: () => void;
+}) {
+    const styles = useStyles();
+    const c = useColors();
+    return (
+        <PanelShell title="场景" onClose={onClose}>
+            <View style={styles.treeActions}>
+                <Pressable style={styles.treeAdd} onPress={onAddCharacter}>
+                    <Plus size={13} color={c.text} strokeWidth={2} />
+                    <Text style={styles.treeAddText}>角色</Text>
+                </Pressable>
+                <Pressable style={styles.treeAdd} onPress={onAddCamera}>
+                    <Plus size={13} color={c.text} strokeWidth={2} />
+                    <Text style={styles.treeAddText}>机位</Text>
+                </Pressable>
+            </View>
+
+            {objects.length === 0 ? <Text style={styles.hint}>场景是空的，先加一个角色。</Text> : null}
+
+            {objects.map((o) => {
+                const on = o.id === selectedId;
+                return (
+                    <Pressable
+                        key={o.id}
+                        onPress={() => onSelect(o.id)}
+                        style={[styles.treeRow, on ? { backgroundColor: c.accentSoft, borderColor: c.accent } : null]}
+                    >
+                        <View style={[styles.treeDot, { backgroundColor: o.colorHex }]} />
+                        <Text style={[styles.treeName, o.visible ? null : { color: c.textFaint }]} numberOfLines={1}>
+                            {o.name}
+                        </Text>
+                        <Pressable onPress={() => onToggleVisible(o.id)} hitSlop={8} style={styles.iconBtn}>
+                            {o.visible ? (
+                                <Eye size={14} color={c.textDim} strokeWidth={2} />
+                            ) : (
+                                <EyeOff size={14} color={c.textFaint} strokeWidth={2} />
+                            )}
+                        </Pressable>
+                        <Pressable onPress={() => onToggleLock(o.id)} hitSlop={8} style={styles.iconBtn}>
+                            {o.locked ? (
+                                <Lock size={13} color={c.accent} strokeWidth={2} />
+                            ) : (
+                                <Unlock size={13} color={c.textFaint} strokeWidth={2} />
+                            )}
+                        </Pressable>
+                    </Pressable>
+                );
+            })}
+        </PanelShell>
+    );
+}
+
+/* ---------------- 时间轴 ---------------- */
+const EASE_LABEL: Record<Ease, string> = { linear: "匀速", in: "渐入", out: "渐出", inOut: "缓入缓出" };
+
+export function TimelinePanel({
+    objects,
+    selectedId,
+    time,
+    duration,
+    onSeek,
+    onSelect,
+    onAddKey,
+    onRemoveKey,
+    onEase,
+}: {
+    objects: DObject[];
+    selectedId: string | null;
+    time: number;
+    duration: number;
+    onSeek: (t: number) => void;
+    onSelect: (id: string) => void;
+    onAddKey: () => void;
+    onRemoveKey: () => void;
+    onEase: (ease: Ease) => void;
+}) {
+    const styles = useStyles();
+    const c = useColors();
+    const [width, setWidth] = useState(1);
+    const selected = objects.find((o) => o.id === selectedId) ?? null;
+    const pct = Math.max(0, Math.min(1, time / duration));
+
+    return (
+        <View style={styles.timeline}>
+            <View style={styles.timelineHead}>
+                <Text style={styles.timelineTitle}>时间轴</Text>
+                <Text style={styles.timelineTime}>
+                    {time.toFixed(2)} / {duration}s
+                </Text>
+                <Pressable style={styles.tlBtn} onPress={onAddKey}>
+                    <Text style={styles.tlBtnText}>打帧</Text>
+                </Pressable>
+                <Pressable style={styles.tlBtn} onPress={onRemoveKey}>
+                    <Text style={styles.tlBtnText}>删帧</Text>
+                </Pressable>
+            </View>
+
+            <View
+                style={styles.ruler}
+                onLayout={(e) => setWidth(e.nativeEvent.layout.width || 1)}
+                onStartShouldSetResponder={() => true}
+                onMoveShouldSetResponder={() => true}
+                onResponderGrant={(e) => onSeek(Math.min(duration, Math.max(0, (e.nativeEvent.locationX / width) * duration)))}
+                onResponderMove={(e) => onSeek(Math.min(duration, Math.max(0, (e.nativeEvent.locationX / width) * duration)))}
+            >
+                {[0, 0.25, 0.5, 0.75, 1].map((f) => (
+                    <View key={f} style={[styles.tick, { left: `${f * 100}%` }]} />
+                ))}
+                <View style={[styles.playhead, { left: `${pct * 100}%` }]} />
+            </View>
+
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: gap.sm, paddingVertical: 6 }}>
+                {objects.map((o) => {
+                    const on = o.id === selectedId;
+                    return (
+                        <Pressable
+                            key={o.id}
+                            onPress={() => onSelect(o.id)}
+                            style={[styles.track, on ? { borderColor: c.accent, backgroundColor: c.accentSoft } : null]}
+                        >
+                            <View style={[styles.trackDot, { backgroundColor: o.colorHex }]} />
+                            <Text style={styles.trackName} numberOfLines={1}>
+                                {o.name}
+                            </Text>
+                            <View style={styles.trackBar}>
+                                {o.keys.map((k) => (
+                                    <View
+                                        key={`k${k.t}`}
+                                        style={[styles.keyDot, { left: `${(k.t / duration) * 100}%`, backgroundColor: c.accent }]}
+                                    />
+                                ))}
+                                {o.poseKeys.map((k) => (
+                                    <View
+                                        key={`p${k.t}`}
+                                        style={[styles.poseDot, { left: `${(k.t / duration) * 100}%`, backgroundColor: c.info }]}
+                                    />
+                                ))}
+                            </View>
+                        </Pressable>
+                    );
+                })}
+            </ScrollView>
+
+            {selected ? (
+                <View style={styles.easeRow}>
+                    <Text style={styles.hint}>速度曲线</Text>
+                    {(Object.keys(EASE_LABEL) as Ease[]).map((e) => {
+                        const active = (selected.keys[0]?.ease ?? "linear") === e;
+                        return (
+                            <Pressable
+                                key={e}
+                                onPress={() => onEase(e)}
+                                style={[styles.easeChip, active ? { backgroundColor: c.accent, borderColor: c.accent } : null]}
+                            >
+                                <Text style={[styles.easeText, active ? { color: c.accentText } : null]}>{EASE_LABEL[e]}</Text>
+                            </Pressable>
+                        );
+                    })}
+                </View>
+            ) : null}
+        </View>
+    );
+}
+
+const useStyles = makeStyles((c) => ({
+    shell: {
+        flex: 1,
+        width: 268,
+        backgroundColor: c.surface,
+        borderLeftWidth: 1,
+        borderRightWidth: 1,
+        borderColor: c.border,
+    },
+    shellHead: {
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        paddingHorizontal: gap.md,
+        paddingVertical: gap.sm,
+        borderBottomWidth: 1,
+        borderBottomColor: c.borderSoft,
+    },
+    shellTitle: { color: c.text, fontSize: font.md, fontWeight: "600" },
+    iconBtn: { padding: 4 },
+    group: { backgroundColor: c.surfaceAlt, borderRadius: radius.md, padding: gap.sm, gap: 2 },
+    groupTitle: { color: c.textDim, fontSize: font.xs, fontWeight: "600", paddingHorizontal: 2, paddingBottom: 2 },
+    groupBody: { gap: 2 },
+    groupHead: { flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 6 },
+    stepRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 30 },
+    stepLabel: { color: c.text, fontSize: font.sm },
+    stepper: {
+        flexDirection: "row",
+        alignItems: "center",
+        backgroundColor: c.surface,
+        borderRadius: radius.sm,
+        borderWidth: 1,
+        borderColor: c.border,
+    },
+    stepBtn: { width: 26, height: 26, alignItems: "center", justifyContent: "center" },
+    stepValue: { color: c.text, fontSize: font.sm, minWidth: 46, textAlign: "center", fontVariant: ["tabular-nums"] },
+    toggleRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 34 },
+    hint: { color: c.textFaint, fontSize: font.xs, lineHeight: 16 },
+    swatchRow: { flexDirection: "row", gap: gap.sm, paddingVertical: 4, flexWrap: "wrap" },
+    swatch: { width: 32, height: 32, borderRadius: radius.sm, borderWidth: 1, borderColor: c.border },
+    swatchOn: { borderWidth: 2, borderColor: c.accent },
+    tabs: { flexDirection: "row", backgroundColor: c.surfaceAlt, borderRadius: radius.sm, padding: 3, gap: 3 },
+    tab: { flex: 1, paddingVertical: 7, borderRadius: radius.sm - 2, alignItems: "center" },
+    tabOn: { backgroundColor: c.accent },
+    tabText: { color: c.textDim, fontSize: font.sm, fontWeight: "600" },
+    poseGrid: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+    poseChip: {
+        paddingHorizontal: 9,
+        paddingVertical: 6,
+        borderRadius: radius.sm,
+        borderWidth: 1,
+        borderColor: c.border,
+        backgroundColor: c.surface,
+    },
+    poseText: { color: c.text, fontSize: font.xs },
+    dangerBtn: {
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 6,
+        paddingVertical: 10,
+        borderRadius: radius.md,
+        borderWidth: 1,
+        borderColor: c.danger,
+    },
+    dangerText: { fontSize: font.sm, fontWeight: "600" },
+    treeActions: { flexDirection: "row", gap: gap.sm },
+    treeAdd: {
+        flex: 1,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 5,
+        paddingVertical: 9,
+        borderRadius: radius.sm,
+        borderWidth: 1,
+        borderColor: c.border,
+        backgroundColor: c.surfaceAlt,
+    },
+    treeAddText: { color: c.text, fontSize: font.sm },
+    treeRow: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 7,
+        paddingHorizontal: gap.sm,
+        paddingVertical: 9,
+        borderRadius: radius.sm,
+        borderWidth: 1,
+        borderColor: c.borderSoft,
+        backgroundColor: c.surfaceAlt,
+    },
+    treeDot: { width: 9, height: 9, borderRadius: 5 },
+    treeName: { flex: 1, color: c.text, fontSize: font.sm },
+    timeline: { backgroundColor: c.surface, borderTopWidth: 1, borderTopColor: c.border, paddingHorizontal: gap.md, paddingTop: 6, paddingBottom: 2 },
+    timelineHead: { flexDirection: "row", alignItems: "center", gap: gap.sm },
+    timelineTitle: { color: c.text, fontSize: font.sm, fontWeight: "600" },
+    timelineTime: { flex: 1, color: c.textFaint, fontSize: font.xs, fontVariant: ["tabular-nums"] },
+    tlBtn: { paddingHorizontal: 9, paddingVertical: 5, borderRadius: radius.sm, backgroundColor: c.chipBg },
+    tlBtnText: { color: c.text, fontSize: font.xs },
+    ruler: { height: 26, backgroundColor: c.surfaceAlt, borderRadius: radius.sm, marginTop: 6, justifyContent: "center" },
+    tick: { position: "absolute", top: 4, bottom: 4, width: 1, backgroundColor: c.border },
+    playhead: { position: "absolute", top: 0, bottom: 0, width: 2, backgroundColor: c.accent },
+    track: {
+        width: 150,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 5,
+        paddingHorizontal: 7,
+        paddingVertical: 5,
+        borderRadius: radius.sm,
+        borderWidth: 1,
+        borderColor: c.border,
+        backgroundColor: c.surfaceAlt,
+    },
+    trackDot: { width: 7, height: 7, borderRadius: 4 },
+    trackName: { color: c.text, fontSize: 10, maxWidth: 44 },
+    trackBar: { flex: 1, height: 12, justifyContent: "center" },
+    keyDot: { position: "absolute", width: 5, height: 5, transform: [{ rotate: "45deg" }] },
+    poseDot: { position: "absolute", width: 5, height: 5, borderRadius: 1 },
+    easeRow: { flexDirection: "row", alignItems: "center", gap: 6, paddingBottom: 4 },
+    easeChip: {
+        paddingHorizontal: 8,
+        paddingVertical: 4,
+        borderRadius: radius.sm,
+        borderWidth: 1,
+        borderColor: c.border,
+    },
+    easeText: { color: c.textDim, fontSize: 10 },
+}));
