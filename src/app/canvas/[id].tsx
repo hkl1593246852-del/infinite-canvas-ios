@@ -19,6 +19,10 @@ import {
 } from "react-native";
 import Slider from "@react-native-community/slider";
 import {
+    Aperture,
+    ArrowUp,
+    BookOpen,
+    ChevronDown,
     AlignJustify,
     Eraser,
     Globe2,
@@ -27,7 +31,9 @@ import {
     Layers,
     MousePointer2,
     Music,
+    Maximize2,
     Palette,
+    Plus,
     RotateCcw,
     RotateCw,
     Spline,
@@ -184,6 +190,7 @@ export default function CanvasScreen() {
     const [titleOpen, setTitleOpen] = useState(false);
     const [nodeMenu, setNodeMenu] = useState<string | null>(null);
     const [listOpen, setListOpen] = useState(false);
+    const [miniMapOpen, setMiniMapOpen] = useState(false);
     const [editorId, setEditorId] = useState<string | null>(null);
     const [promptOpen, setPromptOpen] = useState(false);
 
@@ -1400,33 +1407,40 @@ export default function CanvasScreen() {
                 ) : null}
 
                 <View style={styles.zoomWrap}>
-                    <Pressable onPress={() => setVp((prev) => ({ ...prev, k: clamp(prev.k * 0.85, MIN_ZOOM, MAX_ZOOM) }))} hitSlop={6}>
-                        <Text style={styles.zoomBtn}>−</Text>
+                    <Pressable
+                        style={styles.zoomIconBtn}
+                        onPress={() => {
+                            h.tap();
+                            setMiniMapOpen((v) => !v);
+                        }}
+                        hitSlop={6}
+                    >
+                        <Text style={[styles.zoomIconText, miniMapOpen ? { color: c.accent } : null]}>▦</Text>
                     </Pressable>
-                    <View style={{ width: 96 }}>
-                        <Slider
-                            style={{ width: 96, height: 24 }}
-                            minimumValue={MIN_ZOOM}
-                            maximumValue={MAX_ZOOM}
-                            value={vp.k}
-                            onValueChange={(v) => setVp((prev) => ({ ...prev, k: v }))}
-                            minimumTrackTintColor={c.accent}
-                            maximumTrackTintColor={c.border}
-                            thumbTintColor={c.accent}
-                        />
-                    </View>
-                    <Pressable onPress={() => setVp((prev) => ({ ...prev, k: clamp(prev.k * 1.18, MIN_ZOOM, MAX_ZOOM) }))} hitSlop={6}>
-                        <Text style={styles.zoomBtn}>＋</Text>
+                    <Pressable
+                        style={styles.zoomIconBtn}
+                        onPress={() => {
+                            h.tap();
+                            resetView();
+                        }}
+                        hitSlop={6}
+                    >
+                        <Text style={styles.zoomIconText}>◎</Text>
                     </Pressable>
-                    <Pressable onPress={resetView} hitSlop={6}>
-                        <Text style={styles.zoomPct}>{Math.round(vp.k * 100)}%</Text>
-                    </Pressable>
+                    <Slider
+                        style={{ width: 84, height: 24 }}
+                        minimumValue={MIN_ZOOM}
+                        maximumValue={MAX_ZOOM}
+                        value={vp.k}
+                        onValueChange={(v) => setVp((prev) => ({ ...prev, k: v }))}
+                        minimumTrackTintColor={c.accent}
+                        maximumTrackTintColor={c.border}
+                        thumbTintColor={c.accent}
+                    />
+                    <Text style={styles.zoomPct}>{Math.round(vp.k * 100)}%</Text>
                 </View>
-                {minimap ? (
+                {miniMapOpen && minimap ? (
                     <View style={styles.miniWrap}>
-                        <Pressable onPress={resetView} hitSlop={6} style={styles.miniZoomBtn}>
-                            <Text style={styles.miniZoomText}>{Math.round(vp.k * 100)}%</Text>
-                        </Pressable>
                         <Pressable
                             style={styles.miniMap}
                             onPress={(e) => jumpFromMinimap(e.nativeEvent.locationX, e.nativeEvent.locationY)}
@@ -1481,68 +1495,6 @@ export default function CanvasScreen() {
                           );
                       })()
                     : null}
-                {selectedIds.length === 1
-                ? (() => {
-                      const n = nodes.find((x) => x.id === selectedIds[0]);
-                      if (!n) return null;
-                      const isText = n.type === CanvasNodeType.Text;
-                      const ratioLabel = "1:1";
-                      const countLabel = "1 张";
-                      return (
-                          <View style={[styles.nodePanel, { paddingBottom: gap.sm }]}>
-                              <View style={styles.nodePanelHead}>
-                                  <Text style={styles.nodePanelLabel}>参考内容</Text>
-                                  <Pressable style={styles.nodePanelAdd} onPress={() => void uploadAsset()} hitSlop={6}>
-                                      <Text style={styles.nodePanelAddText}>＋</Text>
-                                  </Pressable>
-                              </View>
-
-                              <TextInput
-                                  value={promptText}
-                                  onChangeText={setPromptText}
-                                  placeholder={isText ? "输入文本内容" : "描述要生成的图片内容"}
-                                  placeholderTextColor={c.textFaint}
-                                  multiline
-                                  style={styles.nodePanelInput}
-                              />
-
-                              <View style={styles.nodePanelTools}>
-                                  <Pressable onPress={() => setEditorId(n.id)} hitSlop={6}>
-                                      <Text style={styles.nodePanelIcon}>⤢</Text>
-                                  </Pressable>
-                                  <Pressable onPress={() => setListOpen(true)} hitSlop={6}>
-                                      <Text style={styles.nodePanelIcon}>▤</Text>
-                                  </Pressable>
-                                  <Pressable style={styles.nodePanelChip} onPress={() => setPromptOpen(true)}>
-                                      <Text style={styles.nodePanelChipText} numberOfLines={1}>
-                                          {imageModel}
-                                      </Text>
-                                      <Text style={styles.nodePanelChipChev}>⌄</Text>
-                                  </Pressable>
-                                  <Pressable style={styles.nodePanelChip} onPress={() => setPromptOpen(true)}>
-                                      <Text style={styles.nodePanelChipText}>
-                                          自动 · {ratioLabel} · {countLabel}
-                                      </Text>
-                                  </Pressable>
-                                  <Pressable style={styles.nodePanelChip} onPress={() => setCameraNode(n.id)}>
-                                      <Text style={styles.nodePanelChipText}>◉ 摄像机</Text>
-                                  </Pressable>
-                                  <View style={styles.nodePanelSpacer} />
-                                  <View style={styles.nodePanelChip}>
-                                      <Text style={styles.nodePanelChipText}>⚡{Math.round(credits)}</Text>
-                                  </View>
-                                  <Pressable
-                                      style={[styles.nodePanelSend, busy && { opacity: 0.5 }]}
-                                      onPress={() => void generateIntoNode(n.id)}
-                                      disabled={busy}
-                                  >
-                                      <Text style={styles.nodePanelSendText}>↑</Text>
-                                  </Pressable>
-                              </View>
-                          </View>
-                      );
-                  })()
-                : null}
                 {nodes.length === 0 ? (
                     <View pointerEvents="none" style={styles.emptyOverlay}>
                         <Text style={styles.emptyTitle}>空画布</Text>
@@ -1559,32 +1511,74 @@ export default function CanvasScreen() {
                       const n = nodes.find((x) => x.id === selectedIds[0]);
                       if (!n) return null;
                       const isText = n.type === CanvasNodeType.Text;
+                      const hasContent = Boolean((n.metadata as { content?: string } | undefined)?.content);
+                      const refs = ((n.metadata as { references?: string[] } | undefined)?.references ?? []).filter(
+                          (uri) => typeof uri === "string" && uri.length > 0,
+                      );
                       return (
-                          <View style={[styles.nodePanel, { paddingBottom: gap.sm }]}>
+                          <View style={styles.promptCard}>
+                              <Text style={styles.promptRefLabel}>参考内容</Text>
+                              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.promptRefRow}>
+                                  {refs.map((uri, i) => (
+                                      <Image
+                                          key={n.id + "-ref-" + String(i)}
+                                          source={{ uri: uri.startsWith("http") ? uri : storageUrl(serverUrl, uri) }}
+                                          style={styles.promptRefTile}
+                                      />
+                                  ))}
+                                  <Pressable style={styles.promptRefAddTile} onPress={() => void uploadAsset()} hitSlop={6}>
+                                      <Plus size={18} color={c.textDim} strokeWidth={1.8} />
+                                  </Pressable>
+                              </ScrollView>
+
                               <TextInput
                                   value={promptText}
                                   onChangeText={setPromptText}
-                                  placeholder={isText ? "输入文本内容，点右侧写入节点" : "描述要生成的画面，点右侧在该节点生成"}
+                                  placeholder={isText ? "输入文本内容" : hasContent ? "请输入你想要把这张图修改成什么" : "描述要生成的图片内容"}
                                   placeholderTextColor={c.textFaint}
                                   multiline
-                                  style={styles.nodePanelInput}
+                                  style={styles.promptInput}
                               />
-                              <View style={styles.nodePanelRow}>
-                                  <Text style={styles.nodePanelMeta} numberOfLines={1}>
-                                      {NODE_LABEL[n.type]} · {Math.round(n.width)}×{Math.round(n.height)}
-                                  </Text>
-                                  <View style={{ flexDirection: "row", gap: gap.sm }}>
+
+                              <View style={styles.promptToolRow}>
+                                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.promptTools}>
+                                      <Pressable style={styles.promptIconBtn} onPress={() => setEditorId(n.id)} hitSlop={6}>
+                                          <Maximize2 size={15} color={c.textDim} strokeWidth={1.9} />
+                                      </Pressable>
+                                      <Pressable style={styles.promptIconBtn} onPress={() => setListOpen(true)} hitSlop={6}>
+                                          <BookOpen size={15} color={c.textDim} strokeWidth={1.9} />
+                                      </Pressable>
                                       {isText ? null : (
-                                          <Pressable onPress={() => setPromptOpen(true)} hitSlop={6}>
-                                              <Text style={styles.nodePanelBtn}>参数</Text>
+                                          <Pressable style={styles.promptChip} onPress={() => setPromptOpen(true)}>
+                                              <Text style={styles.promptChipText} numberOfLines={1}>
+                                                  {imageModel}
+                                              </Text>
+                                              <ChevronDown size={12} color={c.textDim} strokeWidth={2} />
                                           </Pressable>
                                       )}
-                                      <Pressable onPress={() => void generateIntoNode(n.id)} hitSlop={6} disabled={busy}>
-                                          <Text style={[styles.nodePanelPrimary, busy && { opacity: 0.5 }]}>
-                                              {isText ? "写入" : "生成"}
-                                          </Text>
-                                      </Pressable>
-                                  </View>
+                                      {isText ? null : (
+                                          <Pressable style={styles.promptChip} onPress={() => setPromptOpen(true)}>
+                                              <Text style={styles.promptChipText}>自动 · 1:1 · 1 张</Text>
+                                          </Pressable>
+                                      )}
+                                      {isText ? null : (
+                                          <Pressable style={styles.promptChip} onPress={() => setCameraNode(n.id)}>
+                                              <Aperture size={13} color={c.textDim} strokeWidth={2} />
+                                              <Text style={styles.promptChipText}>摄像机</Text>
+                                          </Pressable>
+                                      )}
+                                  </ScrollView>
+                                  <Pressable
+                                      style={[styles.promptSend, busy && { opacity: 0.5 }]}
+                                      onPress={() => void generateIntoNode(n.id)}
+                                      disabled={busy}
+                                  >
+                                      {busy ? (
+                                          <ActivityIndicator size="small" color={c.accentText} />
+                                      ) : (
+                                          <ArrowUp size={17} color={c.accentText} strokeWidth={2.4} />
+                                      )}
+                                  </Pressable>
                               </View>
                           </View>
                       );
@@ -2306,4 +2300,67 @@ const useStyles = makeStyles((c) => ({
         borderColor: "transparent",
     },
     smallIcon: { color: c.text, fontSize: font.md },
+    promptCard: {
+        marginHorizontal: gap.sm,
+        marginTop: gap.xs,
+        marginBottom: gap.sm,
+        padding: gap.md,
+        borderRadius: radius.lg,
+        borderWidth: 1,
+        borderColor: c.border,
+        backgroundColor: c.surface,
+        gap: gap.sm,
+        shadowColor: "#000",
+        shadowOpacity: 0.08,
+        shadowRadius: 12,
+        shadowOffset: { width: 0, height: 4 },
+        elevation: 3,
+    },
+    promptRefLabel: { color: c.textDim, fontSize: 11, fontWeight: "500" },
+    promptRefRow: { flexDirection: "row", gap: gap.sm, alignItems: "center", paddingBottom: 2, paddingRight: gap.sm },
+    promptRefTile: { width: 48, height: 48, borderRadius: radius.sm, backgroundColor: c.surfaceAlt },
+    promptRefAddTile: {
+        width: 48,
+        height: 48,
+        borderRadius: radius.sm,
+        borderWidth: 1,
+        borderColor: c.border,
+        alignItems: "center",
+        justifyContent: "center",
+    },
+    promptInput: {
+        minHeight: 84,
+        maxHeight: 128,
+        color: c.text,
+        fontSize: font.md,
+        lineHeight: 20,
+        textAlignVertical: "top",
+        paddingVertical: 2,
+    },
+    promptToolRow: { flexDirection: "row", alignItems: "center", gap: gap.sm },
+    promptTools: { flexDirection: "row", alignItems: "center", gap: gap.sm, paddingRight: gap.sm },
+    promptIconBtn: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
+    promptChip: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 4,
+        height: 40,
+        paddingHorizontal: 12,
+        borderRadius: radius.pill,
+        borderWidth: 1,
+        borderColor: c.border,
+        backgroundColor: c.surface,
+        maxWidth: 176,
+    },
+    promptChipText: { color: c.text, fontSize: font.sm },
+    promptSend: {
+        width: 56,
+        height: 40,
+        borderRadius: radius.pill,
+        backgroundColor: c.accent,
+        alignItems: "center",
+        justifyContent: "center",
+    },
+    zoomIconBtn: { width: 30, height: 30, borderRadius: radius.sm, alignItems: "center", justifyContent: "center" },
+    zoomIconText: { color: c.textDim, fontSize: font.md },
 }));
