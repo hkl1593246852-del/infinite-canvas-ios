@@ -20,6 +20,7 @@ import { cropRatio, cropSquare, pickImageDataUrl, rotate90 } from "../../lib/ima
 import { useHaptics } from "../../lib/haptics";
 import { useAppStore } from "../../lib/store";
 import { font, gap, makeStyles, radius, useColors } from "../../lib/theme";
+import { Button, Chip } from "../../lib/ui";
 import { CanvasNodeType, NODE_LABEL, type CanvasConnection, type CanvasNodeData, type CanvasProject } from "../../lib/types";
 import { NodeEditorModal } from "../../components/canvas/editor";
 import { NodeListDrawer, PromptSheet } from "../../components/canvas/panels";
@@ -134,6 +135,7 @@ export default function CanvasScreen() {
     const [box, setBox] = useState<Box>(null);
     const [stageSize, setStageSize] = useState({ w: 0, h: 0 });
     const [previewUri, setPreviewUri] = useState<string | null>(null);
+    const [cameraNode, setCameraNode] = useState<string | null>(null);
     const [guides, setGuides] = useState<{ x: number | null; y: number | null }>({ x: null, y: null });
     const [dirty, setDirty] = useState(false);
     const [saving, setSaving] = useState(false);
@@ -575,6 +577,37 @@ export default function CanvasScreen() {
         setVp({ tx: 12, ty: 12, k: 0.55 });
     }, [h, patch]);
 
+    const CAMERAS = ["ARRI Alexa 35", "RED Komodo 6K", "Sony VENICE 2", "Canon C500 II"];
+    const LENSES = ["24mm 广角", "35mm 人文", "50mm 定焦", "85mm 长焦"];
+    const APERTURES = ["1.4", "2.0", "2.8", "5.6"];
+    const cameraHint = useCallback((meta: CanvasNodeData["metadata"]) => {
+        const cam = meta?.cameraControl as { enabled?: boolean; camera?: string; lens?: string; focalLength?: number; aperture?: number } | undefined;
+        if (!cam?.enabled) return "";
+        return `${cam.camera ?? ""}${cam.lens ? ` + ${cam.lens}` : ""}${cam.focalLength ? ` · 焦距 ${cam.focalLength}mm` : ""}${cam.aperture ? ` · 光圈 f/${cam.aperture}` : ""}`;
+    }, []);
+
+    const setCameraControl = useCallback(
+        (nodeId: string, patchCam: Record<string, unknown> | null) => {
+            patch((prev) => ({
+                ...prev,
+                nodes: prev.nodes.map((n) =>
+                    n.id === nodeId
+                        ? {
+                              ...n,
+                              metadata: {
+                                  ...n.metadata,
+                                  cameraControl: patchCam
+                                      ? { ...((n.metadata?.cameraControl as object) ?? { enabled: true }), ...patchCam }
+                                      : undefined,
+                              },
+                          }
+                        : n,
+                ),
+            }));
+            h.select();
+        },
+        [h, patch],
+    );
     /** A4：图片节点的查看原图 / 替换 / 裁剪 / 旋转 / 存素材 */
     const nodeImageOps = useCallback(
         async (nodeId: string, kind: "preview" | "replace" | "crop" | "rotate" | "crop169" | "asset") => {
@@ -643,7 +676,9 @@ export default function CanvasScreen() {
                 .map((n) => String(n.metadata?.content ?? ""))
                 .filter(Boolean);
             const prompt =
-                [String(meta.composerContent ?? ""), String(meta.prompt ?? ""), ...texts].filter(Boolean).join("\n") ||
+                [String(meta.composerContent ?? ""), String(meta.prompt ?? ""), cameraHint(meta), ...texts]
+                    .filter(Boolean)
+                    .join("\n") ||
                 cfg.title;
             const count = Math.max(1, Math.min(8, Number(meta.count ?? 1) || 1));
             const size = String(meta.size ?? (cfg.type === CanvasNodeType.Panorama ? "2048x1024" : "1024x1024"));
@@ -716,7 +751,7 @@ export default function CanvasScreen() {
                 setBusy(false);
             }
         },
-        [connections, fitBaseUrl, fitKey, h, imageModel, nodes, patch, serverUrl],
+        [cameraHint, connections, fitBaseUrl, fitKey, h, imageModel, nodes, patch, serverUrl],
     );
     const minimap = useMemo(() => {
         if (!nodes.length || !stageSize.w) return null;
@@ -762,6 +797,16 @@ export default function CanvasScreen() {
         const node = nodes.find((n) => n.id === nodeMenu);
         if (!node) return [];
         return [
+            ...(node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Config
+                ? [
+                      {
+                          key: "camera",
+                          label: "摄像机参数",
+                          subtitle: cameraHint(node.metadata) || "相机 / 镜头 / 焦距 / 光圈",
+                          onPress: () => setCameraNode(node.id),
+                      },
+                  ]
+                : []),
             ...(node.type === CanvasNodeType.Image
                 ? [
                       { key: "preview", label: "查看原图", onPress: () => void nodeImageOps(node.id, "preview") },
@@ -1260,6 +1305,60 @@ export default function CanvasScreen() {
                 <SheetList items={nodeMenuItems} onClose={() => setNodeMenu(null)} />
             </BottomSheet>
 
+            <BottomSheet visible={cameraNode !== null} onClose={() => setCameraNode(null)} title="摄像机参数">
+                {cameraNode ? (
+                    <View style={{ paddingHorizontal: gap.sm, paddingBottom: gap.md, gap: gap.md }}>
+                        <Text style={styles.camLabel}>相机</Text>
+                        <View style={styles.camRow}>
+                            {CAMERAS.map((v) => (
+                                <Chip
+                                    key={v}
+                                    label={v}
+                                    active={((nodes.find((n) => n.id === cameraNode)?.metadata?.cameraControl as { camera?: string })?.camera ?? "") === v}
+                                    onPress={() => setCameraControl(cameraNode, { enabled: true, camera: v })}
+                                />
+                            ))}
+                        </View>
+                        <Text style={styles.camLabel}>镜头</Text>
+                        <View style={styles.camRow}>
+                            {LENSES.map((v) => (
+                                <Chip
+                                    key={v}
+                                    label={v}
+                                    active={((nodes.find((n) => n.id === cameraNode)?.metadata?.cameraControl as { lens?: string })?.lens ?? "") === v}
+                                    onPress={() => setCameraControl(cameraNode, { enabled: true, lens: v })}
+                                />
+                            ))}
+                        </View>
+                        <Text style={styles.camLabel}>焦距</Text>
+                        <View style={styles.camRow}>
+                            {[24, 35, 50, 85].map((v) => (
+                                <Chip
+                                    key={v}
+                                    label={`${v}mm`}
+                                    active={Number((nodes.find((n) => n.id === cameraNode)?.metadata?.cameraControl as { focalLength?: number })?.focalLength) === v}
+                                    onPress={() => setCameraControl(cameraNode, { enabled: true, focalLength: v })}
+                                />
+                            ))}
+                        </View>
+                        <Text style={styles.camLabel}>光圈</Text>
+                        <View style={styles.camRow}>
+                            {APERTURES.map((v) => (
+                                <Chip
+                                    key={v}
+                                    label={`f/${v}`}
+                                    active={String((nodes.find((n) => n.id === cameraNode)?.metadata?.cameraControl as { aperture?: number })?.aperture ?? "") === v}
+                                    onPress={() => setCameraControl(cameraNode, { enabled: true, aperture: Number(v) })}
+                                />
+                            ))}
+                        </View>
+                        <Text style={styles.camHint}>
+                            {cameraHint(nodes.find((n) => n.id === cameraNode)?.metadata) || "还没选参数"}
+                        </Text>
+                        <Button title="清除摄像机参数" variant="ghost" onPress={() => setCameraControl(cameraNode, null)} />
+                    </View>
+                ) : null}
+            </BottomSheet>
             <NodeListDrawer
                 visible={listOpen}
                 nodes={nodes}
@@ -1502,6 +1601,9 @@ const useStyles = makeStyles((c) => ({
         justifyContent: "center",
     },
     resizeGlyph: { color: "#0b0b0b", fontSize: 11, fontWeight: "900" },
+    camLabel: { color: c.textDim, fontSize: font.sm, fontWeight: "600" },
+    camRow: { flexDirection: "row", gap: gap.sm, flexWrap: "wrap" },
+    camHint: { color: c.accent, fontSize: font.sm },
     previewBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.92)", alignItems: "center", justifyContent: "center" },
     previewImage: { width: "100%", height: "80%" },
     miniWrap: { position: "absolute", right: gap.md, bottom: gap.md, alignItems: "flex-end", gap: gap.xs },
