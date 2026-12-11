@@ -11,6 +11,7 @@ import {
     Text,
     View,
 } from "react-native";
+import Slider from "@react-native-community/slider";
 import Svg, { Circle, Defs, Line, Path, Pattern, Rect } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -24,6 +25,7 @@ import { Button, Chip } from "../../lib/ui";
 import { CanvasNodeType, NODE_LABEL, type CanvasConnection, type CanvasNodeData, type CanvasProject } from "../../lib/types";
 import { NodeEditorModal } from "../../components/canvas/editor";
 import { NodeListDrawer, PromptSheet } from "../../components/canvas/panels";
+import { CanvasSidePanel } from "../../components/canvas/side-panel";
 import { BottomSheet, NodeTypeSheet, SheetList, type SheetItem } from "../../components/canvas/sheets";
 
 type Viewport = { tx: number; ty: number; k: number };
@@ -136,6 +138,7 @@ export default function CanvasScreen() {
     const [stageSize, setStageSize] = useState({ w: 0, h: 0 });
     const [previewUri, setPreviewUri] = useState<string | null>(null);
     const [cameraNode, setCameraNode] = useState<string | null>(null);
+    const [sideOpen, setSideOpen] = useState(false);
     const [guides, setGuides] = useState<{ x: number | null; y: number | null }>({ x: null, y: null });
     const [dirty, setDirty] = useState(false);
     const [saving, setSaving] = useState(false);
@@ -1051,6 +1054,33 @@ export default function CanvasScreen() {
                 </View>
             </View>
 
+            <View style={styles.body}>
+            {sideOpen ? (
+                <CanvasSidePanel
+                    nodes={nodes}
+                    resolveImage={(n) => imageUriOf(n, serverUrl)}
+                    onLocate={(nodeId) => {
+                        const n = nodes.find((x) => x.id === nodeId);
+                        if (!n) return;
+                        setSelectedIds([nodeId]);
+                        setVp((prev) => ({ tx: -n.position.x * prev.k + 120, ty: -n.position.y * prev.k + 220, k: prev.k }));
+                    }}
+                    onPickType={(t) =>
+                        addNode(
+                            t === "image"
+                                ? CanvasNodeType.Image
+                                : t === "video"
+                                  ? CanvasNodeType.Video
+                                  : t === "audio"
+                                    ? CanvasNodeType.Audio
+                                    : t === "panorama"
+                                      ? CanvasNodeType.Panorama
+                                      : CanvasNodeType.Text,
+                        )
+                    }
+                    onClose={() => setSideOpen(false)}
+                />
+            ) : null}
             <View
                 style={styles.stage}
                 {...stagePan.panHandlers}
@@ -1059,6 +1089,9 @@ export default function CanvasScreen() {
                     setStageSize({ w: width, h: height });
                 }}
             >
+                <Pressable style={styles.sideToggle} onPress={() => { h.tap(); setSideOpen((v) => !v); }} hitSlop={6}>
+                    <Text style={styles.sideToggleText}>▤</Text>
+                </Pressable>
                 <Svg style={StyleSheet.absoluteFill} pointerEvents="none">
                     <Defs>
                         {background === "dots" ? (
@@ -1170,6 +1203,29 @@ export default function CanvasScreen() {
                     />
                 ) : null}
 
+                <View style={styles.zoomWrap}>
+                    <Pressable onPress={() => setVp((prev) => ({ ...prev, k: clamp(prev.k * 0.85, MIN_ZOOM, MAX_ZOOM) }))} hitSlop={6}>
+                        <Text style={styles.zoomBtn}>−</Text>
+                    </Pressable>
+                    <View style={{ width: 96 }}>
+                        <Slider
+                            style={{ width: 96, height: 24 }}
+                            minimumValue={MIN_ZOOM}
+                            maximumValue={MAX_ZOOM}
+                            value={vp.k}
+                            onValueChange={(v) => setVp((prev) => ({ ...prev, k: v }))}
+                            minimumTrackTintColor={c.accent}
+                            maximumTrackTintColor={c.border}
+                            thumbTintColor={c.accent}
+                        />
+                    </View>
+                    <Pressable onPress={() => setVp((prev) => ({ ...prev, k: clamp(prev.k * 1.18, MIN_ZOOM, MAX_ZOOM) }))} hitSlop={6}>
+                        <Text style={styles.zoomBtn}>＋</Text>
+                    </Pressable>
+                    <Pressable onPress={resetView} hitSlop={6}>
+                        <Text style={styles.zoomPct}>{Math.round(vp.k * 100)}%</Text>
+                    </Pressable>
+                </View>
                 {minimap ? (
                     <View style={styles.miniWrap}>
                         <Pressable onPress={resetView} hitSlop={6} style={styles.miniZoomBtn}>
@@ -1231,6 +1287,8 @@ export default function CanvasScreen() {
                 </View>
             ) : null}
 
+            </View>
+
             <View style={[styles.bottomBar, { paddingBottom: insets.bottom + gap.md }]}>
                 <Pressable style={styles.addBtn} onPress={() => { h.tap(); setAddOpen(true); }}>
                     <Text style={styles.addBtnText}>＋</Text>
@@ -1245,6 +1303,9 @@ export default function CanvasScreen() {
                         hitSlop={6}
                     >
                         <Text style={styles.smallIcon}>▭</Text>
+                    </Pressable>
+                    <Pressable style={styles.smallRound} onPress={() => { h.tap(); router.push("/director"); }} hitSlop={6}>
+                        <Text style={styles.smallIcon}>◱</Text>
                     </Pressable>
                     <Pressable style={styles.smallRound} onPress={undo} hitSlop={6}>
                         <Text style={styles.smallIcon}>↶</Text>
@@ -1576,6 +1637,36 @@ const useStyles = makeStyles((c) => ({
     topRight: { flexDirection: "row", gap: gap.sm, alignItems: "center" },
     creditChip: { backgroundColor: c.chipBg, borderRadius: radius.pill, paddingHorizontal: gap.md, paddingVertical: 8 },
     creditText: { color: c.text, fontSize: font.sm },
+    body: { flex: 1, flexDirection: "row" },
+    sideToggle: {
+        position: "absolute",
+        left: gap.sm,
+        top: gap.sm,
+        zIndex: 20,
+        width: 34,
+        height: 34,
+        borderRadius: radius.sm,
+        backgroundColor: c.chipBg,
+        alignItems: "center",
+        justifyContent: "center",
+    },
+    sideToggleText: { color: c.text, fontSize: font.md },
+    zoomWrap: {
+        position: "absolute",
+        left: gap.md,
+        bottom: gap.md,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: gap.xs,
+        paddingHorizontal: gap.sm,
+        paddingVertical: 4,
+        backgroundColor: c.surface,
+        borderRadius: radius.pill,
+        borderWidth: 1,
+        borderColor: c.border,
+    },
+    zoomBtn: { color: c.text, fontSize: font.lg, paddingHorizontal: 4 },
+    zoomPct: { color: c.textDim, fontSize: font.xs, paddingHorizontal: 4, minWidth: 38, textAlign: "right" },
     stage: { flex: 1, overflow: "hidden" },
     cardWrap: {
         position: "absolute",
