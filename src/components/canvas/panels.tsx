@@ -137,7 +137,7 @@ export function PromptSheet({
 }: {
     visible: boolean;
     onClose: () => void;
-    onSubmit: () => void;
+    onSubmit: (opts: { ratio: string; duration: string; count: number }) => void;
     busy: boolean;
     credits: number;
     references: { id: string; uri: string | null; label: string }[];
@@ -155,6 +155,7 @@ export function PromptSheet({
     const insets = useSafeAreaInsets();
     const [ratio, setRatio] = useState("自动");
     const [duration, setDuration] = useState("5s");
+    const [count, setCount] = useState(1);
 
     const insertRef = (label: string) => onPromptChange(`${prompt}${prompt && !prompt.endsWith(" ") ? " " : ""}@${label} `);
 
@@ -213,13 +214,15 @@ export function PromptSheet({
                     <Pressable style={styles.opt} onPress={() => setDuration(duration === "5s" ? "10s" : "5s")}>
                         <Text style={styles.optText}>{duration}</Text>
                     </Pressable>
-                    <Pressable style={styles.opt} onPress={() => notify("参考图用上面的缩略图，点一下会插进提示词")}>
-                        <Text style={styles.optText}>@</Text>
+                    <Pressable style={styles.opt} onPress={() => setCount(count === 1 ? 2 : count === 2 ? 4 : 1)}>
+                        <Text style={styles.optText}>{count} 张</Text>
+                    </Pressable>
+                    <Pressable style={styles.opt} onPress={() => notify("参考图用上面的缩略图，点一下会插进提示词")}>                        <Text style={styles.optText}>@</Text>
                     </Pressable>
                     <View style={styles.opt}>
                         <Text style={styles.optText}>⚡{Math.round(credits)}</Text>
                     </View>
-                    <Pressable style={[styles.sendBtn, busy && { opacity: 0.6 }]} onPress={onSubmit} disabled={busy}>
+                    <Pressable style={[styles.sendBtn, busy && { opacity: 0.6 }]} onPress={() => onSubmit({ ratio, duration, count })} disabled={busy}>
                         <Text style={styles.sendText}>{busy ? "…" : "↑"}</Text>
                     </Pressable>
                 </ScrollView>

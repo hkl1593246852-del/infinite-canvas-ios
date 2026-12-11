@@ -406,7 +406,7 @@ export default function CanvasScreen() {
         ];
     }, [dirty, fitBaseUrl, fitKey, nodeMenu, nodes, patch, save]);
 
-    const generate = useCallback(async () => {
+    const generate = useCallback(async (opts: { ratio: string; duration: string; count: number } = { ratio: "自动", duration: "5s", count: 1 }) => {
         if (!promptText.trim()) {
             h.warn();
             Alert.alert("提示词是空的", "写一段画面描述。");
@@ -424,28 +424,38 @@ export default function CanvasScreen() {
                 fitKey,
                 prompt: promptText.trim(),
                 model: imageModel,
-                size: "1024x1024",
-                n: 1,
+                size:
+                    opts.ratio === "16:9" || opts.ratio === "4:3"
+                        ? "1536x1024"
+                        : opts.ratio === "9:16" || opts.ratio === "3:4"
+                          ? "1024x1536"
+                          : "1024x1024",
+                n: Math.max(1, Math.min(4, opts.count)),
             });
-            const item = items[0];
-            const uri = item?.b64_json ? `data:image/png;base64,${item.b64_json}` : item?.url;
-            if (!uri) throw new Error("接口没返回图片");
-            const spot = nextSpot(project?.nodes ?? []);
-            patch((p) => ({
-                ...p,
-                nodes: [
-                    ...p.nodes,
-                    {
-                        id: uid("image"),
-                        type: CanvasNodeType.Image,
-                        title: promptText.slice(0, 12) || "图片",
-                        position: spot,
-                        width: 150,
-                        height: 168,
-                        metadata: { status: "success", prompt: promptText.trim(), references: [uri], model: imageModel },
-                    },
-                ],
-            }));
+            if (!items.length) throw new Error("接口没返回图片");
+            const uris = items
+                .map((it) => (it.b64_json ? `data:image/png;base64,${it.b64_json}` : it.url))
+                .filter((u): u is string => !!u);
+            if (!uris.length) throw new Error("接口没返回图片");
+            patch((p) => {
+                let nodes = [...p.nodes];
+                for (const [i, uri] of uris.entries()) {
+                    const spot = nextSpot(nodes);
+                    nodes = [
+                        ...nodes,
+                        {
+                            id: uid("image"),
+                            type: CanvasNodeType.Image,
+                            title: `${promptText.slice(0, 10) || "图片"}${uris.length > 1 ? ` ${i + 1}` : ""}`,
+                            position: spot,
+                            width: 150,
+                            height: 168,
+                            metadata: { status: "success", prompt: promptText.trim(), references: [uri], model: imageModel },
+                        },
+                    ];
+                }
+                return { ...p, nodes };
+            });
             h.success();
             setPromptOpen(false);
             setPromptText("");
@@ -702,7 +712,7 @@ export default function CanvasScreen() {
             <PromptSheet
                 visible={promptOpen}
                 onClose={() => setPromptOpen(false)}
-                onSubmit={() => void generate()}
+                onSubmit={(opts) => void generate(opts)}
                 busy={busy}
                 credits={credits}
                 references={references}

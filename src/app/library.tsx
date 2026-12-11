@@ -22,6 +22,7 @@ import {
     type MyAsset,
     type PromptItem,
 } from "../lib/api-extra";
+import { listCanvasProjects, saveCanvasProject } from "../lib/api";
 import { useAppStore } from "../lib/store";
 import { radius, makeStyles, useColors, gap, font } from "../lib/theme";
 import { Button, Chip, Empty, Input, Loading } from "../lib/ui";
@@ -84,6 +85,81 @@ export default function LibraryScreen() {
 
     const cats = tab === "prompts" ? promptCats : tab === "library" ? assetCats : [];
 
+    const appendToCanvas = useCallback(
+        async (
+            project: { id: string; title: string; nodes?: unknown[]; connections?: unknown[]; updatedAt?: string },
+            payload: { kind: "text" | "image"; title: string; text?: string; uri?: string },
+        ) => {
+            if (!token) {
+                Alert.alert("先登录", "插入画布需要登录账号。");
+                return;
+            }
+            try {
+                const nodes = (project.nodes ?? []) as unknown[];
+                const spot = { x: 32 + (nodes.length % 4) * 178, y: 56 + Math.floor(nodes.length / 4) * 190 };
+                const node =
+                    payload.kind === "image"
+                        ? {
+                              id: `image-${Date.now().toString(36)}`,
+                              type: "image",
+                              title: payload.title.slice(0, 20),
+                              position: spot,
+                              width: 150,
+                              height: 168,
+                              metadata: { status: "success", references: [payload.uri], source: "library" },
+                          }
+                        : {
+                              id: `text-${Date.now().toString(36)}`,
+                              type: "text",
+                              title: payload.title.slice(0, 20),
+                              position: spot,
+                              width: 220,
+                              height: 110,
+                              metadata: { status: "idle", content: payload.text ?? "" },
+                          };
+                await saveCanvasProject(serverUrl, token, {
+                    ...project,
+                    nodes: [...nodes, node],
+                    updatedAt: new Date().toISOString(),
+                } as never);
+                Alert.alert("已插入", `插到「${project.title || "未命名画布"}」，回画布就能看到。`);
+            } catch (e) {
+                Alert.alert("插入失败", e instanceof Error ? e.message : "未知错误");
+            }
+        },
+        [serverUrl, token],
+    );
+
+    const pickCanvasThenInsert = useCallback(
+        async (payload: { kind: "text" | "image"; title: string; text?: string; uri?: string }) => {
+            if (!token) {
+                Alert.alert("先登录", "插入画布需要登录账号。");
+                return;
+            }
+            try {
+                const list = await listCanvasProjects(serverUrl, token);
+                if (!list.length) {
+                    Alert.alert("还没有画布", "先回首页点「新建画布」，再回来插入。");
+                    return;
+                }
+                const options = list.slice(0, 4);
+                Alert.alert(
+                    "插入到哪张画布",
+                    payload.title.slice(0, 60),
+                    [
+                        ...options.map((p) => ({
+                            text: p.title || "未命名画布",
+                            onPress: () => void appendToCanvas(p, payload),
+                        })),
+                        { text: "取消", style: "cancel" as const },
+                    ],
+                );
+            } catch (e) {
+                Alert.alert("读取画布失败", e instanceof Error ? e.message : "未知错误");
+            }
+        },
+        [appendToCanvas, serverUrl, token],
+    );
     const copy = useCallback(async (text: string, label: string) => {
         await Clipboard.setStringAsync(text);
         Alert.alert("已复制", `${label}已复制到剪贴板。`);
@@ -205,6 +281,19 @@ export default function LibraryScreen() {
                                         <Text style={styles.action}>存相册</Text>
                                     </Pressable>
                                 ) : null}
+                                <Pressable
+                                    onPress={() =>
+                                        void pickCanvasThenInsert({
+                                            kind: isImage ? "image" : "text",
+                                            title: anyItem.title || (anyItem as { name?: string }).name || "素材",
+                                            text,
+                                            uri: cover || undefined,
+                                        })
+                                    }
+                                    hitSlop={6}
+                                >
+                                    <Text style={styles.action}>插入</Text>
+                                </Pressable>
                             </View>
                         </Pressable>
                     );
