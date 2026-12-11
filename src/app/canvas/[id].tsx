@@ -266,6 +266,8 @@ export default function CanvasScreen() {
     const nodes = project?.nodes ?? [];
     const connections = project?.connections ?? [];
     const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+    const nodesRef = useRef(nodes);
+    nodesRef.current = nodes;
     const credits = user?.credits ?? 0;
     const models = useMemo(() => {
         const list = pickImageModels(catalog);
@@ -294,8 +296,15 @@ export default function CanvasScreen() {
                         h.longPress();
                     }, 320);
                 },
+                onPanResponderTerminationRequest: () => false,
                 onPanResponderMove: (evt, g) => {
                     const touches = evt.nativeEvent.touches;
+                    // 双指缩放后抬起一根手指：重新校准平移基准，避免画布跳回原位
+                    if (touches.length < 2 && stage.current.pinch !== 0) {
+                        stage.current.pinch = 0;
+                        stage.current.startTx = vpRef.current.tx - g.dx;
+                        stage.current.startTy = vpRef.current.ty - g.dy;
+                    }
                     if (touches.length >= 2) {
                         if (longPressTimer.current) clearTimeout(longPressTimer.current);
                         boxingRef.current = false;
@@ -337,7 +346,7 @@ export default function CanvasScreen() {
                         const y1 = (Math.min(stage.current.box.y, stage.current.box.y + g.dy) - v.ty) / v.k;
                         const x2 = (Math.max(stage.current.box.x, stage.current.box.x + g.dx) - v.tx) / v.k;
                         const y2 = (Math.max(stage.current.box.y, stage.current.box.y + g.dy) - v.ty) / v.k;
-                        const hit = nodes
+                        const hit = nodesRef.current
                             .filter(
                                 (n) =>
                                     n.position.x < x2 &&
@@ -367,7 +376,7 @@ export default function CanvasScreen() {
                     stage.current.pinch = 0;
                 },
             }),
-        [boxArmed, h, nodes],
+        [boxArmed, h],
     );
 
     /* ---------- 节点操作 ---------- */

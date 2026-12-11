@@ -19,6 +19,8 @@ export default function RootLayout() {
                         headerShadowVisible: false,
                         contentStyle: { backgroundColor: colors.bg },
                         animation: "slide_from_right",
+                        gestureEnabled: true,
+                        fullScreenGestureEnabled: false,
                     }}
                 >
                     <Stack.Screen name="index" options={{ title: "无限画布" }} />
@@ -30,7 +32,7 @@ export default function RootLayout() {
                     <Stack.Screen name="agent" options={{ title: "Agent" }} />
                     <Stack.Screen name="scene" options={{ title: "全景与机位" }} />
                     <Stack.Screen name="web" options={{ title: "完整版" }} />
-                    <Stack.Screen name="canvas/[id]" options={{ title: "画布" }} />
+                    <Stack.Screen name="canvas/[id]" options={{ title: "画布", gestureEnabled: false, fullScreenGestureEnabled: false }} />
                 </Stack>
             </SafeAreaProvider>
         </GestureHandlerRootView>
