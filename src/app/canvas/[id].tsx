@@ -10,7 +10,7 @@ import {
     Text,
     View,
 } from "react-native";
-import Svg, { Circle, Defs, Path, Pattern, Rect } from "react-native-svg";
+import Svg, { Circle, Defs, Line, Path, Pattern, Rect } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { fetchCurrentUser, generateImages, listCanvasProjects, saveCanvasProject, storageUrl } from "../../lib/api";
@@ -21,13 +21,19 @@ import { font, gap, makeStyles, radius, useColors } from "../../lib/theme";
 import { CanvasNodeType, NODE_LABEL, type CanvasConnection, type CanvasNodeData, type CanvasProject } from "../../lib/types";
 import { NodeEditorModal } from "../../components/canvas/editor";
 import { NodeListDrawer, PromptSheet } from "../../components/canvas/panels";
-import { BottomSheet, NodeTypeSheet, SheetList } from "../../components/canvas/sheets";
+import { BottomSheet, NodeTypeSheet, SheetList, type SheetItem } from "../../components/canvas/sheets";
 
 type Viewport = { tx: number; ty: number; k: number };
+type Box = { x1: number; y1: number; x2: number; y2: number } | null;
+type Snapshot = { nodes: CanvasNodeData[]; connections: CanvasConnection[] };
+
 const MIN_ZOOM = 0.12;
 const MAX_ZOOM = 3;
 const STEP_X = 178;
 const STEP_Y = 190;
+const SNAP_PX = 8;
+const MIN_SIZE = 60;
+
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 const uid = (p: string) => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 
@@ -39,7 +45,6 @@ function imageUriOf(node: CanvasNodeData, baseUrl: string): string | null {
     return null;
 }
 
-/** 找一个不与现有节点重叠的格子位置，新节点不再堆在同一个点 */
 function nextSpot(nodes: CanvasNodeData[], near?: { x: number; y: number }) {
     const occupied = new Set(
         nodes.map((n) => `${Math.round((n.position.x - 32) / STEP_X)},${Math.round((n.position.y - 56) / STEP_Y)}`),
@@ -52,12 +57,53 @@ function nextSpot(nodes: CanvasNodeData[], near?: { x: number; y: number }) {
                 const col = baseX + dx;
                 const row = baseY + dy;
                 if (col < 0 || row < 0) continue;
-                const key = `${col},${row}`;
-                if (!occupied.has(key)) return { x: 32 + col * STEP_X, y: 56 + row * STEP_Y };
+                if (!occupied.has(`${col},${row}`)) return { x: 32 + col * STEP_X, y: 56 + row * STEP_Y };
             }
         }
     }
     return { x: 32, y: 56 };
+}
+
+/** 拖动时的吸附：返回对齐后的位置与应该显示的辅助线（世界坐标） */
+function snapPosition(node: CanvasNodeData, next: { x: number; y: number }, others: CanvasNodeData[], k: number) {
+    const threshold = SNAP_PX / k;
+    let x = next.x;
+    let y = next.y;
+    let guideX: number | null = null;
+    let guideY: number | null = null;
+    let bestX = threshold;
+    let bestY = threshold;
+
+    for (const other of others) {
+        if (other.id === node.id) continue;
+        const candidatesX = [
+            [next.x, other.position.x],
+            [next.x + node.width, other.position.x + other.width],
+            [next.x + node.width / 2, other.position.x + other.width / 2],
+        ];
+        for (const [a, b] of candidatesX) {
+            const d = Math.abs(a - b);
+            if (d < bestX) {
+                bestX = d;
+                x = next.x + (b - a);
+                guideX = b;
+            }
+        }
+        const candidatesY = [
+            [next.y, other.position.y],
+            [next.y + node.height, other.position.y + other.height],
+            [next.y + node.height / 2, other.position.y + other.height / 2],
+        ];
+        for (const [a, b] of candidatesY) {
+            const d = Math.abs(a - b);
+            if (d < bestY) {
+                bestY = d;
+                y = next.y + (b - a);
+                guideY = b;
+            }
+        }
+    }
+    return { x, y, guideX, guideY };
 }
 
 export default function CanvasScreen() {
@@ -81,10 +127,14 @@ export default function CanvasScreen() {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [vp, setVp] = useState<Viewport>({ tx: 16, ty: 16, k: 0.6 });
-    const [selected, setSelected] = useState<string | null>(null);
+    const [selectedIds, setSelectedIds] = useState<string[]>([]);
+    const [mode, setMode] = useState<"select" | "pan">("select");
+    const [box, setBox] = useState<Box>(null);
+    const [guides, setGuides] = useState<{ x: number | null; y: number | null }>({ x: null, y: null });
     const [dirty, setDirty] = useState(false);
     const [saving, setSaving] = useState(false);
     const [hideConnections, setHideConnections] = useState(false);
+    const [background, setBackground] = useState<"dots" | "grid" | "blank">("dots");
 
     const [addOpen, setAddOpen] = useState(false);
     const [moreOpen, setMoreOpen] = useState(false);
@@ -100,11 +150,12 @@ export default function CanvasScreen() {
     const [busy, setBusy] = useState(false);
     const [polishing, setPolishing] = useState(false);
 
-    const undoStack = useRef<{ nodes: CanvasNodeData[]; connections: CanvasConnection[] }[]>([]);
-    const redoStack = useRef<{ nodes: CanvasNodeData[]; connections: CanvasConnection[] }[]>([]);
+    const undoStack = useRef<Snapshot[]>([]);
+    const redoStack = useRef<Snapshot[]>([]);
+    const clipboard = useRef<Snapshot | null>(null);
     const vpRef = useRef(vp);
     vpRef.current = vp;
-    const stage = useRef({ startTx: 0, startTy: 0, pinch: 0 });
+    const stage = useRef({ startTx: 0, startTy: 0, pinch: 0, box: null as null | { x: number; y: number } });
 
     useEffect(() => {
         fetchCatalog(serverUrl)
@@ -151,7 +202,7 @@ export default function CanvasScreen() {
 
     const pushHistory = useCallback((p: CanvasProject) => {
         undoStack.current.push({ nodes: p.nodes, connections: p.connections });
-        if (undoStack.current.length > 40) undoStack.current.shift();
+        if (undoStack.current.length > 60) undoStack.current.shift();
         redoStack.current = [];
     }, []);
 
@@ -212,15 +263,27 @@ export default function CanvasScreen() {
         return () => clearTimeout(t);
     }, [dirty, save]);
 
+    const nodes = project?.nodes ?? [];
+    const connections = project?.connections ?? [];
+    const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+    const credits = user?.credits ?? 0;
+    const models = useMemo(() => {
+        const list = pickImageModels(catalog);
+        return list.length ? list : [imageModel];
+    }, [catalog, imageModel]);
+
+    /* ---------- 画布背景手势：选择模式单指框选，平移模式单指平移，双指始终缩放 ---------- */
     const stagePan = useMemo(
         () =>
             PanResponder.create({
-                onStartShouldSetPanResponder: () => false,
-                onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) + Math.abs(g.dy) > 6 || g.numberActiveTouches >= 2,
-                onPanResponderGrant: () => {
+                onStartShouldSetPanResponder: () => true,
+                onMoveShouldSetPanResponder: () => true,
+                onPanResponderGrant: (evt) => {
                     stage.current.startTx = vpRef.current.tx;
                     stage.current.startTy = vpRef.current.ty;
                     stage.current.pinch = 0;
+                    stage.current.box = { x: evt.nativeEvent.locationX, y: evt.nativeEvent.locationY };
+                    if (mode === "select") setBox(null);
                 },
                 onPanResponderMove: (evt, g) => {
                     const touches = evt.nativeEvent.touches;
@@ -233,16 +296,174 @@ export default function CanvasScreen() {
                             setVp((prev) => ({ ...prev, k: clamp(prev.k * ratio, MIN_ZOOM, MAX_ZOOM) }));
                         }
                         stage.current.pinch = dist;
+                        stage.current.box = null;
                         return;
                     }
-                    setVp((prev) => ({ ...prev, tx: stage.current.startTx + g.dx, ty: stage.current.startTy + g.dy }));
+                    if (mode === "pan" || Math.abs(g.dx) + Math.abs(g.dy) > 10) {
+                        if (mode === "select" && stage.current.box) {
+                            setBox({
+                                x1: stage.current.box.x,
+                                y1: stage.current.box.y,
+                                x2: stage.current.box.x + g.dx,
+                                y2: stage.current.box.y + g.dy,
+                            });
+                            return;
+                        }
+                        setVp((prev) => ({ ...prev, tx: stage.current.startTx + g.dx, ty: stage.current.startTy + g.dy }));
+                    }
                 },
-                onPanResponderRelease: () => {
+                onPanResponderRelease: (_, g) => {
+                    const moved = Math.abs(g.dx) + Math.abs(g.dy);
+                    if (mode === "select" && moved > 10 && stage.current.box) {
+                        const v = vpRef.current;
+                        const x1 = (Math.min(stage.current.box.x, stage.current.box.x + g.dx) - v.tx) / v.k;
+                        const y1 = (Math.min(stage.current.box.y, stage.current.box.y + g.dy) - v.ty) / v.k;
+                        const x2 = (Math.max(stage.current.box.x, stage.current.box.x + g.dx) - v.tx) / v.k;
+                        const y2 = (Math.max(stage.current.box.y, stage.current.box.y + g.dy) - v.ty) / v.k;
+                        const hit = nodes
+                            .filter(
+                                (n) =>
+                                    n.position.x < x2 &&
+                                    n.position.x + n.width > x1 &&
+                                    n.position.y < y2 &&
+                                    n.position.y + n.height > y1,
+                            )
+                            .map((n) => n.id);
+                        setSelectedIds(hit);
+                        h.select();
+                    } else if (moved < 6) {
+                        setSelectedIds([]);
+                    }
+                    setBox(null);
+                    stage.current.pinch = 0;
+                    stage.current.box = null;
+                },
+                onPanResponderTerminate: () => {
+                    setBox(null);
                     stage.current.pinch = 0;
                 },
             }),
+        [h, mode, nodes],
+    );
+
+    /* ---------- 节点操作 ---------- */
+    const startDrag = useCallback(
+        (nodeId: string) => {
+            setSelectedIds((prev) => (prev.includes(nodeId) ? prev : [nodeId]));
+            h.grab();
+        },
+        [h],
+    );
+
+    const moveSelection = useCallback(
+        (anchorId: string, dx: number, dy: number, positions: Record<string, { x: number; y: number }>) => {
+            setProject((prev) => {
+                if (!prev) return prev;
+                const anchor = positions[anchorId];
+                if (!anchor) return prev;
+                const target = prev.nodes.find((n) => n.id === anchorId);
+                if (!target) return prev;
+                const snapped = snapPosition(
+                    { ...target, position: anchor },
+                    { x: anchor.x, y: anchor.y },
+                    prev.nodes,
+                    vpRef.current.k,
+                );
+                const offX = snapped.x - anchor.x;
+                const offY = snapped.y - anchor.y;
+                setGuides({ x: snapped.guideX, y: snapped.guideY });
+                return {
+                    ...prev,
+                    nodes: prev.nodes.map((n) => {
+                        const start = positions[n.id];
+                        if (!start) return n;
+                        return { ...n, position: { x: start.x + dx + offX, y: start.y + dy + offY } };
+                    }),
+                };
+            });
+            setDirty(true);
+        },
         [],
     );
+
+    const endMove = useCallback(() => {
+        setGuides({ x: null, y: null });
+        setProject((prev) => {
+            if (prev) pushHistory(prev);
+            return prev;
+        });
+        setDirty(true);
+        h.soft();
+    }, [h, pushHistory]);
+
+    const resizeNode = useCallback(
+        (nodeId: string, width: number, height: number) => {
+            setProject((prev) =>
+                prev
+                    ? {
+                          ...prev,
+                          nodes: prev.nodes.map((n) =>
+                              n.id === nodeId
+                                  ? { ...n, width: Math.max(MIN_SIZE, width), height: Math.max(MIN_SIZE, height) }
+                                  : n,
+                          ),
+                      }
+                    : prev,
+            );
+            setDirty(true);
+        },
+        [],
+    );
+
+    const deleteSelected = useCallback(() => {
+        if (!selectedIds.length) return;
+        const ids = new Set(selectedIds);
+        patch((p) => ({
+            ...p,
+            nodes: p.nodes.filter((n) => !ids.has(n.id)),
+            connections: p.connections.filter((cc) => !ids.has(cc.fromNodeId) && !ids.has(cc.toNodeId)),
+        }));
+        setSelectedIds([]);
+        h.warn();
+    }, [h, patch, selectedIds]);
+
+    const copySelection = useCallback(() => {
+        if (!project || !selectedIds.length) return;
+        const ids = new Set(selectedIds);
+        clipboard.current = {
+            nodes: project.nodes.filter((n) => ids.has(n.id)),
+            connections: project.connections.filter((cc) => ids.has(cc.fromNodeId) && ids.has(cc.toNodeId)),
+        };
+        h.success();
+        Alert.alert("已复制", `${selectedIds.length} 个节点，去「更多」里点粘贴。`);
+    }, [h, project, selectedIds]);
+
+    const paste = useCallback(() => {
+        const buf = clipboard.current;
+        if (!buf || !buf.nodes.length) {
+            Alert.alert("剪贴板是空的", "先选中节点点复制。");
+            return;
+        }
+        const map = new Map<string, string>();
+        const cloned = buf.nodes.map((n) => {
+            const newId = uid(n.type);
+            map.set(n.id, newId);
+            return { ...n, id: newId, position: { x: n.position.x + 28, y: n.position.y + 28 } };
+        });
+        const clonedConnections = buf.connections.map((cc) => ({
+            id: uid("edge"),
+            fromNodeId: map.get(cc.fromNodeId) ?? "",
+            toNodeId: map.get(cc.toNodeId) ?? "",
+        }));
+        patch((p) => ({ ...p, nodes: [...p.nodes, ...cloned], connections: [...p.connections, ...clonedConnections] }));
+        setSelectedIds(cloned.map((n) => n.id));
+        h.success();
+    }, [h, patch]);
+
+    const selectAll = useCallback(() => {
+        setSelectedIds(nodes.map((n) => n.id));
+        h.select();
+    }, [h, nodes]);
 
     const addNode = useCallback(
         (type: CanvasNodeType) => {
@@ -292,14 +513,6 @@ export default function CanvasScreen() {
         [addNode, h],
     );
 
-    const nodes = project?.nodes ?? [];
-    const connections = project?.connections ?? [];
-    const credits = user?.credits ?? 0;
-    const models = useMemo(() => {
-        const list = pickImageModels(catalog);
-        return list.length ? list : [imageModel];
-    }, [catalog, imageModel]);
-
     const centerOf = useCallback(
         (nodeId: string) => {
             const n = nodes.find((x) => x.id === nodeId);
@@ -323,20 +536,10 @@ export default function CanvasScreen() {
         setVp({ tx: 12, ty: 12, k: 0.55 });
     }, [h, patch]);
 
-    const nodeMenuItems = useMemo(() => {
+    const nodeMenuItems = useMemo<SheetItem[]>(() => {
         const node = nodes.find((n) => n.id === nodeMenu);
         if (!node) return [];
         return [
-            {
-                key: "group",
-                label: "创建编组",
-                subtitle: "把节点归到一组",
-                onPress: () =>
-                    patch((p) => ({
-                        ...p,
-                        nodes: p.nodes.map((n) => (n.id === node.id ? { ...n, metadata: { ...n.metadata, groupId: uid("group") } } : n)),
-                    })),
-            },
             { key: "edit", label: "编辑", onPress: () => setEditorId(node.id) },
             {
                 key: "star",
@@ -348,6 +551,20 @@ export default function CanvasScreen() {
                     })),
             },
             {
+                key: "group",
+                label: "创建编组",
+                onPress: () =>
+                    patch((p) => ({
+                        ...p,
+                        nodes: p.nodes.map((n) => (n.id === node.id ? { ...n, metadata: { ...n.metadata, groupId: uid("group") } } : n)),
+                    })),
+            },
+            {
+                key: "json",
+                label: "查看节点信息",
+                onPress: () => Alert.alert(node.title || "节点", JSON.stringify(node, null, 2).slice(0, 1200)),
+            },
+            {
                 key: "rename",
                 label: "重命名",
                 onPress: () =>
@@ -356,14 +573,11 @@ export default function CanvasScreen() {
                     }),
             },
             {
-                key: "copy",
-                label: "复制",
+                key: "dup",
+                label: "复制一份",
                 onPress: () => {
                     const spot = nextSpot(nodes, { x: node.position.x + 40, y: node.position.y + 40 });
-                    patch((p) => ({
-                        ...p,
-                        nodes: [...p.nodes, { ...node, id: uid(node.type), title: `${node.title} 副本`, position: spot }],
-                    }));
+                    patch((p) => ({ ...p, nodes: [...p.nodes, { ...node, id: uid(node.type), title: `${node.title} 副本`, position: spot }] }));
                 },
             },
             { key: "save", label: "保存", subtitle: dirty ? "有未保存的改动" : "已保存", onPress: () => void save() },
@@ -406,66 +620,68 @@ export default function CanvasScreen() {
         ];
     }, [dirty, fitBaseUrl, fitKey, nodeMenu, nodes, patch, save]);
 
-    const generate = useCallback(async (opts: { ratio: string; duration: string; count: number } = { ratio: "自动", duration: "5s", count: 1 }) => {
-        if (!promptText.trim()) {
-            h.warn();
-            Alert.alert("提示词是空的", "写一段画面描述。");
-            return;
-        }
-        if (!fitKey) {
-            h.warn();
-            Alert.alert("还没填令牌", "去设置里填 GouGouAPI 令牌。");
-            return;
-        }
-        setBusy(true);
-        try {
-            const items = await generateImages({
-                fitBaseUrl,
-                fitKey,
-                prompt: promptText.trim(),
-                model: imageModel,
-                size:
-                    opts.ratio === "16:9" || opts.ratio === "4:3"
-                        ? "1536x1024"
-                        : opts.ratio === "9:16" || opts.ratio === "3:4"
-                          ? "1024x1536"
-                          : "1024x1024",
-                n: Math.max(1, Math.min(4, opts.count)),
-            });
-            if (!items.length) throw new Error("接口没返回图片");
-            const uris = items
-                .map((it) => (it.b64_json ? `data:image/png;base64,${it.b64_json}` : it.url))
-                .filter((u): u is string => !!u);
-            if (!uris.length) throw new Error("接口没返回图片");
-            patch((p) => {
-                let nodes = [...p.nodes];
-                for (const [i, uri] of uris.entries()) {
-                    const spot = nextSpot(nodes);
-                    nodes = [
-                        ...nodes,
-                        {
-                            id: uid("image"),
-                            type: CanvasNodeType.Image,
-                            title: `${promptText.slice(0, 10) || "图片"}${uris.length > 1 ? ` ${i + 1}` : ""}`,
-                            position: spot,
-                            width: 150,
-                            height: 168,
-                            metadata: { status: "success", prompt: promptText.trim(), references: [uri], model: imageModel },
-                        },
-                    ];
-                }
-                return { ...p, nodes };
-            });
-            h.success();
-            setPromptOpen(false);
-            setPromptText("");
-        } catch (e) {
-            h.error();
-            Alert.alert("生成失败", e instanceof Error ? e.message : "未知错误");
-        } finally {
-            setBusy(false);
-        }
-    }, [fitBaseUrl, fitKey, h, imageModel, patch, project?.nodes, promptText]);
+    const generate = useCallback(
+        async (opts: { ratio: string; duration: string; count: number } = { ratio: "自动", duration: "5s", count: 1 }) => {
+            if (!promptText.trim()) {
+                h.warn();
+                Alert.alert("提示词是空的", "写一段画面描述。");
+                return;
+            }
+            if (!fitKey) {
+                h.warn();
+                Alert.alert("还没填令牌", "去设置里填 GouGouAPI 令牌。");
+                return;
+            }
+            setBusy(true);
+            try {
+                const items = await generateImages({
+                    fitBaseUrl,
+                    fitKey,
+                    prompt: promptText.trim(),
+                    model: imageModel,
+                    size:
+                        opts.ratio === "16:9" || opts.ratio === "4:3"
+                            ? "1536x1024"
+                            : opts.ratio === "9:16" || opts.ratio === "3:4"
+                              ? "1024x1536"
+                              : "1024x1024",
+                    n: Math.max(1, Math.min(4, opts.count)),
+                });
+                const uris = items
+                    .map((it) => (it.b64_json ? `data:image/png;base64,${it.b64_json}` : it.url))
+                    .filter((u): u is string => !!u);
+                if (!uris.length) throw new Error("接口没返回图片");
+                patch((p) => {
+                    let list = [...p.nodes];
+                    for (const [i, uri] of uris.entries()) {
+                        const spot = nextSpot(list);
+                        list = [
+                            ...list,
+                            {
+                                id: uid("image"),
+                                type: CanvasNodeType.Image,
+                                title: `${promptText.slice(0, 10) || "图片"}${uris.length > 1 ? ` ${i + 1}` : ""}`,
+                                position: spot,
+                                width: 150,
+                                height: 168,
+                                metadata: { status: "success", prompt: promptText.trim(), references: [uri], model: imageModel },
+                            },
+                        ];
+                    }
+                    return { ...p, nodes: list };
+                });
+                h.success();
+                setPromptOpen(false);
+                setPromptText("");
+            } catch (e) {
+                h.error();
+                Alert.alert("生成失败", e instanceof Error ? e.message : "未知错误");
+            } finally {
+                setBusy(false);
+            }
+        },
+        [fitBaseUrl, fitKey, h, imageModel, patch, promptText],
+    );
 
     const polish = useCallback(async () => {
         if (!promptText.trim()) {
@@ -529,14 +745,7 @@ export default function CanvasScreen() {
     return (
         <View style={styles.root}>
             <View style={[styles.topBar, { paddingTop: insets.top + gap.sm }]}>
-                <Pressable
-                    style={styles.roundBtn}
-                    onPress={() => {
-                        h.tap();
-                        void save().then(() => router.back());
-                    }}
-                    hitSlop={8}
-                >
+                <Pressable style={styles.roundBtn} onPress={() => { h.tap(); void save().then(() => router.back()); }} hitSlop={8}>
                     <Text style={styles.roundBtnText}>×</Text>
                 </Pressable>
                 <Pressable style={styles.titleChip} onPress={() => { h.select(); setTitleOpen(true); }}>
@@ -558,11 +767,22 @@ export default function CanvasScreen() {
             <View style={styles.stage} {...stagePan.panHandlers}>
                 <Svg style={StyleSheet.absoluteFill} pointerEvents="none">
                     <Defs>
-                        <Pattern id="dots" width={26} height={26} patternUnits="userSpaceOnUse">
-                            <Circle cx={1.3} cy={1.3} r={1.3} fill={c.dot} />
-                        </Pattern>
+                        {background === "dots" ? (
+                            <Pattern id="bg" width={26} height={26} patternUnits="userSpaceOnUse">
+                                <Circle cx={1.3} cy={1.3} r={1.3} fill={c.dot} />
+                            </Pattern>
+                        ) : background === "grid" ? (
+                            <Pattern id="bg" width={26} height={26} patternUnits="userSpaceOnUse">
+                                <Path d="M 26 0 L 0 0 0 26" stroke={c.dot} strokeWidth={1} fill="none" />
+                            </Pattern>
+                        ) : (
+                            <Pattern id="bg" width={4} height={4} patternUnits="userSpaceOnUse">
+                                <Rect width={4} height={4} fill="transparent" />
+                            </Pattern>
+                        )}
                     </Defs>
-                    <Rect width="100%" height="100%" fill="url(#dots)" />
+                    <Rect width="100%" height="100%" fill="url(#bg)" />
+
                     {!hideConnections
                         ? connections.map((cc) => {
                               const a = centerOf(cc.fromNodeId);
@@ -573,17 +793,41 @@ export default function CanvasScreen() {
                               const x2 = b.x * vp.k + vp.tx;
                               const y2 = b.y * vp.k + vp.ty;
                               const dx = Math.max(24, Math.abs(x2 - x1) * 0.5);
+                              const active = selectedSet.has(cc.fromNodeId) || selectedSet.has(cc.toNodeId);
                               return (
                                   <Path
                                       key={cc.id}
                                       d={`M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`}
-                                      stroke={c.edge}
-                                      strokeWidth={1.4}
+                                      stroke={active ? c.accent : c.edge}
+                                      strokeWidth={active ? 2 : 1.4}
                                       fill="none"
                                   />
                               );
                           })
                         : null}
+
+                    {guides.x !== null ? (
+                        <Line
+                            x1={guides.x * vp.k + vp.tx}
+                            y1={0}
+                            x2={guides.x * vp.k + vp.tx}
+                            y2={4000}
+                            stroke={c.accent}
+                            strokeWidth={1}
+                            strokeDasharray="4 4"
+                        />
+                    ) : null}
+                    {guides.y !== null ? (
+                        <Line
+                            x1={0}
+                            y1={guides.y * vp.k + vp.ty}
+                            x2={4000}
+                            y2={guides.y * vp.k + vp.ty}
+                            stroke={c.accent}
+                            strokeWidth={1}
+                            strokeDasharray="4 4"
+                        />
+                    ) : null}
                 </Svg>
 
                 {nodes.map((node) => {
@@ -594,38 +838,43 @@ export default function CanvasScreen() {
                             key={node.id}
                             node={node}
                             uri={imageUriOf(node, serverUrl)}
-                            screen={{ left, top, width: Math.max(44, node.width * vp.k), height: Math.max(44, node.height * vp.k) }}
-                            selected={node.id === selected}
+                            screen={{ left, top, width: Math.max(36, node.width * vp.k), height: Math.max(36, node.height * vp.k) }}
+                            selected={selectedSet.has(node.id)}
+                            multi={selectedSet.size > 1}
                             scale={vp.k}
-                            onSelect={() => {
-                                setSelected(node.id);
-                                h.select();
-                            }}
+                            selection={selectedSet}
+                            allPositions={Object.fromEntries(nodes.map((n) => [n.id, n.position]))}
+                            onSelect={() => setSelectedIds([node.id])}
                             onOpen={() => setEditorId(node.id)}
                             onLongPress={() => {
-                                setSelected(node.id);
+                                setSelectedIds([node.id]);
                                 h.longPress();
                                 setNodeMenu(node.id);
                             }}
-                            onDragStart={() => h.grab()}
-                            onMove={(x, y) =>
-                                setProject((prev) =>
-                                    prev
-                                        ? { ...prev, nodes: prev.nodes.map((n) => (n.id === node.id ? { ...n, position: { x, y } } : n)) }
-                                        : prev,
-                                )
-                            }
-                            onMoveEnd={() => {
-                                setProject((prev) => {
-                                    if (prev) pushHistory(prev);
-                                    return prev;
-                                });
-                                setDirty(true);
-                                h.soft();
-                            }}
+                            onDragStart={() => startDrag(node.id)}
+                            onDragMove={(dx, dy, positions) => moveSelection(node.id, dx, dy, positions)}
+                            onDragEnd={endMove}
+                            onResize={(w, hh) => resizeNode(node.id, w, hh)}
+                            onResizeEnd={endMove}
                         />
                     );
                 })}
+
+                {box ? (
+                    <View
+                        pointerEvents="none"
+                        style={{
+                            position: "absolute",
+                            left: Math.min(box.x1, box.x2),
+                            top: Math.min(box.y1, box.y2),
+                            width: Math.abs(box.x2 - box.x1),
+                            height: Math.abs(box.y2 - box.y1),
+                            borderWidth: 1,
+                            borderColor: c.accent,
+                            backgroundColor: c.accentSoft,
+                        }}
+                    />
+                ) : null}
 
                 {nodes.length === 0 ? (
                     <View pointerEvents="none" style={styles.emptyOverlay}>
@@ -635,11 +884,36 @@ export default function CanvasScreen() {
                 ) : null}
             </View>
 
+            {selectedIds.length > 0 ? (
+                <View style={styles.selectionBar}>
+                    <Text style={styles.selectionText}>已选 {selectedIds.length} 个</Text>
+                    <Pressable onPress={copySelection} hitSlop={6}>
+                        <Text style={styles.selectionAction}>复制</Text>
+                    </Pressable>
+                    <Pressable onPress={selectAll} hitSlop={6}>
+                        <Text style={styles.selectionAction}>全选</Text>
+                    </Pressable>
+                    <Pressable onPress={deleteSelected} hitSlop={6}>
+                        <Text style={[styles.selectionAction, { color: c.danger }]}>删除</Text>
+                    </Pressable>
+                    <Pressable onPress={() => setSelectedIds([])} hitSlop={6}>
+                        <Text style={styles.selectionAction}>取消</Text>
+                    </Pressable>
+                </View>
+            ) : null}
+
             <View style={[styles.bottomBar, { paddingBottom: insets.bottom + gap.md }]}>
                 <Pressable style={styles.addBtn} onPress={() => { h.tap(); setAddOpen(true); }}>
                     <Text style={styles.addBtnText}>＋</Text>
                 </Pressable>
                 <View style={styles.bottomRight}>
+                    <Pressable
+                        style={[styles.smallRound, mode === "select" && { borderColor: c.accent }]}
+                        onPress={() => { h.select(); setMode((m) => (m === "select" ? "pan" : "select")); }}
+                        hitSlop={6}
+                    >
+                        <Text style={styles.smallIcon}>{mode === "select" ? "▭" : "✥"}</Text>
+                    </Pressable>
                     <Pressable style={styles.smallRound} onPress={undo} hitSlop={6}>
                         <Text style={styles.smallIcon}>↶</Text>
                     </Pressable>
@@ -658,13 +932,16 @@ export default function CanvasScreen() {
                 <SheetList
                     onClose={() => setMoreOpen(false)}
                     items={[
+                        { key: "selectAll", label: selectedIds.length === nodes.length && nodes.length ? "取消全选" : "全选节点", subtitle: `${nodes.length} 个`, onPress: () => { if (nodes.length && selectedIds.length === nodes.length) setSelectedIds([]); else selectAll(); } },
+                        { key: "paste", label: "粘贴", subtitle: clipboard.current ? `剪贴板 ${clipboard.current.nodes.length} 个` : "空", onPress: paste },
                         { key: "arrange", label: "整理画布", subtitle: "按网格重排所有节点", onPress: arrange },
                         {
-                            key: "hide",
-                            label: hideConnections ? "显示连线" : "隐藏连线",
-                            subtitle: "只影响本机显示",
-                            onPress: () => setHideConnections((v) => !v),
+                            key: "bg",
+                            label: `背景：${background === "dots" ? "点阵" : background === "grid" ? "网格线" : "空白"}`,
+                            subtitle: "点一下切换",
+                            onPress: () => setBackground((b) => (b === "dots" ? "grid" : b === "grid" ? "blank" : "dots")),
                         },
+                        { key: "hide", label: hideConnections ? "显示连线" : "隐藏连线", onPress: () => setHideConnections((v) => !v) },
                         { key: "prompt", label: "新建生成", subtitle: "写提示词直接在画布上出图", onPress: () => setPromptOpen(true) },
                         { key: "theme", label: "切换深浅色", onPress: () => toggleTheme() },
                         { key: "save", label: dirty ? "保存改动" : "已保存", onPress: () => void save() },
@@ -703,7 +980,7 @@ export default function CanvasScreen() {
                 onLocate={(nodeId) => {
                     const n = nodes.find((x) => x.id === nodeId);
                     if (!n) return;
-                    setSelected(nodeId);
+                    setSelectedIds([nodeId]);
                     setVp((prev) => ({ tx: -n.position.x * prev.k + 80, ty: -n.position.y * prev.k + 220, k: prev.k }));
                 }}
                 resolveImage={(n) => imageUriOf(n, serverUrl)}
@@ -733,10 +1010,11 @@ export default function CanvasScreen() {
                 onClose={() => setEditorId(null)}
                 onDelete={() => {
                     if (editorNode) {
+                        const ids = new Set([editorNode.id]);
                         patch((p) => ({
                             ...p,
-                            nodes: p.nodes.filter((n) => n.id !== editorNode.id),
-                            connections: p.connections.filter((cc) => cc.fromNodeId !== editorNode.id && cc.toNodeId !== editorNode.id),
+                            nodes: p.nodes.filter((n) => !ids.has(n.id)),
+                            connections: p.connections.filter((cc) => !ids.has(cc.fromNodeId) && !ids.has(cc.toNodeId)),
                         }));
                     }
                     setEditorId(null);
@@ -772,54 +1050,85 @@ type NodeCardProps = {
     uri: string | null;
     screen: { left: number; top: number; width: number; height: number };
     selected: boolean;
+    multi: boolean;
     scale: number;
+    selection: Set<string>;
+    allPositions: Record<string, { x: number; y: number }>;
     onSelect: () => void;
     onOpen: () => void;
     onLongPress: () => void;
     onDragStart: () => void;
-    onMove: (x: number, y: number) => void;
-    onMoveEnd: () => void;
+    onDragMove: (dx: number, dy: number, positions: Record<string, { x: number; y: number }>) => void;
+    onDragEnd: () => void;
+    onResize: (width: number, height: number) => void;
+    onResizeEnd: () => void;
 };
 
-function NodeCard({ node, uri, screen, selected, scale, onSelect, onOpen, onLongPress, onDragStart, onMove, onMoveEnd }: NodeCardProps) {
+function NodeCard(props: NodeCardProps) {
     const styles = useStyles();
     const c = useColors();
+    const { node, screen, selected, scale, selection, allPositions } = props;
 
-    // 手势对象只建一次，位置走 ref：避免拖动时 setState → 重建 PanResponder → 手势中断
-    const posRef = useRef({ x: node.position.x, y: node.position.y });
-    posRef.current = { x: node.position.x, y: node.position.y };
-    const scaleRef = useRef(scale);
-    scaleRef.current = scale;
-    const cbRef = useRef({ onSelect, onMove, onMoveEnd, onDragStart });
-    cbRef.current = { onSelect, onMove, onMoveEnd, onDragStart };
-    const start = useRef({ x: 0, y: 0 });
+    const live = useRef(props);
+    live.current = props;
+    const start = useRef({ x: 0, y: 0, w: 0, h: 0 });
 
-    const pan = useRef(
+    const drag = useRef(
         PanResponder.create({
             onStartShouldSetPanResponder: () => false,
             onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) + Math.abs(g.dy) > 3,
             onPanResponderTerminationRequest: () => false,
             onPanResponderGrant: () => {
-                start.current = { x: posRef.current.x, y: posRef.current.y };
-                cbRef.current.onSelect();
-                cbRef.current.onDragStart();
+                const { node: n, selection: sel, allPositions: pos } = live.current;
+                start.current = { x: n.position.x, y: n.position.y, w: 0, h: 0 };
+                live.current.onSelect();
+                live.current.onDragStart();
+                // 多选时记录所有选中节点的起始位置
+                const picked: Record<string, { x: number; y: number }> = {};
+                const ids = sel.size > 1 && sel.has(n.id) ? sel : new Set([n.id]);
+                ids.forEach((nid) => {
+                    const p = pos[nid];
+                    if (p) picked[nid] = { x: p.x, y: p.y };
+                });
+                dragPositions.current = picked;
             },
             onPanResponderMove: (_, g) => {
-                cbRef.current.onMove(start.current.x + g.dx / scaleRef.current, start.current.y + g.dy / scaleRef.current);
+                live.current.onDragMove(g.dx / live.current.scale, g.dy / live.current.scale, dragPositions.current);
             },
-            onPanResponderRelease: () => cbRef.current.onMoveEnd(),
-            onPanResponderTerminate: () => cbRef.current.onMoveEnd(),
+            onPanResponderRelease: () => live.current.onDragEnd(),
+            onPanResponderTerminate: () => live.current.onDragEnd(),
+        }),
+    ).current;
+
+    const dragPositions = useRef<Record<string, { x: number; y: number }>>({});
+
+    const resize = useRef(
+        PanResponder.create({
+            onStartShouldSetPanResponder: () => true,
+            onMoveShouldSetPanResponder: () => true,
+            onPanResponderGrant: () => {
+                start.current = { ...start.current, x: live.current.node.position.x, y: live.current.node.position.y, w: live.current.node.width, h: live.current.node.height };
+            },
+            onPanResponderMove: (_, g) => {
+                live.current.onResize(start.current.w + g.dx / live.current.scale, start.current.h + g.dy / live.current.scale);
+            },
+            onPanResponderRelease: () => live.current.onResizeEnd(),
+            onPanResponderTerminate: () => live.current.onResizeEnd(),
         }),
     ).current;
 
     return (
         <View
-            style={[styles.cardWrap, { left: screen.left, top: screen.top, width: screen.width, height: screen.height }, selected && styles.cardWrapSelected]}
-            {...pan.panHandlers}
+            style={[
+                styles.cardWrap,
+                { left: screen.left, top: screen.top, width: screen.width, height: screen.height },
+                selected && { borderColor: c.accent, borderWidth: 2 },
+            ]}
+            {...drag.panHandlers}
         >
-            <Pressable style={{ flex: 1 }} onPress={onOpen} onLongPress={onLongPress} delayLongPress={320}>
-                {uri ? (
-                    <Image source={{ uri }} style={styles.cardImage} resizeMode="cover" />
+            <Pressable style={{ flex: 1 }} onPress={props.onOpen} onLongPress={props.onLongPress} delayLongPress={320}>
+                {props.uri ? (
+                    <Image source={{ uri: props.uri }} style={styles.cardImage} resizeMode="cover" />
                 ) : (
                     <View style={styles.cardEmpty}>
                         <Text style={[styles.cardEmptyText, { color: c.textDim }]}>{NODE_LABEL[node.type]?.[0] ?? "N"}</Text>
@@ -828,6 +1137,11 @@ function NodeCard({ node, uri, screen, selected, scale, onSelect, onOpen, onLong
             </Pressable>
             {node.metadata?.starred ? <Text style={styles.star}>★</Text> : null}
             {node.metadata?.status === "error" ? <View style={[styles.errorDot, { backgroundColor: c.danger }]} /> : null}
+            {selected ? (
+                <View style={[styles.resizeHandle, { backgroundColor: c.accent }]} {...resize.panHandlers}>
+                    <Text style={styles.resizeGlyph}>⤡</Text>
+                </View>
+            ) : null}
         </View>
     );
 }
@@ -880,15 +1194,38 @@ const useStyles = makeStyles((c) => ({
         borderWidth: 1,
         borderColor: c.border,
     },
-    cardWrapSelected: { borderColor: c.accent, borderWidth: 1.5 },
     cardImage: { width: "100%", height: "100%" },
     cardEmpty: { flex: 1, alignItems: "center", justifyContent: "center" },
     cardEmptyText: { fontSize: font.sm },
     star: { position: "absolute", right: 4, top: 2, color: "#fadb14", fontSize: font.xs },
     errorDot: { position: "absolute", right: 4, bottom: 4, width: 6, height: 6, borderRadius: 3 },
+    resizeHandle: {
+        position: "absolute",
+        right: 0,
+        bottom: 0,
+        width: 22,
+        height: 22,
+        borderTopLeftRadius: 8,
+        alignItems: "center",
+        justifyContent: "center",
+    },
+    resizeGlyph: { color: "#0b0b0b", fontSize: 11, fontWeight: "900" },
     emptyOverlay: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center", gap: gap.xs },
     emptyTitle: { color: c.text, fontSize: font.md, fontWeight: "600" },
     emptyText: { color: c.textFaint, fontSize: font.sm },
+    selectionBar: {
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: gap.md,
+        paddingHorizontal: gap.lg,
+        paddingVertical: 10,
+        backgroundColor: c.surface,
+        borderTopWidth: 1,
+        borderTopColor: c.borderSoft,
+    },
+    selectionText: { color: c.text, fontSize: font.sm, fontWeight: "600" },
+    selectionAction: { color: c.accent, fontSize: font.sm, fontWeight: "600" },
     bottomBar: {
         flexDirection: "row",
         alignItems: "center",
@@ -910,12 +1247,14 @@ const useStyles = makeStyles((c) => ({
     addBtnText: { color: c.text, fontSize: 22, marginTop: -2 },
     bottomRight: { flexDirection: "row", gap: gap.sm, alignItems: "center" },
     smallRound: {
-        width: 44,
+        width: 42,
         height: 36,
         borderRadius: radius.pill,
         backgroundColor: c.chipBg,
         alignItems: "center",
         justifyContent: "center",
+        borderWidth: 1,
+        borderColor: "transparent",
     },
     smallIcon: { color: c.text, fontSize: font.md },
 }));
