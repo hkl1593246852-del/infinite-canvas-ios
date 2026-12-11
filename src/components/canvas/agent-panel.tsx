@@ -130,7 +130,12 @@ export function CanvasAgentPanel({
                 </Pressable>
             </View>
 
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.modelRow}>
+            <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.modelScroll}
+                contentContainerStyle={styles.modelRow}
+            >
                 {models.list.slice(0, 6).map((m) => (
                     <Pressable
                         key={m}
@@ -211,15 +216,17 @@ const useStyles = makeStyles((c) => ({
     },
     headTitle: { color: c.text, fontSize: font.md, fontWeight: "700" },
     headClose: { color: c.textDim, fontSize: font.lg },
-    modelRow: { paddingHorizontal: gap.md, paddingVertical: gap.sm, gap: gap.sm },
+    modelScroll: { maxHeight: 42, flexGrow: 0 },
+    modelRow: { paddingHorizontal: gap.md, paddingVertical: 6, gap: gap.sm, alignItems: "center" },
     modelChip: {
-        paddingHorizontal: gap.sm,
-        paddingVertical: 5,
+        paddingHorizontal: gap.md,
+        paddingVertical: 6,
         borderRadius: radius.pill,
         borderWidth: 1,
         borderColor: c.border,
         backgroundColor: c.surfaceAlt,
-        maxWidth: 130,
+        maxWidth: 150,
+        alignSelf: "center",
     },
     modelChipActive: { borderColor: c.accent, backgroundColor: c.accentSoft },
     modelText: { color: c.textDim, fontSize: font.xs },
