@@ -118,7 +118,7 @@ export function NodeTypeSheet({
 }
 
 const useStyles = makeStyles((c) => ({
-    backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.55)", justifyContent: "flex-end" },
+    backdrop: { flex: 1, backgroundColor: c.overlay, justifyContent: "flex-end" },
     sheet: {
         backgroundColor: c.surface,
         borderTopLeftRadius: radius.xl,

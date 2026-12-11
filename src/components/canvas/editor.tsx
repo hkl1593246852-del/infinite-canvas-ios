@@ -221,13 +221,13 @@ export function NodeEditorModal({
 }
 
 const useStyles = makeStyles((c) => ({
-    root: { flex: 1, backgroundColor: "#000" },
+    root: { flex: 1, backgroundColor: c.bg },
     head: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, gap: 8 },
     roundBtn: {
         width: 36,
         height: 36,
         borderRadius: 18,
-        backgroundColor: "rgba(255,255,255,0.12)",
+        backgroundColor: c.chipBg,
         alignItems: "center",
         justifyContent: "center",
     },
@@ -236,12 +236,12 @@ const useStyles = makeStyles((c) => ({
     titleBtn: { flexDirection: "row", alignItems: "center", gap: 6, flex: 1, justifyContent: "center" },
     title: { color: c.text, fontSize: 15, fontWeight: "600", maxWidth: 180 },
     chev: { color: c.textDim, fontSize: 12 },
-    media: { width: "100%", aspectRatio: 16 / 9, backgroundColor: "#000" },
+    media: { width: "100%", aspectRatio: 16 / 9, backgroundColor: c.canvasBg },
     emptyMedia: { alignItems: "center", justifyContent: "center" },
     promptBar: { paddingHorizontal: 12, paddingVertical: 8, gap: 8, alignItems: "center" },
     promptChip: {
         maxWidth: 240,
-        backgroundColor: "rgba(255,255,255,0.1)",
+        backgroundColor: c.chipBg,
         borderRadius: 999,
         paddingHorizontal: 12,
         paddingVertical: 8,

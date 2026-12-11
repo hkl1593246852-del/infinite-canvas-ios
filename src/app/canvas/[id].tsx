@@ -1153,7 +1153,7 @@ function NodeCard(props: NodeCardProps) {
             ]}
             {...drag.panHandlers}
         >
-            <Pressable style={{ flex: 1 }} onPress={props.onOpen} onLongPress={props.onLongPress} delayLongPress={320}>
+            <Pressable style={{ flex: 1 }} onPress={props.onSelect} onLongPress={props.onLongPress} delayLongPress={320}>
                 {props.uri ? (
                     <Image source={{ uri: props.uri }} style={styles.cardImage} resizeMode="cover" />
                 ) : (
