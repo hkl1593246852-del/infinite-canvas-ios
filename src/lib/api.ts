@@ -90,6 +90,24 @@ export function storageUrl(baseUrl: string, storageKey: string) {
     return `${base}/api/v1/files/${encodeURIComponent(storageKey)}`;
 }
 
+/** 新建 / 覆盖保存一张画布（后端只认 id、createdAt、updatedAt，其余原样存 JSON）。 */
+export function saveCanvasProject<T extends { id: string }>(baseUrl: string, token: string, project: T) {
+    return apiRequest<T>(baseUrl, "/api/v1/canvas/projects", {
+        method: "POST",
+        body: { data: project },
+        token,
+        timeoutMs: 30000,
+    });
+}
+
+export function deleteCanvasProjects(baseUrl: string, token: string, ids: string[]) {
+    return apiRequest<{ deleted: boolean }>(baseUrl, "/api/v1/canvas/projects/delete", {
+        method: "POST",
+        body: { ids },
+        token,
+    });
+}
+
 /** 直连 GouGouAPI 的图片生成（令牌只存在这台手机上，画布服务器不经手）。 */
 export type ImageGenRequest = {
     fitBaseUrl: string;

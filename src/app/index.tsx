@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter, useNavigation } from "expo-router";
 import {
     ActivityIndicator,
+    Alert,
     FlatList,
     Pressable,
     RefreshControl,
@@ -12,7 +13,8 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLayoutEffect } from "react";
 
-import { fetchCurrentUser, listCanvasProjects } from "../lib/api";
+import { fetchCurrentUser, listCanvasProjects, saveCanvasProject } from "../lib/api";
+import { createEmptyProject, nextCanvasTitle } from "../lib/factory";
 import { useAppStore } from "../lib/store";
 import { colors, radius } from "../lib/theme";
 import type { CanvasProject } from "../lib/types";
@@ -36,22 +38,8 @@ export default function ProjectListScreen() {
     const [projects, setProjects] = useState<CanvasProject[]>([]);
     const [loading, setLoading] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
+    const [creating, setCreating] = useState(false);
     const [error, setError] = useState<string | null>(null);
-
-    useLayoutEffect(() => {
-        navigation.setOptions({
-            headerRight: () => (
-                <View style={styles.headerActions}>
-                    <Pressable hitSlop={8} onPress={() => router.push("/image")} style={styles.headerBtn}>
-                        <Text style={styles.headerBtnText}>生图</Text>
-                    </Pressable>
-                    <Pressable hitSlop={8} onPress={() => router.push("/settings")} style={styles.headerBtn}>
-                        <Text style={styles.headerBtnText}>设置</Text>
-                    </Pressable>
-                </View>
-            ),
-        });
-    }, [navigation, router]);
 
     const load = useCallback(
         async (isRefresh = false) => {
@@ -74,6 +62,43 @@ export default function ProjectListScreen() {
         [serverUrl, token, user, setUser],
     );
 
+    const create = useCallback(async () => {
+        if (!token) {
+            router.push("/settings");
+            return;
+        }
+        setCreating(true);
+        try {
+            const project = createEmptyProject(nextCanvasTitle(projects.length));
+            const saved = await saveCanvasProject(serverUrl, token, project);
+            const id = (saved as CanvasProject)?.id || project.id;
+            await load(true);
+            router.push(`/canvas/${id}`);
+        } catch (e) {
+            Alert.alert("新建失败", e instanceof Error ? e.message : "未知错误");
+        } finally {
+            setCreating(false);
+        }
+    }, [load, projects.length, router, serverUrl, token]);
+
+    useLayoutEffect(() => {
+        navigation.setOptions({
+            headerRight: () => (
+                <View style={styles.headerActions}>
+                    <Pressable hitSlop={8} onPress={() => void create()} style={styles.headerBtn}>
+                        <Text style={styles.headerBtnText}>{creating ? "创建中…" : "新建"}</Text>
+                    </Pressable>
+                    <Pressable hitSlop={8} onPress={() => router.push("/image")} style={styles.headerBtn}>
+                        <Text style={styles.headerBtnText}>生图</Text>
+                    </Pressable>
+                    <Pressable hitSlop={8} onPress={() => router.push("/settings")} style={styles.headerBtn}>
+                        <Text style={styles.headerBtnText}>设置</Text>
+                    </Pressable>
+                </View>
+            ),
+        });
+    }, [creating, create, navigation, router]);
+
     useEffect(() => {
         void load();
     }, [load]);
@@ -83,7 +108,7 @@ export default function ProjectListScreen() {
             <View style={[styles.center, { paddingBottom: insets.bottom }]}>
                 <Text style={styles.emptyTitle}>还没有登录</Text>
                 <Text style={styles.emptyText}>
-                    在设置里填上你自己的画布服务器地址，用账号登录后这里会出现画布列表。
+                    在设置里填上你自己的画布服务器地址，用账号登录后就能在手机上建画布、看画布。
                 </Text>
                 <Pressable style={styles.primaryBtn} onPress={() => router.push("/settings")}>
                     <Text style={styles.primaryBtnText}>去设置</Text>
@@ -113,7 +138,7 @@ export default function ProjectListScreen() {
             <FlatList
                 data={projects}
                 keyExtractor={(item) => item.id}
-                contentContainerStyle={{ padding: 16, paddingBottom: 32, gap: 12 }}
+                contentContainerStyle={{ padding: 16, paddingBottom: 96, gap: 12 }}
                 refreshControl={
                     <RefreshControl
                         refreshing={refreshing}
@@ -131,8 +156,11 @@ export default function ProjectListScreen() {
                         <View style={styles.center}>
                             <Text style={styles.emptyTitle}>还没有画布</Text>
                             <Text style={styles.emptyText}>
-                                画布在网页端创建后会同步到账号，这里就能看到。下拉可以刷新。
+                                点下面的「新建画布」，直接在手机上建一张，建完就能进画布。
                             </Text>
+                            <Pressable style={styles.primaryBtn} onPress={() => void create()}>
+                                <Text style={styles.primaryBtnText}>新建画布</Text>
+                            </Pressable>
                         </View>
                     )
                 }
@@ -159,8 +187,12 @@ export default function ProjectListScreen() {
                 }}
             />
 
-            <Pressable style={styles.fab} onPress={() => void load(true)}>
-                <Text style={styles.fabText}>刷新</Text>
+            <Pressable style={styles.fab} onPress={() => void create()} disabled={creating}>
+                {creating ? (
+                    <ActivityIndicator color={colors.accentText} size="small" />
+                ) : (
+                    <Text style={styles.fabText}>＋ 新建画布</Text>
+                )}
             </Pressable>
         </View>
     );
@@ -180,8 +212,8 @@ const styles = StyleSheet.create({
     },
     statusText: { color: colors.text, fontSize: 13, fontWeight: "600", flexShrink: 1 },
     statusDim: { color: colors.textFaint, fontSize: 12, flexShrink: 1, marginLeft: 12 },
-    headerActions: { flexDirection: "row", gap: 14, paddingRight: 4 },
-    headerBtn: { paddingHorizontal: 4, paddingVertical: 2 },
+    headerActions: { flexDirection: "row", gap: 12, paddingRight: 4 },
+    headerBtn: { paddingHorizontal: 3, paddingVertical: 2 },
     headerBtnText: { color: colors.accent, fontSize: 15, fontWeight: "600" },
     card: {
         backgroundColor: colors.surface,
@@ -221,11 +253,13 @@ const styles = StyleSheet.create({
     fab: {
         position: "absolute",
         right: 18,
-        bottom: 24,
+        bottom: 28,
         backgroundColor: colors.accent,
         borderRadius: 999,
-        paddingHorizontal: 18,
-        paddingVertical: 12,
+        paddingHorizontal: 20,
+        paddingVertical: 13,
+        minWidth: 132,
+        alignItems: "center",
     },
-    fabText: { color: colors.accentText, fontWeight: "700", fontSize: 14 },
+    fabText: { color: colors.accentText, fontWeight: "700", fontSize: 15 },
 });
