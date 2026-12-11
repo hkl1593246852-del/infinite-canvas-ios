@@ -327,11 +327,7 @@ export default function CanvasScreen() {
                     stage.current.box = { x: evt.nativeEvent.locationX, y: evt.nativeEvent.locationY };
                     boxingRef.current = moveMode ? false : true;
                     setBox(null);
-                    if (longPressTimer.current) clearTimeout(longPressTimer.current);
-                    longPressTimer.current = setTimeout(() => {
-                        boxingRef.current = true;
-                        h.longPress();
-                    }, 320);
+                    boxingRef.current = !moveMode;
                 },
                 onPanResponderTerminationRequest: () => false,
                 onPanResponderMove: (evt, g) => {
@@ -356,10 +352,7 @@ export default function CanvasScreen() {
                         stage.current.pinch = dist;
                         return;
                     }
-                    if (false) {
-                        clearTimeout(longPressTimer.current);
-                        longPressTimer.current = null;
-                    }
+                    if (moveMode) boxingRef.current = false;
                     if (boxingRef.current && stage.current.box) {
                         setBox({
                             x1: stage.current.box.x,
@@ -372,10 +365,6 @@ export default function CanvasScreen() {
                     setVp((prev) => ({ ...prev, tx: stage.current.startTx + g.dx, ty: stage.current.startTy + g.dy }));
                 },
                 onPanResponderRelease: (_, g) => {
-                    if (longPressTimer.current) {
-                        clearTimeout(longPressTimer.current);
-                        longPressTimer.current = null;
-                    }
                     const moved = Math.abs(g.dx) + Math.abs(g.dy);
                     if (boxingRef.current && stage.current.box && moved > 10) {
                         const v = vpRef.current;
@@ -1324,6 +1313,69 @@ export default function CanvasScreen() {
                         </Pressable>
                     </View>
                 ) : null}
+                {selectedIds.length > 1
+                    ? (() => {
+                          const picked = nodes.filter((n) => selectedSet.has(n.id));
+                          if (!picked.length) return null;
+                          const minX = Math.min(...picked.map((n) => n.position.x));
+                          const minY = Math.min(...picked.map((n) => n.position.y));
+                          const maxX = Math.max(...picked.map((n) => n.position.x + n.width));
+                          const maxY = Math.max(...picked.map((n) => n.position.y + n.height));
+                          return (
+                              <Svg style={StyleSheet.absoluteFill} pointerEvents="none">
+                                  <Rect
+                                      x={minX * vp.k + vp.tx - 8}
+                                      y={minY * vp.k + vp.ty - 8}
+                                      width={(maxX - minX) * vp.k + 16}
+                                      height={(maxY - minY) * vp.k + 16}
+                                      stroke={c.info}
+                                      strokeWidth={1.5}
+                                      strokeDasharray="6 4"
+                                      fill="none"
+                                  />
+                              </Svg>
+                          );
+                      })()
+                    : null}
+                {selectedIds.length === 1
+                    ? (() => {
+                          const n = nodes.find((x) => x.id === selectedIds[0]);
+                          if (!n) return null;
+                          const left = n.position.x * vp.k + vp.tx;
+                          const top = n.position.y * vp.k + vp.ty;
+                          return (
+                              <View style={[styles.nodeToolbar, { left, top: top - 34 }]}>
+                                  <Pressable
+                                      style={styles.nodeToolBtn}
+                                      onPress={() => {
+                                          h.tap();
+                                          setEditorId(n.id);
+                                      }}
+                                  >
+                                      <Text style={styles.nodeToolGlyph}>✎</Text>
+                                  </Pressable>
+                                  <Pressable
+                                      style={styles.nodeToolBtn}
+                                      onPress={() => {
+                                          h.tap();
+                                          copySelection();
+                                      }}
+                                  >
+                                      <Text style={styles.nodeToolGlyph}>⧉</Text>
+                                  </Pressable>
+                                  <Pressable
+                                      style={styles.nodeToolBtn}
+                                      onPress={() => {
+                                          h.warn();
+                                          deleteSelected();
+                                      }}
+                                  >
+                                      <Text style={[styles.nodeToolGlyph, { color: c.danger }]}>⌫</Text>
+                                  </Pressable>
+                              </View>
+                          );
+                      })()
+                    : null}
                 {nodes.length === 0 ? (
                     <View pointerEvents="none" style={styles.emptyOverlay}>
                         <Text style={styles.emptyTitle}>空画布</Text>
@@ -1686,7 +1738,7 @@ function NodeCard(props: NodeCardProps) {
             style={[
                 styles.cardWrap,
                 { left: screen.left, top: screen.top, width: screen.width, height: screen.height },
-                selected && { borderColor: c.accent, borderWidth: 2 },
+                selected && { borderColor: c.info, borderWidth: 2 },
             ]}
             {...drag.panHandlers}
         >
@@ -1799,6 +1851,19 @@ const useStyles = makeStyles((c) => ({
     cardEmpty: { flex: 1, alignItems: "center", justifyContent: "center" },
     cardEmptyText: { fontSize: font.sm },
     star: { position: "absolute", right: 4, top: 2, color: "#fadb14", fontSize: font.xs },
+    nodeToolbar: {
+        position: "absolute",
+        flexDirection: "row",
+        gap: 4,
+        padding: 3,
+        borderRadius: radius.pill,
+        backgroundColor: c.surface,
+        borderWidth: 1,
+        borderColor: c.border,
+        zIndex: 30,
+    },
+    nodeToolBtn: { width: 28, height: 26, alignItems: "center", justifyContent: "center" },
+    nodeToolGlyph: { color: c.text, fontSize: 14 },
     cardTitleBar: {
         position: "absolute",
         left: 0,
