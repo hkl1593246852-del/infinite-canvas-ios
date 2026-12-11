@@ -105,6 +105,7 @@ export default function ProjectListScreen() {
 
     const tools = useMemo(
         () => [
+            { key: "web", label: "完整版（网页引擎）", onPress: () => router.push({ pathname: "/web", params: { path: "/canvas" } }) },
             { key: "studio", label: "批量生图", onPress: () => router.push("/studio") },
             { key: "video", label: "视频创作台", onPress: () => router.push("/video") },
             { key: "agent", label: "Agent", onPress: () => router.push("/agent") },
