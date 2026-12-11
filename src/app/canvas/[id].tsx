@@ -138,7 +138,7 @@ export default function CanvasScreen() {
     const [stageSize, setStageSize] = useState({ w: 0, h: 0 });
     const [previewUri, setPreviewUri] = useState<string | null>(null);
     const [cameraNode, setCameraNode] = useState<string | null>(null);
-    const [sideOpen, setSideOpen] = useState(false);
+    const [sideOpen, setSideOpen] = useState(true);
     const [guides, setGuides] = useState<{ x: number | null; y: number | null }>({ x: null, y: null });
     const [dirty, setDirty] = useState(false);
     const [saving, setSaving] = useState(false);
@@ -1304,6 +1304,18 @@ export default function CanvasScreen() {
                     >
                         <Text style={styles.smallIcon}>▭</Text>
                     </Pressable>
+                    <Pressable style={styles.smallRound} onPress={() => { h.tap(); addNode(CanvasNodeType.Text); }} hitSlop={6}>
+                        <Text style={styles.smallIcon}>T</Text>
+                    </Pressable>
+                    <Pressable style={styles.smallRound} onPress={() => { h.tap(); addNode(CanvasNodeType.Image); }} hitSlop={6}>
+                        <Text style={styles.smallIcon}>▣</Text>
+                    </Pressable>
+                    <Pressable style={styles.smallRound} onPress={() => { h.tap(); addNode(CanvasNodeType.Video); }} hitSlop={6}>
+                        <Text style={styles.smallIcon}>▶</Text>
+                    </Pressable>
+                    <Pressable style={styles.smallRound} onPress={() => { h.tap(); addNode(CanvasNodeType.Audio); }} hitSlop={6}>
+                        <Text style={styles.smallIcon}>♪</Text>
+                    </Pressable>
                     <Pressable style={styles.smallRound} onPress={() => { h.tap(); router.push("/director"); }} hitSlop={6}>
                         <Text style={styles.smallIcon}>◱</Text>
                     </Pressable>
@@ -1587,6 +1599,8 @@ function NodeCard(props: NodeCardProps) {
                     </View>
                 )}
             </Pressable>
+            <View style={[styles.connDot, styles.connDotLeft]} />
+            <View style={[styles.connDot, styles.connDotRight]} />
             {node.metadata?.starred ? <Text style={styles.star}>★</Text> : null}
             {node.metadata?.status === "error" ? <View style={[styles.errorDot, { backgroundColor: c.danger }]} /> : null}
             {selected ? (
@@ -1680,6 +1694,18 @@ const useStyles = makeStyles((c) => ({
     cardEmpty: { flex: 1, alignItems: "center", justifyContent: "center" },
     cardEmptyText: { fontSize: font.sm },
     star: { position: "absolute", right: 4, top: 2, color: "#fadb14", fontSize: font.xs },
+    connDot: {
+        position: "absolute",
+        top: "48%",
+        width: 9,
+        height: 9,
+        borderRadius: 5,
+        backgroundColor: c.surface,
+        borderWidth: 1.5,
+        borderColor: c.edge,
+    },
+    connDotLeft: { left: -5 },
+    connDotRight: { right: -5 },
     errorDot: { position: "absolute", right: 4, bottom: 4, width: 6, height: 6, borderRadius: 3 },
     resizeHandle: {
         position: "absolute",

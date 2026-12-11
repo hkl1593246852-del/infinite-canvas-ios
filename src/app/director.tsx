@@ -167,14 +167,18 @@ export default function DirectorScreen() {
     const [time, setTime] = useState(0);
     const [playing, setPlaying] = useState(false);
     const [busy, setBusy] = useState(false);
+    const [crowd, setCrowd] = useState(0);
+    const [crowdRadius, setCrowdRadius] = useState(4);
+    const [pose, setPose] = useState<"stand" | "crouch" | "jump">("stand");
+    const [slot, setSlot] = useState(0);
 
     const glRef = useRef<ExpoWebGLRenderingContext | null>(null);
     const redrawRef = useRef<() => void>(() => undefined);
     const loopRef = useRef<number | null>(null);
     const timelineRef = useRef(1);
-    const stateRef = useRef({ actors, camKeys, time });
+    const stateRef = useRef({ actors, camKeys, time, crowd, crowdRadius, pose });
 
-    stateRef.current = { actors, camKeys, time };
+    stateRef.current = { actors, camKeys, time, crowd, crowdRadius, pose };
 
     const repaint = useCallback(() => {
         requestAnimationFrame(() => redrawRef.current());
@@ -259,6 +263,9 @@ export default function DirectorScreen() {
             }
 
             const body = cube(1.5);
+            const poseOf = (ps: string) =>
+                ps === "crouch" ? { y: 0.45, sy: 0.6 } : ps === "jump" ? { y: 1.35, sy: 1.1 } : { y: 0.75, sy: 1 };
+            const poseT = poseOf(snap.pose);
             snap.actors.forEach((actor, i) => {
                 const k = sample(actor.keys, snap.time, {
                     t: 0,
@@ -266,9 +273,25 @@ export default function DirectorScreen() {
                     x: Math.cos((i / Math.max(1, snap.actors.length)) * Math.PI * 2) * 1.8,
                     z: Math.sin((i / Math.max(1, snap.actors.length)) * Math.PI * 2) * 1.8,
                 });
-                const model = m4.mul(m4.translate(k.x, 0.75, k.z), m4.mul(m4.ry(k.ry), m4.scale(k.s)));
+                const model = m4.mul(
+                    m4.translate(k.x, poseT.y * k.s, k.z),
+                    m4.mul(m4.ry(k.ry), m4.scale(k.s * (snap.pose === "stand" ? 1 : poseT.sy))),
+                );
                 draw(body, actor.color, m4.mul(vp, model));
             });
+
+            // 群众阵列
+            if (snap.crowd > 0) {
+                const small = cube(0.7);
+                const dim: [number, number, number] = [0.42, 0.44, 0.48];
+                for (let i = 0; i < snap.crowd; i++) {
+                    const a = (i / snap.crowd) * Math.PI * 2;
+                    const r = snap.crowdRadius;
+                    const cx = Math.cos(a) * r;
+                    const cz = Math.sin(a) * r;
+                    draw(small, dim, m4.mul(vp, m4.translate(cx, 0.35, cz)));
+                }
+            }
 
             draw(cube(0.22), [0.95, 0.75, 0.2], m4.mul(vp, m4.translate(eye[0], eye[1], eye[2])));
 
@@ -279,6 +302,21 @@ export default function DirectorScreen() {
         redraw();
     }, []);
 
+    const applySlot = useCallback(
+        (n: number) => {
+            h.tap();
+            setSlot(n);
+            const presets = [
+                { yaw: 0.6, pitch: 0.35, dist: 7, fov: 55 },
+                { yaw: 2.2, pitch: 0.25, dist: 5.2, fov: 40 },
+                { yaw: -1.1, pitch: 0.6, dist: 9.5, fov: 70 },
+            ];
+            const p = presets[n % presets.length];
+            setCamKeys([{ t: 0, ...p }]);
+            repaint();
+        },
+        [h, repaint],
+    );
     const keyAll = useCallback(() => {
         h.tap();
         setActors((list) =>
@@ -458,6 +496,36 @@ export default function DirectorScreen() {
                 <Text style={styles.hint}>拖动条定位时间；橙色竖线是播放头，小方点表示该时间有关键帧。</Text>
             </Section>
 
+            <Section title="机位">
+                <View style={styles.row}>
+                    {[0, 1, 2].map((n) => (
+                        <Chip key={n} label={`机位 ${n + 1}`} active={slot === n} onPress={() => applySlot(n)} />
+                    ))}
+                </View>
+                <Text style={styles.hint}>切换机位会重置机位关键帧为对应视角（广角 / 中景 / 高机位）。</Text>
+            </Section>
+
+            <Section title="群众阵列">
+                <View style={styles.row}>
+                    {[0, 6, 12, 24].map((n) => (
+                        <Chip key={n} label={n === 0 ? "关" : `${n} 人`} active={crowd === n} onPress={() => { h.tap(); setCrowd(n); repaint(); }} />
+                    ))}
+                </View>
+                <View style={styles.row}>
+                    {[2.5, 4, 6].map((r) => (
+                        <Chip key={r} label={`半径 ${r}m`} active={crowdRadius === r} onPress={() => { h.tap(); setCrowdRadius(r); repaint(); }} />
+                    ))}
+                </View>
+            </Section>
+
+            <Section title="姿势">
+                <View style={styles.row}>
+                    <Chip label="站立" active={pose === "stand"} onPress={() => { h.tap(); setPose("stand"); repaint(); }} />
+                    <Chip label="蹲下" active={pose === "crouch"} onPress={() => { h.tap(); setPose("crouch"); repaint(); }} />
+                    <Chip label="跳跃" active={pose === "jump"} onPress={() => { h.tap(); setPose("jump"); repaint(); }} />
+                </View>
+                <Text style={styles.hint}>姿势目前是占位方体的高度/比例变换，接人物模型后才能做真实骨骼姿势。</Text>
+            </Section>
             <Section title="角色">
                 <View style={styles.row}>
                     <Button title="＋ 加角色" variant="ghost" onPress={addActor} />
