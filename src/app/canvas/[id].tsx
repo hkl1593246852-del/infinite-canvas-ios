@@ -18,6 +18,7 @@ import {
     AlignJustify,
     Eraser,
     Globe2,
+    Hand,
     Image as ImageIcon,
     Layers,
     MousePointer2,
@@ -153,6 +154,7 @@ export default function CanvasScreen() {
     const [vp, setVp] = useState<Viewport>({ tx: 16, ty: 16, k: 0.6 });
     const [selectedIds, setSelectedIds] = useState<string[]>([]);
     const [boxArmed, setBoxArmed] = useState(false);
+    const [moveMode, setMoveMode] = useState(false);
     const [box, setBox] = useState<Box>(null);
     const [stageSize, setStageSize] = useState({ w: 0, h: 0 });
     const [previewUri, setPreviewUri] = useState<string | null>(null);
@@ -323,7 +325,7 @@ export default function CanvasScreen() {
                     stage.current.startTy = vpRef.current.ty;
                     stage.current.pinch = 0;
                     stage.current.box = { x: evt.nativeEvent.locationX, y: evt.nativeEvent.locationY };
-                    boxingRef.current = boxArmed;
+                    boxingRef.current = moveMode ? false : true;
                     setBox(null);
                     if (longPressTimer.current) clearTimeout(longPressTimer.current);
                     longPressTimer.current = setTimeout(() => {
@@ -354,7 +356,7 @@ export default function CanvasScreen() {
                         stage.current.pinch = dist;
                         return;
                     }
-                    if (!boxingRef.current && longPressTimer.current && Math.abs(g.dx) + Math.abs(g.dy) > 8) {
+                    if (false) {
                         clearTimeout(longPressTimer.current);
                         longPressTimer.current = null;
                     }
@@ -411,7 +413,7 @@ export default function CanvasScreen() {
                     stage.current.pinch = 0;
                 },
             }),
-        [boxArmed, h],
+        [h, moveMode],
     );
 
     /* ---------- 节点操作 ---------- */
@@ -1332,7 +1334,7 @@ export default function CanvasScreen() {
 
             {selectedIds.length > 0 ? (
                 <View style={styles.selectionBar}>
-                    <Text style={styles.selectionText}>已选 {selectedIds.length} 个</Text>
+                    <Text style={styles.selectionText}>已选 {selectedIds.length}</Text>
                     <Pressable onPress={copySelection} hitSlop={6}>
                         <Text style={styles.selectionAction}>复制</Text>
                     </Pressable>
@@ -1363,7 +1365,16 @@ export default function CanvasScreen() {
                     contentContainerStyle={styles.toolScroll}
                 >
                     {([
-                        { key: "select", icon: MousePointer2, label: "选择", onPress: () => setBoxArmed((v) => !v), active: boxArmed },
+                        {
+                            key: "select",
+                            icon: moveMode ? Hand : MousePointer2,
+                            label: moveMode ? "移动" : "选择",
+                            active: moveMode,
+                            onPress: () => {
+                                setMoveMode((v) => !v);
+                                setBoxArmed(false);
+                            },
+                        },
                         { key: "undo", icon: RotateCcw, label: "撤销", onPress: () => undo },
                         { key: "redo", icon: RotateCw, label: "重做", onPress: () => redo },
                         { key: "text", icon: Type, label: "文本", onPress: () => addNode(CanvasNodeType.Text) },
@@ -1843,15 +1854,23 @@ const useStyles = makeStyles((c) => ({
     emptyTitle: { color: c.text, fontSize: font.md, fontWeight: "600" },
     emptyText: { color: c.textFaint, fontSize: font.sm },
     selectionBar: {
+        position: "absolute",
+        alignSelf: "center",
+        bottom: 96,
         flexDirection: "row",
         alignItems: "center",
-        justifyContent: "space-between",
         gap: gap.md,
         paddingHorizontal: gap.lg,
-        paddingVertical: 10,
+        paddingVertical: 8,
+        borderRadius: radius.pill,
         backgroundColor: c.surface,
-        borderTopWidth: 1,
-        borderTopColor: c.borderSoft,
+        borderWidth: 1,
+        borderColor: c.border,
+        shadowColor: "#000",
+        shadowOpacity: 0.18,
+        shadowRadius: 8,
+        shadowOffset: { width: 0, height: 2 },
+        elevation: 4,
     },
     selectionText: { color: c.text, fontSize: font.sm, fontWeight: "600" },
     selectionAction: { color: c.accent, fontSize: font.sm, fontWeight: "600" },
