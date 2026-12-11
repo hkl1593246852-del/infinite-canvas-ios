@@ -130,6 +130,7 @@ export default function CanvasScreen() {
     const [selectedIds, setSelectedIds] = useState<string[]>([]);
     const [boxArmed, setBoxArmed] = useState(false);
     const [box, setBox] = useState<Box>(null);
+    const [stageSize, setStageSize] = useState({ w: 0, h: 0 });
     const [guides, setGuides] = useState<{ x: number | null; y: number | null }>({ x: null, y: null });
     const [dirty, setDirty] = useState(false);
     const [saving, setSaving] = useState(false);
@@ -523,7 +524,7 @@ export default function CanvasScreen() {
     );
 
     const onPickNodeType = useCallback(
-        (kind: "video" | "image" | "audio" | "text" | "compose" | "upload") => {
+        (kind: "video" | "image" | "audio" | "text" | "panorama" | "compose" | "upload") => {
             if (kind === "compose") {
                 h.warn();
                 Alert.alert("视频合成", "先放两个视频节点并连起来，再对这个节点执行合成。");
@@ -540,7 +541,9 @@ export default function CanvasScreen() {
                       ? CanvasNodeType.Image
                       : kind === "audio"
                         ? CanvasNodeType.Audio
-                        : CanvasNodeType.Text,
+                        : kind === "panorama"
+                          ? CanvasNodeType.Panorama
+                          : CanvasNodeType.Text,
             );
         },
         [addNode, h],
@@ -569,10 +572,151 @@ export default function CanvasScreen() {
         setVp({ tx: 12, ty: 12, k: 0.55 });
     }, [h, patch]);
 
+    /** 生成配置节点：汇总上游文本与参考图，按节点配置批量出图，结果挂到父节点下 */
+    const runConfigBatch = useCallback(
+        async (cfg: CanvasNodeData) => {
+            if (!fitKey) {
+                h.warn();
+                Alert.alert("还没填令牌", "去设置里填 GouGouAPI 令牌。");
+                return;
+            }
+            const meta = cfg.metadata ?? {};
+            const upstreamIds = connections.filter((cc) => cc.toNodeId === cfg.id).map((cc) => cc.fromNodeId);
+            const upstream = nodes.filter((n) => upstreamIds.includes(n.id));
+            const texts = upstream
+                .filter((n) => n.type === CanvasNodeType.Text)
+                .map((n) => String(n.metadata?.content ?? ""))
+                .filter(Boolean);
+            const prompt =
+                [String(meta.composerContent ?? ""), String(meta.prompt ?? ""), ...texts].filter(Boolean).join("\n") ||
+                cfg.title;
+            const count = Math.max(1, Math.min(8, Number(meta.count ?? 1) || 1));
+            const size = String(meta.size ?? (cfg.type === CanvasNodeType.Panorama ? "2048x1024" : "1024x1024"));
+            setBusy(true);
+            try {
+                const items = await generateImages({
+                    fitBaseUrl,
+                    fitKey,
+                    prompt,
+                    model: String(meta.model ?? imageModel),
+                    size,
+                    n: count,
+                });
+                const uris = items
+                    .map((it) => (it.b64_json ? `data:image/png;base64,${it.b64_json}` : it.url))
+                    .filter((u): u is string => !!u);
+                if (!uris.length) throw new Error("接口没返回图片");
+                patch((prev) => {
+                    let list = [...prev.nodes];
+                    let edges = [...prev.connections];
+                    const childIds: string[] = [];
+                    uris.forEach((uri, i) => {
+                        const spot = nextSpot(list);
+                        const childId = uid("image");
+                        childIds.push(childId);
+                        list = [
+                            ...list,
+                            {
+                                id: childId,
+                                type: CanvasNodeType.Image,
+                                title: `${(cfg.title || "批量").slice(0, 14)} ${i + 1}`,
+                                position: spot,
+                                width: 150,
+                                height: 168,
+                                metadata: {
+                                    status: "success",
+                                    prompt,
+                                    references: [uri],
+                                    model: String(meta.model ?? imageModel),
+                                    batchRootId: cfg.id,
+                                },
+                            },
+                        ];
+                        edges = [...edges, { id: uid("edge"), fromNodeId: cfg.id, toNodeId: childId }];
+                    });
+                    return {
+                        ...prev,
+                        nodes: list.map((n) =>
+                            n.id === cfg.id
+                                ? {
+                                      ...n,
+                                      metadata: {
+                                          ...n.metadata,
+                                          status: "success",
+                                          batchChildIds: [...(((n.metadata?.batchChildIds as string[]) ?? [])), ...childIds],
+                                          primaryImageId: childIds[0],
+                                      },
+                                  }
+                                : n,
+                        ),
+                        connections: edges,
+                    };
+                });
+                h.success();
+                Alert.alert("生成完成", `按配置出了 ${uris.length} 张，已挂在「${cfg.title || "配置节点"}」下。`);
+            } catch (e) {
+                h.error();
+                Alert.alert("生成失败", e instanceof Error ? e.message : "未知错误");
+            } finally {
+                setBusy(false);
+            }
+        },
+        [connections, fitBaseUrl, fitKey, h, imageModel, nodes, patch, serverUrl],
+    );
+    const minimap = useMemo(() => {
+        if (!nodes.length || !stageSize.w) return null;
+        const pad = 60;
+        const minX = Math.min(...nodes.map((n) => n.position.x)) - pad;
+        const minY = Math.min(...nodes.map((n) => n.position.y)) - pad;
+        const maxX = Math.max(...nodes.map((n) => n.position.x + n.width)) + pad;
+        const maxY = Math.max(...nodes.map((n) => n.position.y + n.height)) + pad;
+        const w = Math.max(1, maxX - minX);
+        const h = Math.max(1, maxY - minY);
+        const size = 92;
+        const scale = Math.min(size / w, size / h);
+        const view = {
+            x: (-vp.tx / vp.k - minX) * scale,
+            y: (-vp.ty / vp.k - minY) * scale,
+            w: (stageSize.w / vp.k) * scale,
+            h: (stageSize.h / vp.k) * scale,
+        };
+        return { minX, minY, scale, size, view };
+    }, [nodes, stageSize, vp.k, vp.tx, vp.ty]);
+
+    const jumpFromMinimap = useCallback(
+        (lx: number, ly: number) => {
+            const mm = minimap;
+            if (!mm) return;
+            const wx = lx / mm.scale + mm.minX;
+            const wy = ly / mm.scale + mm.minY;
+            setVp((prev) => ({
+                ...prev,
+                tx: -wx * prev.k + stageSize.w / 2,
+                ty: -wy * prev.k + stageSize.h / 2,
+            }));
+            h.tap();
+        },
+        [h, minimap, stageSize.h, stageSize.w],
+    );
+
+    const resetView = useCallback(() => {
+        h.select();
+        setVp({ tx: 16, ty: 16, k: 0.6 });
+    }, [h]);
     const nodeMenuItems = useMemo<SheetItem[]>(() => {
         const node = nodes.find((n) => n.id === nodeMenu);
         if (!node) return [];
         return [
+            ...(node.type === CanvasNodeType.Config
+                ? [
+                      {
+                          key: "batch",
+                          label: "按配置批量生成",
+                          subtitle: "读取上游文本与参考图，按节点配置出图",
+                          onPress: () => void runConfigBatch(node),
+                      },
+                  ]
+                : []),
             { key: "edit", label: "编辑", onPress: () => setEditorId(node.id) },
             {
                 key: "star",
@@ -797,7 +941,14 @@ export default function CanvasScreen() {
                 </View>
             </View>
 
-            <View style={styles.stage} {...stagePan.panHandlers}>
+            <View
+                style={styles.stage}
+                {...stagePan.panHandlers}
+                onLayout={(e) => {
+                    const { width, height } = e.nativeEvent.layout;
+                    setStageSize({ w: width, h: height });
+                }}
+            >
                 <Svg style={StyleSheet.absoluteFill} pointerEvents="none">
                     <Defs>
                         {background === "dots" ? (
@@ -909,6 +1060,41 @@ export default function CanvasScreen() {
                     />
                 ) : null}
 
+                {minimap ? (
+                    <View style={styles.miniWrap}>
+                        <Pressable onPress={resetView} hitSlop={6} style={styles.miniZoomBtn}>
+                            <Text style={styles.miniZoomText}>{Math.round(vp.k * 100)}%</Text>
+                        </Pressable>
+                        <Pressable
+                            style={styles.miniMap}
+                            onPress={(e) => jumpFromMinimap(e.nativeEvent.locationX, e.nativeEvent.locationY)}
+                        >
+                            <Svg width={minimap.size} height={minimap.size}>
+                                {nodes.map((n) => (
+                                    <Rect
+                                        key={n.id}
+                                        x={(n.position.x - minimap.minX) * minimap.scale}
+                                        y={(n.position.y - minimap.minY) * minimap.scale}
+                                        width={Math.max(2, n.width * minimap.scale)}
+                                        height={Math.max(2, n.height * minimap.scale)}
+                                        rx={1.5}
+                                        fill={selectedSet.has(n.id) ? c.accent : c.textFaint}
+                                        opacity={selectedSet.has(n.id) ? 1 : 0.55}
+                                    />
+                                ))}
+                                <Rect
+                                    x={minimap.view.x}
+                                    y={minimap.view.y}
+                                    width={Math.max(6, minimap.view.w)}
+                                    height={Math.max(6, minimap.view.h)}
+                                    stroke={c.accent}
+                                    strokeWidth={1}
+                                    fill="transparent"
+                                />
+                            </Svg>
+                        </Pressable>
+                    </View>
+                ) : null}
                 {nodes.length === 0 ? (
                     <View pointerEvents="none" style={styles.emptyOverlay}>
                         <Text style={styles.emptyTitle}>空画布</Text>
@@ -1246,6 +1432,18 @@ const useStyles = makeStyles((c) => ({
         justifyContent: "center",
     },
     resizeGlyph: { color: "#0b0b0b", fontSize: 11, fontWeight: "900" },
+    miniWrap: { position: "absolute", right: gap.md, bottom: gap.md, alignItems: "flex-end", gap: gap.xs },
+    miniZoomBtn: { backgroundColor: c.chipBg, borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 5 },
+    miniZoomText: { color: c.text, fontSize: font.xs, fontWeight: "700" },
+    miniMap: {
+        width: 92,
+        height: 92,
+        borderRadius: radius.sm,
+        backgroundColor: c.surface,
+        borderWidth: 1,
+        borderColor: c.border,
+        overflow: "hidden",
+    },
     emptyOverlay: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center", gap: gap.xs },
     emptyTitle: { color: c.text, fontSize: font.md, fontWeight: "600" },
     emptyText: { color: c.textFaint, fontSize: font.sm },

@@ -77,15 +77,16 @@ export function NodeTypeSheet({
 }: {
     visible: boolean;
     onClose: () => void;
-    onPick: (kind: "video" | "image" | "audio" | "text" | "compose" | "upload") => void;
+    onPick: (kind: "video" | "image" | "audio" | "text" | "panorama" | "compose" | "upload") => void;
 }) {
     const styles = useStyles();
     const c = useColors();
-    const kinds: { key: "video" | "image" | "audio" | "text" | "compose" | "upload"; label: string; glyph: string }[] = [
+    const kinds: { key: "video" | "image" | "audio" | "text" | "panorama" | "compose" | "upload"; label: string; glyph: string }[] = [
         { key: "video", label: "视频", glyph: "▶" },
         { key: "image", label: "图片", glyph: "◨" },
         { key: "audio", label: "音频", glyph: "♪" },
         { key: "text", label: "文本", glyph: "≡" },
+        { key: "panorama", label: "全景", glyph: "◍" },
         { key: "compose", label: "视频合成", glyph: "✂" },
         { key: "upload", label: "上传素材", glyph: "↑" },
     ];
