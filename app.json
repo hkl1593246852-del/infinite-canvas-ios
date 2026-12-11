@@ -51,7 +51,11 @@
           "resizeMode": "contain",
           "backgroundColor": "#0b0b0b"
         }
-      ]
+      ],
+      "expo-status-bar",
+      "expo-sharing",
+      "expo-video",
+      "expo-asset"
     ]
   }
 }

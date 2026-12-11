@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useNavigation } from "expo-router";
 import {
     ActivityIndicator,
@@ -88,8 +88,8 @@ export default function ProjectListScreen() {
                     <Pressable hitSlop={8} onPress={() => void create()} style={styles.headerBtn}>
                         <Text style={styles.headerBtnText}>{creating ? "创建中…" : "新建"}</Text>
                     </Pressable>
-                    <Pressable hitSlop={8} onPress={() => router.push("/image")} style={styles.headerBtn}>
-                        <Text style={styles.headerBtnText}>生图</Text>
+                    <Pressable hitSlop={8} onPress={() => router.push("/library")} style={styles.headerBtn}>
+                        <Text style={styles.headerBtnText}>素材</Text>
                     </Pressable>
                     <Pressable hitSlop={8} onPress={() => router.push("/settings")} style={styles.headerBtn}>
                         <Text style={styles.headerBtnText}>设置</Text>
@@ -98,6 +98,17 @@ export default function ProjectListScreen() {
             ),
         });
     }, [creating, create, navigation, router]);
+
+    const tools = useMemo(
+        () => [
+            { label: "批量生图", route: "/studio" },
+            { label: "视频创作台", route: "/video" },
+            { label: "Agent", route: "/agent" },
+            { label: "提示词/素材", route: "/library" },
+            { label: "全景/机位", route: "/scene" },
+        ],
+        [],
+    );
 
     useEffect(() => {
         void load();
@@ -185,6 +196,18 @@ export default function ProjectListScreen() {
                         </Pressable>
                     );
                 }}
+                ListFooterComponent={
+                    <View style={styles.tools}>
+                        <Text style={styles.toolsTitle}>创作工具</Text>
+                        <View style={styles.toolsGrid}>
+                            {tools.map((t) => (
+                                <Pressable key={t.route} style={styles.toolCard} onPress={() => router.push(t.route as never)}>
+                                    <Text style={styles.toolLabel}>{t.label}</Text>
+                                </Pressable>
+                            ))}
+                        </View>
+                    </View>
+                }
             />
 
             <Pressable style={styles.fab} onPress={() => void create()} disabled={creating}>
@@ -262,4 +285,18 @@ const styles = StyleSheet.create({
         alignItems: "center",
     },
     fabText: { color: colors.accentText, fontWeight: "700", fontSize: 15 },
+    tools: { marginTop: 18, gap: 10 },
+    toolsTitle: { color: colors.textDim, fontSize: 12, fontWeight: "600" },
+    toolsGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+    toolCard: {
+        flexBasis: "47%",
+        flexGrow: 1,
+        backgroundColor: colors.surface,
+        borderRadius: radius.md,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: colors.border,
+        paddingVertical: 16,
+        alignItems: "center",
+    },
+    toolLabel: { color: colors.text, fontSize: 14, fontWeight: "600" },
 });
