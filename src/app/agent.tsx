@@ -89,6 +89,7 @@ export default function AgentScreen() {
     const token = useAppStore((s) => s.token);
     const fitBaseUrl = useAppStore((s) => s.fitBaseUrl);
     const fitKey = useAppStore((s) => s.fitKey);
+    const customModels = useAppStore((s) => s.customModels);
 
     const [catalog, setCatalog] = useState<Catalog | null>(null);
     const [skills, setSkills] = useState<AgentSkill[]>([]);
@@ -159,8 +160,10 @@ export default function AgentScreen() {
 
     const textModels = useMemo(() => {
         const list = pickTextModels(catalog);
-        return list.length ? list : [textModel || "gpt-4o-mini"];
-    }, [catalog, textModel]);
+        const manual = customModels.split(/[,，\s]+/).map((x) => x.trim()).filter(Boolean);
+        const merged = [...new Set([...list, ...manual])];
+        return merged.length ? merged : [textModel || "gpt-4o-mini"];
+    }, [catalog, customModels, textModel]);
 
     const newSession = useCallback(() => {
         const s: Session = { id: uid("s"), title: "新会话", messages: [], createdAt: new Date().toISOString() };

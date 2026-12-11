@@ -30,11 +30,13 @@ export default function SettingsScreen() {
         user,
         theme,
         hapticsEnabled,
+        customModels,
         setServerUrl,
         setFit,
         setSession,
         setTheme,
         setHaptics,
+        setCustomModels,
         logout,
     } = useAppStore();
 
@@ -46,6 +48,7 @@ export default function SettingsScreen() {
     const [busy, setBusy] = useState<null | "probe" | "login" | "save">(null);
     const [probeResult, setProbeResult] = useState<string | null>(null);
     const [remember, setRemember] = useState(true);
+    const [modelsText, setModelsText] = useState(customModels);
 
     useEffect(() => {
         setServer(serverUrl);
@@ -233,6 +236,32 @@ export default function SettingsScreen() {
                     )}
                 </Pressable>
 
+
+                <Text style={styles.sectionTitle}>自定义渠道（可选）</Text>
+                <View style={styles.section}>
+                    <Text style={styles.hint}>
+                        上面「GouGouAPI 地址」可以填任意 OpenAI 兼容地址（例如你的自建网关 https://your-gateway/v1）；令牌填该渠道的 Key。
+                        服务器没有下发模型目录时，用下面这行手动补模型名，逗号分隔。
+                    </Text>
+                    <TextInput
+                        style={styles.input}
+                        value={modelsText}
+                        onChangeText={setModelsText}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        placeholder="例如：gpt-image-1, seedream-3, kling-v2"
+                        placeholderTextColor={c.textFaint}
+                    />
+                    <Pressable
+                        style={styles.ghostBtn}
+                        onPress={() => {
+                            setCustomModels(modelsText);
+                            Alert.alert("已保存", "模型名会出现在生图 / 视频 / Agent 的模型列表里。");
+                        }}
+                    >
+                        <Text style={styles.ghostBtnText}>保存模型列表</Text>
+                    </Pressable>
+                </View>
                 <Text style={styles.sectionTitle}>外观与手感</Text>
                 <View style={styles.section}>
                     <View style={styles.row}>

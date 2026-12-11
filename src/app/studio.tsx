@@ -46,6 +46,7 @@ export default function StudioScreen() {
     const serverUrl = useAppStore((s) => s.serverUrl);
     const fitBaseUrl = useAppStore((s) => s.fitBaseUrl);
     const fitKey = useAppStore((s) => s.fitKey);
+    const customModels = useAppStore((s) => s.customModels);
 
     const [catalog, setCatalog] = useState<Catalog | null>(null);
     const [model, setModel] = useState("gpt-image-1");
@@ -82,8 +83,10 @@ export default function StudioScreen() {
 
     const models = useMemo(() => {
         const list = pickImageModels(catalog);
-        return list.length ? list : [model];
-    }, [catalog, model]);
+        const manual = customModels.split(/[,，\s]+/).map((x) => x.trim()).filter(Boolean);
+        const merged = [...new Set([...list, ...manual])];
+        return merged.length ? merged : [model];
+    }, [catalog, customModels, model]);
 
     const filtered = useMemo(() => (filter ? history.filter((x) => x.category === filter) : history), [filter, history]);
     const categories = useMemo(() => Array.from(new Set(history.map((x) => x.category).filter(Boolean))), [history]);

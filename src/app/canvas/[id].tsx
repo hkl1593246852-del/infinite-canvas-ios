@@ -7,6 +7,8 @@ import {
     Modal,
     PanResponder,
     Pressable,
+    KeyboardAvoidingView,
+    Platform,
     ScrollView,
     StyleSheet,
     Switch,
@@ -335,9 +337,9 @@ export default function CanvasScreen() {
             PanResponder.create({
                 onStartShouldSetPanResponder: () => true,
                 onMoveShouldSetPanResponder: () => true,
-                onPanResponderGrant: (evt) => {
-                    stage.current.startTx = vpRef.current.tx;
-                    stage.current.startTy = vpRef.current.ty;
+                onPanResponderGrant: (evt, g) => {
+                    stage.current.startTx = vpRef.current.tx - (g.dx || 0);
+                    stage.current.startTy = vpRef.current.ty - (g.dy || 0);
                     stage.current.pinch = 0;
                     stage.current.box = { x: evt.nativeEvent.locationX, y: evt.nativeEvent.locationY };
                     boxingRef.current = moveMode ? false : true;
@@ -1211,7 +1213,7 @@ export default function CanvasScreen() {
     const editorNode = nodes.find((n) => n.id === editorId) ?? null;
 
     return (
-        <View style={styles.root}>
+        <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === "ios" ? "padding" : undefined}>
             <View style={[styles.topBar, { paddingTop: insets.top + gap.sm }]}>
                 <Pressable style={styles.roundBtn} onPress={() => { h.tap(); void save().then(() => router.back()); }} hitSlop={8}>
                     <Text style={styles.roundBtnText}>×</Text>
@@ -1844,7 +1846,7 @@ export default function CanvasScreen() {
                     setAddOpen(true);
                 }}
             />
-        </View>
+        </KeyboardAvoidingView>
     );
 }
 
