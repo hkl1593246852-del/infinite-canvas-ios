@@ -6,7 +6,7 @@ import { font, gap, makeStyles, radius, useColors } from "../../lib/theme";
 
 type Tab = "canvas" | "assets";
 
-/** 左侧面板：元素计数、搜索、节点列表（对齐网页端左栏） */
+/** 左侧面板：元素计数、搜索、节点卡片列表（对齐网页端左栏） */
 export function CanvasSidePanel({
     nodes,
     onLocate,
@@ -46,14 +46,17 @@ export function CanvasSidePanel({
                     <Text style={[styles.tabText, tab === "canvas" && styles.tabTextActive]}>画布</Text>
                 </Pressable>
                 <Pressable onPress={() => setTab("assets")} style={[styles.tab, tab === "assets" && styles.tabActive]}>
-                    <Text style={[styles.tabText, tab === "assets" && styles.tabTextActive]}>元素</Text>
+                    <Text style={[styles.tabText, tab === "assets" && styles.tabTextActive]}>资产</Text>
                 </Pressable>
                 <Pressable style={styles.closeBtn} onPress={onClose} hitSlop={8}>
                     <Text style={styles.closeText}>‹</Text>
                 </Pressable>
             </View>
 
-            <Text style={styles.count}>画布元素 {nodes.length}</Text>
+            <View style={styles.countRow}>
+                <Text style={styles.count}>画布元素 {nodes.length}</Text>
+                <Text style={styles.count}>全部 ⌄</Text>
+            </View>
 
             <View style={styles.searchBox}>
                 <Text style={styles.searchIcon}>⌕</Text>
@@ -71,33 +74,48 @@ export function CanvasSidePanel({
                     {(["image", "video", "audio", "text", "panorama"] as const).map((t) => (
                         <Pressable key={t} onPress={() => onPickType(t)} style={styles.typeChip}>
                             <Text style={styles.typeChipText}>
-                                {NODE_LABEL[t as keyof typeof NODE_LABEL] ?? t} {counts[t] ? `· ${counts[t]}` : ""}
+                                {NODE_LABEL[t as keyof typeof NODE_LABEL] ?? t}
+                                {counts[t] ? ` · ${counts[t]}` : ""}
                             </Text>
                         </Pressable>
                     ))}
                 </ScrollView>
             ) : null}
 
-            <ScrollView contentContainerStyle={{ paddingBottom: gap.xl, gap: 2 }}>
+            <ScrollView contentContainerStyle={{ paddingBottom: gap.xl }}>
                 {filtered.length === 0 ? (
                     <Text style={styles.empty}>画布暂无节点</Text>
                 ) : (
                     filtered.map((n) => {
                         const uri = resolveImage(n);
+                        const glyph =
+                            n.type === "image"
+                                ? "▣"
+                                : n.type === "video"
+                                  ? "▶"
+                                  : n.type === "audio"
+                                    ? "♪"
+                                    : n.type === "panorama"
+                                      ? "◍"
+                                      : "T";
                         return (
-                            <Pressable key={n.id} style={styles.row} onPress={() => onLocate(n.id)}>
+                            <Pressable
+                                key={n.id}
+                                style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
+                                onPress={() => onLocate(n.id)}
+                            >
                                 {uri ? (
-                                    <Image source={{ uri }} style={styles.thumb} />
+                                    <Image source={{ uri }} style={styles.iconBox} />
                                 ) : (
-                                    <View style={[styles.thumb, styles.thumbEmpty]}>
-                                        <Text style={styles.thumbText}>{NODE_LABEL[n.type]?.[0] ?? "N"}</Text>
+                                    <View style={styles.iconBox}>
+                                        <Text style={styles.iconGlyph}>{glyph}</Text>
                                     </View>
                                 )}
                                 <View style={{ flex: 1 }}>
-                                    <Text style={styles.rowTitle} numberOfLines={1}>
+                                    <Text style={styles.cardTitle} numberOfLines={1}>
                                         {n.title || NODE_LABEL[n.type]}
                                     </Text>
-                                    <Text style={styles.rowMeta}>{NODE_LABEL[n.type]}</Text>
+                                    <Text style={styles.cardMeta}>{NODE_LABEL[n.type]}</Text>
                                 </View>
                             </Pressable>
                         );
@@ -125,6 +143,7 @@ const useStyles = makeStyles((c) => ({
     tabTextActive: { color: c.text },
     closeBtn: { marginLeft: "auto", padding: 4 },
     closeText: { color: c.textDim, fontSize: font.lg },
+    countRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 2 },
     count: { color: c.textFaint, fontSize: font.xs },
     searchBox: {
         flexDirection: "row",
@@ -150,17 +169,30 @@ const useStyles = makeStyles((c) => ({
     },
     typeChipText: { color: c.textDim, fontSize: font.xs },
     empty: { color: c.textFaint, fontSize: font.sm, paddingVertical: gap.xl, textAlign: "center" },
-    row: {
+    card: {
         flexDirection: "row",
         alignItems: "center",
-        gap: gap.sm,
-        paddingVertical: 6,
-        paddingHorizontal: 4,
-        borderRadius: radius.sm,
+        gap: gap.md,
+        paddingVertical: gap.sm,
+        paddingHorizontal: gap.sm,
+        borderRadius: radius.md,
+        backgroundColor: c.surfaceAlt,
+        borderWidth: 1,
+        borderColor: c.borderSoft,
+        marginBottom: 6,
     },
-    thumb: { width: 40, height: 32, borderRadius: 6, backgroundColor: c.surfaceAlt },
-    thumbEmpty: { alignItems: "center", justifyContent: "center" },
-    thumbText: { color: c.textDim, fontSize: font.xs },
-    rowTitle: { color: c.text, fontSize: font.sm, fontWeight: "600" },
-    rowMeta: { color: c.textFaint, fontSize: 10 },
+    cardPressed: { borderColor: c.info },
+    iconBox: {
+        width: 36,
+        height: 36,
+        borderRadius: radius.sm,
+        backgroundColor: c.surface,
+        alignItems: "center",
+        justifyContent: "center",
+        borderWidth: 1,
+        borderColor: c.border,
+    },
+    iconGlyph: { color: c.textDim, fontSize: font.lg },
+    cardTitle: { color: c.text, fontSize: font.sm, fontWeight: "600" },
+    cardMeta: { color: c.textFaint, fontSize: font.xs, marginTop: 2 },
 }));

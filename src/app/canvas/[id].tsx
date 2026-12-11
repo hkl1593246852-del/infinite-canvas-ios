@@ -9,6 +9,7 @@ import {
     Pressable,
     ScrollView,
     StyleSheet,
+    Switch,
     Text,
     useWindowDimensions,
     View,
@@ -147,6 +148,8 @@ export default function CanvasScreen() {
     const user = useAppStore((s) => s.user);
     const setUser = useAppStore((s) => s.setUser);
     const toggleTheme = useAppStore((s) => s.toggleTheme);
+    const setTheme = useAppStore((s) => s.setTheme);
+    const isDark = useAppStore((s) => s.theme) === "dark";
 
     const [project, setProject] = useState<CanvasProject | null>(null);
     const [loading, setLoading] = useState(true);
@@ -155,6 +158,8 @@ export default function CanvasScreen() {
     const [selectedIds, setSelectedIds] = useState<string[]>([]);
     const [boxArmed, setBoxArmed] = useState(false);
     const [moveMode, setMoveMode] = useState(false);
+    const [appearanceOpen, setAppearanceOpen] = useState(false);
+    const [showImageInfo, setShowImageInfo] = useState(false);
     const [box, setBox] = useState<Box>(null);
     const [stageSize, setStageSize] = useState({ w: 0, h: 0 });
     const [previewUri, setPreviewUri] = useState<string | null>(null);
@@ -1384,23 +1389,6 @@ export default function CanvasScreen() {
                 ) : null}
             </View>
 
-            {selectedIds.length > 0 ? (
-                <View style={styles.selectionBar}>
-                    <Text style={styles.selectionText}>已选 {selectedIds.length}</Text>
-                    <Pressable onPress={copySelection} hitSlop={6}>
-                        <Text style={styles.selectionAction}>复制</Text>
-                    </Pressable>
-                    <Pressable onPress={selectAll} hitSlop={6}>
-                        <Text style={styles.selectionAction}>全选</Text>
-                    </Pressable>
-                    <Pressable onPress={deleteSelected} hitSlop={6}>
-                        <Text style={[styles.selectionAction, { color: c.danger }]}>删除</Text>
-                    </Pressable>
-                    <Pressable onPress={() => setSelectedIds([])} hitSlop={6}>
-                        <Text style={styles.selectionAction}>取消</Text>
-                    </Pressable>
-                </View>
-            ) : null}
 
             </View>
 
@@ -1443,7 +1431,7 @@ export default function CanvasScreen() {
                         },
                         { key: "upload", icon: Upload, label: "上传", onPress: () => void uploadAsset() },
                         { key: "align", icon: AlignJustify, label: "整理", onPress: () => arrange },
-                        { key: "palette", icon: Palette, label: "外观", onPress: () => toggleTheme() },
+                        { key: "palette", icon: Palette, label: "外观", onPress: () => setAppearanceOpen(true) },
                         { key: "trash", icon: Trash2, label: "删除", onPress: () => deleteSelected, danger: true },
                         {
                             key: "eraser",
@@ -1482,6 +1470,34 @@ export default function CanvasScreen() {
                     <Text style={styles.smallIcon}>···</Text>
                 </Pressable>
             </View>
+
+            <BottomSheet visible={appearanceOpen} onClose={() => setAppearanceOpen(false)} title="画布外观">
+                <View style={{ paddingHorizontal: gap.md, paddingBottom: gap.lg, gap: gap.md }}>
+                    <Text style={styles.appLabel}>主题模式</Text>
+                    <View style={styles.appRow}>
+                        <Chip label="☀ 浅色" active={!isDark} onPress={() => setTheme("light")} />
+                        <Chip label="☾ 深色" active={isDark} onPress={() => setTheme("dark")} />
+                    </View>
+
+                    <Text style={styles.appLabel}>网格样式</Text>
+                    <View style={styles.appRow}>
+                        <Chip label="· 点" active={background === "dots"} onPress={() => setBackground("dots")} />
+                        <Chip label="▦ 线" active={background === "grid"} onPress={() => setBackground("grid")} />
+                        <Chip label="□ 空白" active={background === "blank"} onPress={() => setBackground("blank")} />
+                    </View>
+
+                    <View style={styles.appRow}>
+                        <Text style={styles.appLabel}>图片信息</Text>
+                        <Switch
+                            value={showImageInfo}
+                            onValueChange={setShowImageInfo}
+                            trackColor={{ true: c.accent, false: c.border }}
+                            thumbColor={c.text}
+                        />
+                    </View>
+                    <Text style={styles.hint}>图片信息打开后，图片节点标题栏会显示尺寸与模型。</Text>
+                </View>
+            </BottomSheet>
 
             <NodeTypeSheet visible={addOpen} onClose={() => setAddOpen(false)} onPick={onPickNodeType} />
 
@@ -1851,6 +1867,9 @@ const useStyles = makeStyles((c) => ({
     cardEmpty: { flex: 1, alignItems: "center", justifyContent: "center" },
     cardEmptyText: { fontSize: font.sm },
     star: { position: "absolute", right: 4, top: 2, color: "#fadb14", fontSize: font.xs },
+    hint: { color: c.textFaint, fontSize: font.xs, lineHeight: 17 },
+    appLabel: { color: c.textDim, fontSize: font.sm, fontWeight: "600" },
+    appRow: { flexDirection: "row", alignItems: "center", gap: gap.sm, flexWrap: "wrap", justifyContent: "space-between" },
     nodeToolbar: {
         position: "absolute",
         flexDirection: "row",
