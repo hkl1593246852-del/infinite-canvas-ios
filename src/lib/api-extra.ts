@@ -220,3 +220,34 @@ export async function chatCompletion(params: {
     const json = JSON.parse(text) as { choices?: { message?: { content?: string } }[] };
     return json.choices?.[0]?.message?.content ?? "";
 }
+
+/** 覆盖保存「我的素材」：先读现有，追加后整表提交（与网页端同一接口） */
+export async function saveImageAsMyAsset(
+    baseUrl: string,
+    token: string,
+    item: { title: string; url: string; tags?: string[]; category?: string },
+) {
+    const current = await fetchMyAssets(baseUrl, token);
+    const list = current.assets ?? [];
+    const next = [
+        {
+            id: `asset-${Date.now().toString(36)}`,
+            title: item.title.slice(0, 40),
+            type: "image" as const,
+            url: item.url,
+            coverUrl: item.url,
+            tags: item.tags ?? [],
+            category: item.category ?? "画布",
+            content: "",
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+        },
+        ...list,
+    ];
+    return apiRequest<unknown>(baseUrl, "/api/v1/user-data/assets", {
+        method: "POST",
+        body: { data: next },
+        token,
+        timeoutMs: 40000,
+    });
+}

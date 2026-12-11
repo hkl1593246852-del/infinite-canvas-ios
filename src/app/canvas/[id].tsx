@@ -4,6 +4,7 @@ import {
     ActivityIndicator,
     Alert,
     Image,
+    Modal,
     PanResponder,
     Pressable,
     StyleSheet,
@@ -14,7 +15,8 @@ import Svg, { Circle, Defs, Line, Path, Pattern, Rect } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { fetchCurrentUser, generateImages, listCanvasProjects, saveCanvasProject, storageUrl } from "../../lib/api";
-import { chatCompletion, fetchCatalog, pickImageModels, type Catalog } from "../../lib/api-extra";
+import { chatCompletion, fetchCatalog, pickImageModels, saveImageAsMyAsset, type Catalog } from "../../lib/api-extra";
+import { cropRatio, cropSquare, pickImageDataUrl, rotate90 } from "../../lib/image-ops";
 import { useHaptics } from "../../lib/haptics";
 import { useAppStore } from "../../lib/store";
 import { font, gap, makeStyles, radius, useColors } from "../../lib/theme";
@@ -131,6 +133,7 @@ export default function CanvasScreen() {
     const [boxArmed, setBoxArmed] = useState(false);
     const [box, setBox] = useState<Box>(null);
     const [stageSize, setStageSize] = useState({ w: 0, h: 0 });
+    const [previewUri, setPreviewUri] = useState<string | null>(null);
     const [guides, setGuides] = useState<{ x: number | null; y: number | null }>({ x: null, y: null });
     const [dirty, setDirty] = useState(false);
     const [saving, setSaving] = useState(false);
@@ -572,6 +575,58 @@ export default function CanvasScreen() {
         setVp({ tx: 12, ty: 12, k: 0.55 });
     }, [h, patch]);
 
+    /** A4：图片节点的查看原图 / 替换 / 裁剪 / 旋转 / 存素材 */
+    const nodeImageOps = useCallback(
+        async (nodeId: string, kind: "preview" | "replace" | "crop" | "rotate" | "crop169" | "asset") => {
+            const node = nodes.find((n) => n.id === nodeId);
+            if (!node) return;
+            const current = imageUriOf(node, serverUrl);
+            try {
+                if (kind === "preview") {
+                    if (!current) return Alert.alert("这个节点还没有图片", "先出一张图，或点「替换图片」。");
+                    setPreviewUri(current);
+                    return;
+                }
+                if (kind === "replace") {
+                    const uri = await pickImageDataUrl();
+                    if (!uri) return;
+                    patch((prev) => ({
+                        ...prev,
+                        nodes: prev.nodes.map((n) =>
+                            n.id === nodeId ? { ...n, metadata: { ...n.metadata, status: "success", references: [uri] } } : n,
+                        ),
+                    }));
+                    h.success();
+                    return;
+                }
+                if (kind === "asset") {
+                    if (!current) return Alert.alert("这个节点还没有图片", "先出一张图。");
+                    if (!token) return Alert.alert("先登录", "保存素材需要登录账号。");
+                    await saveImageAsMyAsset(serverUrl, token, { title: node.title || "画布图片", url: current });
+                    h.success();
+                    Alert.alert("已保存", "进了「我的素材」，在素材页能查到。");
+                    return;
+                }
+                if (!current) return Alert.alert("这个节点还没有图片", "先出一张图，或点「替换图片」。");
+                const next =
+                    kind === "crop"
+                        ? await cropSquare(current)
+                        : kind === "rotate"
+                          ? await rotate90(current)
+                          : await cropRatio(current, 16 / 9);
+                patch((prev) => ({
+                    ...prev,
+                    nodes: prev.nodes.map((n) =>
+                        n.id === nodeId ? { ...n, metadata: { ...n.metadata, status: "success", references: [next] } } : n,
+                    ),
+                }));
+                h.success();
+            } catch (err) {
+                Alert.alert("操作失败", err instanceof Error ? err.message : "未知错误");
+            }
+        },
+        [h, nodes, patch, serverUrl, token],
+    );
     /** 生成配置节点：汇总上游文本与参考图，按节点配置批量出图，结果挂到父节点下 */
     const runConfigBatch = useCallback(
         async (cfg: CanvasNodeData) => {
@@ -707,6 +762,16 @@ export default function CanvasScreen() {
         const node = nodes.find((n) => n.id === nodeMenu);
         if (!node) return [];
         return [
+            ...(node.type === CanvasNodeType.Image
+                ? [
+                      { key: "preview", label: "查看原图", onPress: () => void nodeImageOps(node.id, "preview") },
+                      { key: "replace", label: "替换图片（相册）", onPress: () => void nodeImageOps(node.id, "replace") },
+                      { key: "crop", label: "裁剪为 1:1", onPress: () => void nodeImageOps(node.id, "crop") },
+                      { key: "crop169", label: "裁剪为 16:9", onPress: () => void nodeImageOps(node.id, "crop169") },
+                      { key: "rotate", label: "旋转 90°", onPress: () => void nodeImageOps(node.id, "rotate") },
+                      { key: "asset", label: "保存到我的素材", onPress: () => void nodeImageOps(node.id, "asset") },
+                  ]
+                : []),
             ...(node.type === CanvasNodeType.Config
                 ? [
                       {
@@ -1225,6 +1290,11 @@ export default function CanvasScreen() {
                 notify={(msg) => Alert.alert("提示", msg)}
             />
 
+            <Modal visible={!!previewUri} transparent animationType="fade" onRequestClose={() => setPreviewUri(null)}>
+                <Pressable style={styles.previewBackdrop} onPress={() => setPreviewUri(null)}>
+                    {previewUri ? <Image source={{ uri: previewUri }} style={styles.previewImage} resizeMode="contain" /> : null}
+                </Pressable>
+            </Modal>
             <NodeEditorModal
                 visible={!!editorNode}
                 node={editorNode}
@@ -1432,6 +1502,8 @@ const useStyles = makeStyles((c) => ({
         justifyContent: "center",
     },
     resizeGlyph: { color: "#0b0b0b", fontSize: 11, fontWeight: "900" },
+    previewBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.92)", alignItems: "center", justifyContent: "center" },
+    previewImage: { width: "100%", height: "80%" },
     miniWrap: { position: "absolute", right: gap.md, bottom: gap.md, alignItems: "flex-end", gap: gap.xs },
     miniZoomBtn: { backgroundColor: c.chipBg, borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 5 },
     miniZoomText: { color: c.text, fontSize: font.xs, fontWeight: "700" },

@@ -116,6 +116,9 @@ export type ImageGenRequest = {
     model: string;
     size?: string;
     n?: number;
+    quality?: string;
+    /** 参考图（本地 uri 或 data URL），有值时走 /v1/images/edits */
+    imageUris?: string[];
 };
 
 export type ImageGenItem = {
@@ -126,6 +129,31 @@ export type ImageGenItem = {
 
 export async function generateImages(req: ImageGenRequest): Promise<ImageGenItem[]> {
     const base = normalizeBase(req.fitBaseUrl);
+    const refs = (req.imageUris ?? []).filter(Boolean).slice(0, 4);
+
+    // 有参考图：走 OpenAI 兼容的图生图接口
+    if (refs.length) {
+        const form = new FormData();
+        form.append("model", req.model);
+        form.append("prompt", req.prompt);
+        form.append("n", String(req.n ?? 1));
+        form.append("size", req.size ?? "1024x1024");
+        if (req.quality) form.append("quality", req.quality);
+        refs.forEach((uri, i) => {
+            const name = `ref-${i}.png`;
+            form.append("image", { uri, name, type: "image/png" } as unknown as Blob);
+        });
+        const res = await fetch(`${base}/v1/images/edits`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${req.fitKey}` },
+            body: form,
+        });
+        const text = await res.text();
+        if (!res.ok) throw new ApiError(text.slice(0, 240) || `HTTP ${res.status}`, res.status);
+        const json = JSON.parse(text) as { data?: ImageGenItem[] };
+        return json.data ?? [];
+    }
+
     const res = await fetch(`${base}/v1/images/generations`, {
         method: "POST",
         headers: {
@@ -137,11 +165,12 @@ export async function generateImages(req: ImageGenRequest): Promise<ImageGenItem
             prompt: req.prompt,
             n: req.n ?? 1,
             size: req.size ?? "1024x1024",
+            ...(req.quality ? { quality: req.quality } : {}),
             response_format: "b64_json",
         }),
     });
     const text = await res.text();
-    if (!res.ok) throw new ApiError(text.slice(0, 200) || `HTTP ${res.status}`, res.status);
+    if (!res.ok) throw new ApiError(text.slice(0, 240) || `HTTP ${res.status}`, res.status);
     const json = JSON.parse(text) as { data?: ImageGenItem[] };
     return json.data ?? [];
 }
