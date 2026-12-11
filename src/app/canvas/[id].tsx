@@ -11,6 +11,7 @@ import {
     StyleSheet,
     Switch,
     Text,
+    TextInput,
     useWindowDimensions,
     View,
 } from "react-native";
@@ -241,6 +242,13 @@ export default function CanvasScreen() {
     useEffect(() => {
         setToolbarExpanded(isLandscape);
     }, [isLandscape]);
+    useEffect(() => {
+        if (selectedIds.length !== 1) return;
+        const sel = (project?.nodes ?? []).find((n) => n.id === selectedIds[0]);
+        if (!sel) return;
+        const text = String(sel.metadata?.prompt ?? sel.metadata?.content ?? "");
+        if (text) setPromptText(text);
+    }, [selectedIds, project?.nodes]);
 
     const pushHistory = useCallback((p: CanvasProject) => {
         undoStack.current.push({ nodes: p.nodes, connections: p.connections });
@@ -1030,6 +1038,62 @@ export default function CanvasScreen() {
         [fitBaseUrl, fitKey, h, imageModel, patch, promptText],
     );
 
+    /** 在选中节点内生成（覆盖该节点），用于底部输入框 */
+    const generateIntoNode = useCallback(
+        async (nodeId: string) => {
+            const list = project?.nodes ?? [];
+            const node = list.find((n) => n.id === nodeId);
+            if (!node) return;
+            if (!fitKey) {
+                h.warn();
+                Alert.alert("还没填令牌", "去设置里填 GouGouAPI 令牌。");
+                return;
+            }
+            const text = promptText.trim();
+            if (!text) {
+                h.warn();
+                Alert.alert("提示词是空的", node.type === CanvasNodeType.Text ? "先写点内容。" : "写一段画面描述。");
+                return;
+            }
+            if (node.type === CanvasNodeType.Text) {
+                patch((prev) => ({
+                    ...prev,
+                    nodes: prev.nodes.map((n) => (n.id === nodeId ? { ...n, metadata: { ...n.metadata, content: text } } : n)),
+                }));
+                h.success();
+                return;
+            }
+            setBusy(true);
+            try {
+                const items = await generateImages({
+                    fitBaseUrl,
+                    fitKey,
+                    prompt: text,
+                    model: imageModel,
+                    size: "1024x1024",
+                    n: 1,
+                });
+                const item = items[0];
+                const uri = item && item.b64_json ? "data:image/png;base64," + item.b64_json : item && item.url;
+                if (!uri) throw new Error("接口没返回图片");
+                patch((prev) => ({
+                    ...prev,
+                    nodes: prev.nodes.map((n) =>
+                        n.id === nodeId
+                            ? { ...n, metadata: { ...n.metadata, status: "success", prompt: text, references: [uri], model: imageModel } }
+                            : n,
+                    ),
+                }));
+                h.success();
+            } catch (e) {
+                h.error();
+                Alert.alert("生成失败", e instanceof Error ? e.message : "未知错误");
+            } finally {
+                setBusy(false);
+            }
+        },
+        [busy, fitBaseUrl, fitKey, h, imageModel, patch, project?.nodes, promptText],
+    );
     const polish = useCallback(async () => {
         if (!promptText.trim()) {
             h.warn();
@@ -1094,6 +1158,9 @@ export default function CanvasScreen() {
             <View style={[styles.topBar, { paddingTop: insets.top + gap.sm }]}>
                 <Pressable style={styles.roundBtn} onPress={() => { h.tap(); void save().then(() => router.back()); }} hitSlop={8}>
                     <Text style={styles.roundBtnText}>×</Text>
+                </Pressable>
+                <Pressable style={styles.menuBtn} onPress={() => { h.tap(); setMoreOpen(true); }} hitSlop={6}>
+                    <Text style={styles.menuGlyph}>☰</Text>
                 </Pressable>
                 <Pressable style={styles.titleChip} onPress={() => { h.select(); setTitleOpen(true); }}>
                     <Text style={styles.titleText} numberOfLines={1}>
@@ -1392,6 +1459,42 @@ export default function CanvasScreen() {
 
             </View>
 
+            {selectedIds.length === 1
+                ? (() => {
+                      const n = nodes.find((x) => x.id === selectedIds[0]);
+                      if (!n) return null;
+                      const isText = n.type === CanvasNodeType.Text;
+                      return (
+                          <View style={[styles.nodePanel, { paddingBottom: gap.sm }]}>
+                              <TextInput
+                                  value={promptText}
+                                  onChangeText={setPromptText}
+                                  placeholder={isText ? "输入文本内容，点右侧写入节点" : "描述要生成的画面，点右侧在该节点生成"}
+                                  placeholderTextColor={c.textFaint}
+                                  multiline
+                                  style={styles.nodePanelInput}
+                              />
+                              <View style={styles.nodePanelRow}>
+                                  <Text style={styles.nodePanelMeta} numberOfLines={1}>
+                                      {NODE_LABEL[n.type]} · {Math.round(n.width)}×{Math.round(n.height)}
+                                  </Text>
+                                  <View style={{ flexDirection: "row", gap: gap.sm }}>
+                                      {isText ? null : (
+                                          <Pressable onPress={() => setPromptOpen(true)} hitSlop={6}>
+                                              <Text style={styles.nodePanelBtn}>参数</Text>
+                                          </Pressable>
+                                      )}
+                                      <Pressable onPress={() => void generateIntoNode(n.id)} hitSlop={6} disabled={busy}>
+                                          <Text style={[styles.nodePanelPrimary, busy && { opacity: 0.5 }]}>
+                                              {isText ? "写入" : "生成"}
+                                          </Text>
+                                      </Pressable>
+                                  </View>
+                              </View>
+                          </View>
+                      );
+                  })()
+                : null}
             <View style={[styles.bottomBar, { paddingBottom: insets.bottom + gap.sm }]}>
                 <Pressable style={styles.addBtn} onPress={() => { h.tap(); setAddOpen(true); }}>
                     <Text style={styles.addBtnText}>＋</Text>
@@ -1808,6 +1911,8 @@ const useStyles = makeStyles((c) => ({
         justifyContent: "center",
     },
     roundBtnText: { color: c.text, fontSize: 18, marginTop: -1 },
+    menuBtn: { width: 34, height: 34, alignItems: "center", justifyContent: "center" },
+    menuGlyph: { color: c.text, fontSize: font.lg },
     listIcon: { color: c.text, fontSize: 16 },
     titleChip: {
         flexDirection: "row",
@@ -1988,6 +2093,31 @@ const useStyles = makeStyles((c) => ({
         backgroundColor: c.chipBg,
     },
     expandText: { color: c.textDim, fontSize: font.xs, fontWeight: "600" },
+    nodePanel: {
+        borderTopWidth: 1,
+        borderTopColor: c.borderSoft,
+        backgroundColor: c.bg,
+        paddingHorizontal: gap.md,
+        paddingTop: gap.sm,
+        gap: gap.xs,
+    },
+    nodePanelInput: {
+        backgroundColor: c.surface,
+        borderRadius: radius.md,
+        borderWidth: 1,
+        borderColor: c.border,
+        color: c.text,
+        fontSize: font.sm,
+        paddingHorizontal: gap.md,
+        paddingVertical: 9,
+        minHeight: 44,
+        maxHeight: 96,
+        textAlignVertical: "top",
+    },
+    nodePanelRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: gap.sm },
+    nodePanelMeta: { color: c.textFaint, fontSize: font.xs, flexShrink: 1 },
+    nodePanelBtn: { color: c.textDim, fontSize: font.sm, fontWeight: "600" },
+    nodePanelPrimary: { color: c.accent, fontSize: font.sm, fontWeight: "800" },
     bottomBar: {
         flexDirection: "row",
         alignItems: "center",
