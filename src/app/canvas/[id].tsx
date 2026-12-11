@@ -540,6 +540,32 @@ export default function CanvasScreen() {
         [h, patch, project?.nodes],
     );
 
+    const uploadAsset = useCallback(async () => {
+        try {
+            const uri = await pickImageDataUrl();
+            if (!uri) return;
+            const spot = nextSpot(project?.nodes ?? []);
+            patch((prev) => ({
+                ...prev,
+                nodes: [
+                    ...prev.nodes,
+                    {
+                        id: uid("image"),
+                        type: CanvasNodeType.Image,
+                        title: "上传素材",
+                        position: spot,
+                        width: 150,
+                        height: 168,
+                        metadata: { status: "success", references: [uri], source: "upload" },
+                    },
+                ],
+            }));
+            h.success();
+        } catch (e) {
+            Alert.alert("上传失败", e instanceof Error ? e.message : "未知错误");
+        }
+    }, [h, patch, project?.nodes]);
+
     const onPickNodeType = useCallback(
         (kind: "video" | "image" | "audio" | "text" | "panorama" | "compose" | "upload") => {
             if (kind === "compose") {
@@ -1311,22 +1337,34 @@ export default function CanvasScreen() {
                     contentContainerStyle={styles.toolScroll}
                 >
                     {[
-                        { key: "director", glyph: "◱", onPress: () => router.push("/director") },
-                        { key: "undo", glyph: "↶", onPress: undo },
-                        { key: "redo", glyph: "↷", onPress: redo },
-                        { key: "sel", glyph: "▭", onPress: () => setBoxArmed((v) => !v), active: boxArmed },
-                        { key: "text", glyph: "T", onPress: () => addNode(CanvasNodeType.Text) },
-                        { key: "image", glyph: "▣", onPress: () => addNode(CanvasNodeType.Image) },
-                        { key: "video", glyph: "▶", onPress: () => addNode(CanvasNodeType.Video) },
-                        { key: "audio", glyph: "♪", onPress: () => addNode(CanvasNodeType.Audio) },
-                        { key: "pano", glyph: "◍", onPress: () => addNode(CanvasNodeType.Panorama) },
-                        { key: "list", glyph: "▤", onPress: () => setListOpen(true) },
-                        { key: "upload", glyph: "⬆", onPress: () => setPromptOpen(true) },
-                        { key: "arrange", glyph: "▥", onPress: arrange },
-                        { key: "bg", glyph: "◫", onPress: () => setBackground((b) => (b === "dots" ? "grid" : b === "grid" ? "blank" : "dots")) },
-                        { key: "theme", glyph: "◐", onPress: () => toggleTheme() },
-                        { key: "clear", glyph: "✖", onPress: () => Alert.alert("清空画布", "所有节点和连线会被删除，可用撤销恢复。", [{ text: "取消", style: "cancel" }, { text: "清空", style: "destructive", onPress: () => patch((prev) => ({ ...prev, nodes: [], connections: [] })) }]) },
-                        { key: "erase", glyph: "⌫", onPress: deleteSelected, danger: true },
+                        { key: "select", glyph: "▭", label: "选择", onPress: () => setBoxArmed((v) => !v), active: boxArmed },
+                        { key: "undo", glyph: "↶", label: "撤销", onPress: undo },
+                        { key: "redo", glyph: "↷", label: "重做", onPress: redo },
+                        { key: "text", glyph: "T", label: "文本", onPress: () => addNode(CanvasNodeType.Text) },
+                        { key: "image", glyph: "▣", label: "图片", onPress: () => addNode(CanvasNodeType.Image) },
+                        { key: "video", glyph: "▶", label: "视频", onPress: () => addNode(CanvasNodeType.Video) },
+                        { key: "audio", glyph: "♪", label: "音频", onPress: () => addNode(CanvasNodeType.Audio) },
+                        { key: "panorama", glyph: "◍", label: "全景图", onPress: () => addNode(CanvasNodeType.Panorama) },
+                        { key: "director", glyph: "◱", label: "导演台", onPress: () => router.push("/director") },
+                        { key: "config", glyph: "⚙", label: "生成配置", onPress: () => addNode(CanvasNodeType.Config) },
+                        { key: "upload", glyph: "⬆", label: "上传素材", onPress: () => void uploadAsset() },
+                        { key: "library", glyph: "▦", label: "素材库", onPress: () => router.push("/library") },
+                        { key: "assets", glyph: "★", label: "我的素材", onPress: () => router.push("/profile") },
+                        { key: "delete", glyph: "⌫", label: "删除选中", onPress: deleteSelected, danger: true },
+                        {
+                            key: "clear",
+                            glyph: "✖",
+                            label: "清空画布",
+                            onPress: () =>
+                                Alert.alert("清空画布", "所有节点和连线会被删除，可用撤销恢复。", [
+                                    { text: "取消", style: "cancel" },
+                                    {
+                                        text: "清空",
+                                        style: "destructive",
+                                        onPress: () => patch((prev) => ({ ...prev, nodes: [], connections: [] })),
+                                    },
+                                ]),
+                        },
                     ].map((t) => (
                         <Pressable
                             key={t.key}
@@ -1335,6 +1373,7 @@ export default function CanvasScreen() {
                                 h.tap();
                                 t.onPress();
                             }}
+                            onLongPress={() => Alert.alert(t.label, "长按提示：这个按钮和网页端底栏同名同序。")}
                         >
                             <Text style={[styles.toolGlyph, t.danger && { color: c.danger }]}>{t.glyph}</Text>
                         </Pressable>
