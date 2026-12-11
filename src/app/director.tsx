@@ -1,5 +1,4 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { Asset } from "expo-asset";
 import { GLView, type ExpoWebGLRenderingContext } from "expo-gl";
 import * as MediaLibrary from "expo-media-library";
 import { router, useLocalSearchParams } from "expo-router";
@@ -44,7 +43,8 @@ import {
     type SceneSettings,
 } from "../components/director/types";
 import { listCanvasProjects, saveCanvasProject } from "../lib/api";
-import { loadGlbSkeleton, poseVertices, controlsKey, type Skeleton } from "../lib/skeleton";
+import { MANNEQUIN_GLB_B64 } from "../lib/mannequin-b64";
+import { controlsKey, poseVertices, skeletonFromBase64, type Skeleton } from "../lib/skeleton";
 import { useHaptics } from "../lib/haptics";
 import { useAppStore } from "../lib/store";
 import { font, gap, makeStyles, radius, useColors, useIsDark } from "../lib/theme";
@@ -209,18 +209,18 @@ export default function DirectorScreen() {
     /* ---------------- 载入 GLB ---------------- */
     useEffect(() => {
         let alive = true;
-        (async () => {
+        // 模型字节内嵌在包里，推迟到下一帧解析，避免挡住首屏
+        const timer = setTimeout(() => {
             try {
-                const asset = Asset.fromModule(require("../../assets/director/mannequin.glb"));
-                await asset.downloadAsync();
-                const sk = await loadGlbSkeleton(asset.localUri ?? asset.uri);
+                const sk = skeletonFromBase64(MANNEQUIN_GLB_B64);
                 if (alive) setMesh(sk);
             } catch (e) {
-                if (alive) setMeshError(e instanceof Error ? e.message : "模型加载失败");
+                if (alive) setMeshError(e instanceof Error ? e.message : "模型解析失败");
             }
-        })();
+        }, 60);
         return () => {
             alive = false;
+            clearTimeout(timer);
         };
     }, []);
 
@@ -863,6 +863,7 @@ export default function DirectorScreen() {
                     <Text style={styles.hudText}>
                         t={time.toFixed(2)}s · 角色 {objects.filter((o) => o.kind === "character").length} · 机位{" "}
                         {objects.filter((o) => o.kind === "camera").length}
+                        {mesh ? " · " + mesh.joints.length + " 骨" : " · 模型加载中"}
                     </Text>
                 </View>
 
