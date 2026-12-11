@@ -48,6 +48,7 @@ import { CanvasNodeType, NODE_LABEL, type CanvasConnection, type CanvasNodeData,
 import { NodeEditorModal } from "../../components/canvas/editor";
 import { NodeListDrawer, PromptSheet } from "../../components/canvas/panels";
 import { CanvasSidePanel } from "../../components/canvas/side-panel";
+import { CanvasAgentPanel, type AgentTool } from "../../components/canvas/agent-panel";
 import { BottomSheet, NodeTypeSheet, SheetList, type SheetItem } from "../../components/canvas/sheets";
 
 type Viewport = { tx: number; ty: number; k: number };
@@ -160,6 +161,7 @@ export default function CanvasScreen() {
     const [boxArmed, setBoxArmed] = useState(false);
     const [moveMode, setMoveMode] = useState(false);
     const [appearanceOpen, setAppearanceOpen] = useState(false);
+    const [agentOpen, setAgentOpen] = useState(false);
     const [showImageInfo, setShowImageInfo] = useState(false);
     const [box, setBox] = useState<Box>(null);
     const [stageSize, setStageSize] = useState({ w: 0, h: 0 });
@@ -1094,6 +1096,61 @@ export default function CanvasScreen() {
         },
         [busy, fitBaseUrl, fitKey, h, imageModel, patch, project?.nodes, promptText],
     );
+    const applyAgentTool = useCallback(
+        async (tool: AgentTool) => {
+            const spot = nextSpot(project?.nodes ?? []);
+            if (tool.tool === "insert_text") {
+                patch((prev) => ({
+                    ...prev,
+                    nodes: [
+                        ...prev.nodes,
+                        {
+                            id: uid("text"),
+                            type: CanvasNodeType.Text,
+                            title: (tool.title ?? "Agent 文本").slice(0, 24),
+                            position: spot,
+                            width: 220,
+                            height: 110,
+                            metadata: { status: "idle", content: tool.content ?? "" },
+                        },
+                    ],
+                }));
+                centerOn(spot, { w: 220, h: 110 });
+                return;
+            }
+            if (tool.tool === "insert_image") {
+                if (!fitKey) throw new Error("没填 GouGouAPI 令牌");
+                const items = await generateImages({
+                    fitBaseUrl,
+                    fitKey,
+                    prompt: tool.prompt ?? tool.content ?? "",
+                    model: imageModel,
+                    size: "1024x1024",
+                    n: 1,
+                });
+                const item = items[0];
+                const uri = item && item.b64_json ? "data:image/png;base64," + item.b64_json : item && item.url;
+                if (!uri) throw new Error("接口没返回图片");
+                patch((prev) => ({
+                    ...prev,
+                    nodes: [
+                        ...prev.nodes,
+                        {
+                            id: uid("image"),
+                            type: CanvasNodeType.Image,
+                            title: (tool.title ?? "Agent 图片").slice(0, 24),
+                            position: spot,
+                            width: 150,
+                            height: 168,
+                            metadata: { status: "success", prompt: tool.prompt, references: [uri], model: imageModel },
+                        },
+                    ],
+                }));
+                centerOn(spot);
+            }
+        },
+        [centerOn, fitBaseUrl, fitKey, imageModel, patch, project?.nodes],
+    );
     const polish = useCallback(async () => {
         if (!promptText.trim()) {
             h.warn();
@@ -1171,6 +1228,9 @@ export default function CanvasScreen() {
                 <View style={styles.topRight}>
                     <Pressable style={styles.creditChip} onPress={() => { h.select(); toggleTheme(); }}>
                         <Text style={styles.creditText}>⚡{Math.round(credits)}</Text>
+                    </Pressable>
+                    <Pressable style={styles.roundBtn} onPress={() => { h.tap(); setAgentOpen(true); }} hitSlop={8}>
+                        <Text style={styles.listIcon}>◈</Text>
                     </Pressable>
                     <Pressable style={styles.roundBtn} onPress={() => { h.tap(); setListOpen(true); }} hitSlop={8}>
                         <Text style={styles.listIcon}>≡</Text>
@@ -1738,6 +1798,14 @@ export default function CanvasScreen() {
                     {previewUri ? <Image source={{ uri: previewUri }} style={styles.previewImage} resizeMode="contain" /> : null}
                 </Pressable>
             </Modal>
+            <CanvasAgentPanel
+                visible={agentOpen}
+                onClose={() => setAgentOpen(false)}
+                catalog={catalog}
+                fitBaseUrl={fitBaseUrl}
+                fitKey={fitKey}
+                onApply={applyAgentTool}
+            />
             <NodeEditorModal
                 visible={!!editorNode}
                 node={editorNode}

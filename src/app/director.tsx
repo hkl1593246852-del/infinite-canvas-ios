@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Asset } from "expo-asset";
 import { GLView, type ExpoWebGLRenderingContext } from "expo-gl";
 import * as MediaLibrary from "expo-media-library";
 import { Alert, PanResponder, ScrollView, Text, View } from "react-native";
 
 import { listCanvasProjects, saveCanvasProject } from "../lib/api";
+import { loadGlbMesh, type GlbMesh } from "../lib/glb";
 import { useHaptics } from "../lib/haptics";
 import { useAppStore } from "../lib/store";
 import { font, gap, makeStyles, radius, useColors } from "../lib/theme";
@@ -172,13 +174,31 @@ export default function DirectorScreen() {
     const [pose, setPose] = useState<"stand" | "crouch" | "jump">("stand");
     const [slot, setSlot] = useState(0);
 
+
+    const [mesh, setMesh] = useState<GlbMesh | null>(null);
+    useEffect(() => {
+        let alive = true;
+        (async () => {
+            try {
+                const asset = Asset.fromModule(require("../../assets/director/mannequin.glb"));
+                await asset.downloadAsync();
+                const loaded = await loadGlbMesh(asset.localUri ?? asset.uri);
+                if (alive) setMesh(loaded);
+            } catch {
+                // 加载失败时继续用立方体占位
+            }
+        })();
+        return () => {
+            alive = false;
+        };
+    }, []);
     const glRef = useRef<ExpoWebGLRenderingContext | null>(null);
     const redrawRef = useRef<() => void>(() => undefined);
     const loopRef = useRef<number | null>(null);
     const timelineRef = useRef(1);
-    const stateRef = useRef({ actors, camKeys, time, crowd, crowdRadius, pose });
+    const stateRef = useRef({ actors, camKeys, time, crowd, crowdRadius, pose, mesh });
 
-    stateRef.current = { actors, camKeys, time, crowd, crowdRadius, pose };
+    stateRef.current = { actors, camKeys, time, crowd, crowdRadius, pose, mesh };
 
     const repaint = useCallback(() => {
         requestAnimationFrame(() => redrawRef.current());
@@ -262,7 +282,25 @@ export default function DirectorScreen() {
                 draw([i, 0, -half, i, 0, half, i, 0.01, half, i, 0, -half, i, 0.01, half, i, 0.01, -half], [0.16, 0.16, 0.18], vp);
             }
 
+            let idxBuf: WebGLBuffer | null = null;
             const body = cube(1.5);
+            const meshData = snap.mesh;
+            const drawActor = (color: [number, number, number], mvp: M4) => {
+                if (!meshData) {
+                    draw(body, color, mvp);
+                    return;
+                }
+                gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+                gl.bufferData(gl.ARRAY_BUFFER, meshData.positions, gl.STATIC_DRAW);
+                gl.enableVertexAttribArray(aPos);
+                gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0);
+                if (!idxBuf) idxBuf = gl.createBuffer();
+                gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf);
+                gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, meshData.indices, gl.STATIC_DRAW);
+                gl.uniformMatrix4fv(uMvp, false, mvp);
+                gl.uniform3f(uColor, color[0], color[1], color[2]);
+                gl.drawElements(gl.TRIANGLES, meshData.indices.length, gl.UNSIGNED_INT, 0);
+            };
             const poseOf = (ps: string) =>
                 ps === "crouch" ? { y: 0.45, sy: 0.6 } : ps === "jump" ? { y: 1.35, sy: 1.1 } : { y: 0.75, sy: 1 };
             const poseT = poseOf(snap.pose);
@@ -277,7 +315,7 @@ export default function DirectorScreen() {
                     m4.translate(k.x, poseT.y * k.s, k.z),
                     m4.mul(m4.ry(k.ry), m4.scale(k.s * (snap.pose === "stand" ? 1 : poseT.sy))),
                 );
-                draw(body, actor.color, m4.mul(vp, model));
+                drawActor(actor.color, m4.mul(vp, model));
             });
 
             // 群众阵列
