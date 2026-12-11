@@ -18,10 +18,12 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { NODE_LABEL, type CanvasNodeData } from "../../lib/types";
-import { colors, radius } from "../../lib/theme";
+import { radius, makeStyles, useColors, gap, font } from "../../lib/theme";
 import { BottomSheet, SheetList } from "./sheets";
 
 function VideoPlayer({ uri }: { uri: string }) {
+    const styles = useStyles();
+    const c = useColors();
     const player = useVideoPlayer(uri, (p) => {
         p.loop = true;
         p.play();
@@ -54,6 +56,8 @@ export function NodeEditorModal({
     onRegenerate: () => void;
     onAddNode: () => void;
 }) {
+    const styles = useStyles();
+    const c = useColors();
     const insets = useSafeAreaInsets();
     const { width } = useWindowDimensions();
     const [sheet, setSheet] = useState<null | "frame" | "clip" | "audio" | "crop" | "isolate">(null);
@@ -145,7 +149,7 @@ export function NodeEditorModal({
 
                 <View style={{ flex: 1, justifyContent: "center" }}>
                     {busy ? (
-                        <ActivityIndicator color={colors.accent} />
+                        <ActivityIndicator color={c.accent} />
                     ) : uri ? (
                         isVideo ? (
                             <VideoPlayer uri={uri} />
@@ -154,7 +158,7 @@ export function NodeEditorModal({
                         )
                     ) : (
                         <View style={[styles.media, styles.emptyMedia]}>
-                            <Text style={{ color: colors.textFaint, fontSize: 12 }}>这个节点还没有画面</Text>
+                            <Text style={{ color: c.textFaint, fontSize: 12 }}>这个节点还没有画面</Text>
                         </View>
                     )}
                 </View>
@@ -178,8 +182,8 @@ export function NodeEditorModal({
                         </Pressable>
                     ))}
                     <Pressable style={styles.tool} onPress={onDelete}>
-                        <Text style={[styles.toolGlyph, { color: colors.danger }]}>🗑</Text>
-                        <Text style={[styles.toolLabel, { color: colors.danger }]}>删除</Text>
+                        <Text style={[styles.toolGlyph, { color: c.danger }]}>🗑</Text>
+                        <Text style={[styles.toolLabel, { color: c.danger }]}>删除</Text>
                     </Pressable>
                 </ScrollView>
             </View>
@@ -216,7 +220,7 @@ export function NodeEditorModal({
     );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((c) => ({
     root: { flex: 1, backgroundColor: "#000" },
     head: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, gap: 8 },
     roundBtn: {
@@ -227,11 +231,11 @@ const styles = StyleSheet.create({
         alignItems: "center",
         justifyContent: "center",
     },
-    roundBtnText: { color: colors.text, fontSize: 20, marginTop: -2 },
-    smallIcon: { color: colors.text, fontSize: 15 },
+    roundBtnText: { color: c.text, fontSize: 20, marginTop: -2 },
+    smallIcon: { color: c.text, fontSize: 15 },
     titleBtn: { flexDirection: "row", alignItems: "center", gap: 6, flex: 1, justifyContent: "center" },
-    title: { color: colors.text, fontSize: 15, fontWeight: "600", maxWidth: 180 },
-    chev: { color: colors.textDim, fontSize: 12 },
+    title: { color: c.text, fontSize: 15, fontWeight: "600", maxWidth: 180 },
+    chev: { color: c.textDim, fontSize: 12 },
     media: { width: "100%", aspectRatio: 16 / 9, backgroundColor: "#000" },
     emptyMedia: { alignItems: "center", justifyContent: "center" },
     promptBar: { paddingHorizontal: 12, paddingVertical: 8, gap: 8, alignItems: "center" },
@@ -242,11 +246,11 @@ const styles = StyleSheet.create({
         paddingHorizontal: 12,
         paddingVertical: 8,
     },
-    promptChipText: { color: colors.textDim, fontSize: 11 },
-    regenBtn: { backgroundColor: colors.accent, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 },
-    regenText: { color: colors.accentText, fontSize: 12, fontWeight: "700" },
+    promptChipText: { color: c.textDim, fontSize: 11 },
+    regenBtn: { backgroundColor: c.accent, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 },
+    regenText: { color: c.accentText, fontSize: 12, fontWeight: "700" },
     toolRow: { paddingHorizontal: 10, paddingBottom: 6, gap: 6 },
     tool: { alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 6, minWidth: 62 },
-    toolGlyph: { color: colors.text, fontSize: 18 },
-    toolLabel: { color: colors.textDim, fontSize: 10 },
-});
+    toolGlyph: { color: c.text, fontSize: 18 },
+    toolLabel: { color: c.textDim, fontSize: 10 },
+}));

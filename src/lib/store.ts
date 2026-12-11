@@ -2,6 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
+import type { ThemeMode } from "./theme";
 import type { AuthUser } from "./types";
 
 type AppState = {
@@ -14,11 +15,19 @@ type AppState = {
     /** 画布账号登录态 */
     token: string | null;
     user: AuthUser | null;
+    /** 外观 */
+    theme: ThemeMode;
+    /** 触感反馈 */
+    hapticsEnabled: boolean;
 
     setServerUrl: (url: string) => void;
     setFit: (baseUrl: string, key: string) => void;
     setSession: (token: string, user: AuthUser) => void;
     setUser: (user: AuthUser | null) => void;
+    setCredits: (credits: number) => void;
+    setTheme: (theme: ThemeMode) => void;
+    toggleTheme: () => void;
+    setHaptics: (on: boolean) => void;
     logout: () => void;
 };
 
@@ -33,12 +42,19 @@ export const useAppStore = create<AppState>()(
             fitKey: "",
             token: null,
             user: null,
+            theme: "dark",
+            hapticsEnabled: true,
 
             setServerUrl: (url) => set({ serverUrl: url.trim().replace(/\/+$/, "") }),
             setFit: (baseUrl, key) =>
                 set({ fitBaseUrl: baseUrl.trim().replace(/\/+$/, "") || DEFAULT_FIT_BASE_URL, fitKey: key.trim() }),
             setSession: (token, user) => set({ token, user }),
             setUser: (user) => set({ user }),
+            setCredits: (credits) =>
+                set((state) => (state.user ? { user: { ...state.user, credits } } : state)),
+            setTheme: (theme) => set({ theme }),
+            toggleTheme: () => set((state) => ({ theme: state.theme === "dark" ? "light" : "dark" })),
+            setHaptics: (on) => set({ hapticsEnabled: on }),
             logout: () => set({ token: null, user: null }),
         }),
         {
@@ -50,6 +66,8 @@ export const useAppStore = create<AppState>()(
                 fitKey: state.fitKey,
                 token: state.token,
                 user: state.user,
+                theme: state.theme,
+                hapticsEnabled: state.hapticsEnabled,
             }),
         },
     ),

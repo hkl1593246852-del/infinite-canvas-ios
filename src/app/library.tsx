@@ -23,7 +23,7 @@ import {
     type PromptItem,
 } from "../lib/api-extra";
 import { useAppStore } from "../lib/store";
-import { colors, radius } from "../lib/theme";
+import { radius, makeStyles, useColors, gap, font } from "../lib/theme";
 import { Button, Chip, Empty, Input, Loading } from "../lib/ui";
 
 type Tab = "prompts" | "library" | "mine";
@@ -35,6 +35,8 @@ const TABS: { key: Tab; label: string }[] = [
 ];
 
 export default function LibraryScreen() {
+    const styles = useStyles();
+    const c = useColors();
     const serverUrl = useAppStore((s) => s.serverUrl);
     const token = useAppStore((s) => s.token);
 
@@ -157,7 +159,7 @@ export default function LibraryScreen() {
                 data={data as (PromptItem | AssetLibraryItem | MyAsset)[]}
                 keyExtractor={(item, index) => `${(item as { id?: string }).id ?? index}`}
                 contentContainerStyle={{ padding: 14, paddingBottom: 40, gap: 10 }}
-                refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} tintColor={colors.textDim} />}
+                refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} tintColor={c.textDim} />}
                 ListEmptyComponent={loading ? <Loading text="加载中…" /> : <Empty title="这里还是空的" text={tab === "mine" ? "网页端收藏的素材会出现在这里。" : "后台同步提示词 / 素材后这里就有内容。"} />}
                 renderItem={({ item }) => {
                     const anyItem = item as PromptItem & AssetLibraryItem & MyAsset;
@@ -235,42 +237,42 @@ export default function LibraryScreen() {
     );
 }
 
-const styles = StyleSheet.create({
-    root: { flex: 1, backgroundColor: colors.bg },
+const useStyles = makeStyles((c) => ({
+    root: { flex: 1, backgroundColor: c.bg },
     tabs: { flexDirection: "row", gap: 8, padding: 12, paddingBottom: 6 },
     tab: {
         flex: 1,
         paddingVertical: 9,
         borderRadius: radius.sm,
         borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.border,
-        backgroundColor: colors.surface,
+        borderColor: c.border,
+        backgroundColor: c.surface,
         alignItems: "center",
     },
-    tabActive: { backgroundColor: colors.accentSoft, borderColor: colors.accent },
-    tabText: { color: colors.textDim, fontSize: 13, fontWeight: "600" },
-    tabTextActive: { color: colors.accent },
+    tabActive: { backgroundColor: c.accentSoft, borderColor: c.accent },
+    tabText: { color: c.textDim, fontSize: 13, fontWeight: "600" },
+    tabTextActive: { color: c.accent },
     searchRow: { flexDirection: "row", gap: 8, paddingHorizontal: 12, paddingBottom: 6 },
     catRow: { paddingHorizontal: 12, paddingBottom: 8, gap: 8 },
     errorBar: { marginHorizontal: 12, marginBottom: 6, padding: 10, borderRadius: radius.sm, backgroundColor: "rgba(220,68,70,0.12)" },
-    errorText: { color: colors.danger, fontSize: 12 },
+    errorText: { color: c.danger, fontSize: 12 },
     card: {
         flexDirection: "row",
         gap: 12,
-        backgroundColor: colors.surface,
+        backgroundColor: c.surface,
         borderRadius: radius.lg,
         borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.border,
+        borderColor: c.border,
         padding: 12,
     },
-    cover: { width: 76, height: 76, borderRadius: radius.sm, backgroundColor: colors.surfaceAlt },
-    cardTitle: { color: colors.text, fontSize: 14, fontWeight: "600" },
-    cardBody: { color: colors.textDim, fontSize: 12, lineHeight: 17 },
+    cover: { width: 76, height: 76, borderRadius: radius.sm, backgroundColor: c.surfaceAlt },
+    cardTitle: { color: c.text, fontSize: 14, fontWeight: "600" },
+    cardBody: { color: c.textDim, fontSize: 12, lineHeight: 17 },
     cardMetaRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-    tag: { color: colors.textFaint, fontSize: 11 },
+    tag: { color: c.textFaint, fontSize: 11 },
     cardActions: { justifyContent: "center", gap: 10 },
-    action: { color: colors.accent, fontSize: 13, fontWeight: "600" },
-    modal: { flex: 1, backgroundColor: colors.bg, paddingTop: 48 },
+    action: { color: c.accent, fontSize: 13, fontWeight: "600" },
+    modal: { flex: 1, backgroundColor: c.bg, paddingTop: 48 },
     modalHead: {
         flexDirection: "row",
         alignItems: "center",
@@ -279,9 +281,9 @@ const styles = StyleSheet.create({
         paddingHorizontal: 16,
         paddingBottom: 12,
         borderBottomWidth: StyleSheet.hairlineWidth,
-        borderBottomColor: colors.borderSoft,
+        borderBottomColor: c.borderSoft,
     },
-    modalTitle: { color: colors.text, fontSize: 16, fontWeight: "700", flex: 1 },
-    bigCover: { width: "100%", aspectRatio: 1, borderRadius: radius.md, backgroundColor: colors.surfaceAlt },
-    detailText: { color: colors.text, fontSize: 14, lineHeight: 22 },
-});
+    modalTitle: { color: c.text, fontSize: 16, fontWeight: "700", flex: 1 },
+    bigCover: { width: "100%", aspectRatio: 1, borderRadius: radius.md, backgroundColor: c.surfaceAlt },
+    detailText: { color: c.text, fontSize: 14, lineHeight: 22 },
+}));

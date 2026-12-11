@@ -2,19 +2,27 @@ import type { ReactNode } from "react";
 import {
     ActivityIndicator,
     Pressable,
-    StyleSheet,
     Text,
     TextInput,
     View,
     type TextInputProps,
 } from "react-native";
 
-import { colors, radius } from "./theme";
+import { font, gap, makeStyles, radius, useColors } from "./theme";
+import { useHaptics } from "./haptics";
 
 export function Chip({ label, active, onPress }: { label: string; active?: boolean; onPress: () => void }) {
+    const styles = useStyles();
+    const h = useHaptics();
     return (
-        <Pressable onPress={onPress} style={[s.chip, active && s.chipActive]}>
-            <Text style={[s.chipText, active && s.chipTextActive]} numberOfLines={1}>
+        <Pressable
+            onPress={() => {
+                h.select();
+                onPress();
+            }}
+            style={[styles.chip, active && styles.chipActive]}
+        >
+            <Text style={[styles.chipText, active && styles.chipTextActive]} numberOfLines={1}>
                 {label}
             </Text>
         </Pressable>
@@ -22,16 +30,19 @@ export function Chip({ label, active, onPress }: { label: string; active?: boole
 }
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {
+    const styles = useStyles();
     return (
-        <View style={{ gap: 6 }}>
-            <Text style={s.label}>{label}</Text>
+        <View style={{ gap: gap.sm }}>
+            <Text style={styles.label}>{label}</Text>
             {children}
         </View>
     );
 }
 
 export function Input(props: TextInputProps) {
-    return <TextInput {...props} style={[s.input, props.style]} placeholderTextColor={colors.textFaint} />;
+    const styles = useStyles();
+    const c = useColors();
+    return <TextInput {...props} style={[styles.input, props.style]} placeholderTextColor={c.textFaint} />;
 }
 
 export function Button({
@@ -47,51 +58,56 @@ export function Button({
     variant?: "primary" | "ghost" | "danger";
     disabled?: boolean;
 }) {
+    const styles = useStyles();
+    const c = useColors();
+    const h = useHaptics();
     const ghost = variant === "ghost";
     const danger = variant === "danger";
     return (
         <Pressable
-            onPress={onPress}
+            onPress={() => {
+                h.tap();
+                onPress();
+            }}
             disabled={disabled || busy}
-            style={[
-                s.btn,
-                ghost && s.btnGhost,
-                danger && s.btnDanger,
-                (disabled || busy) && { opacity: 0.55 },
-            ]}
+            style={[styles.btn, ghost && styles.btnGhost, danger && styles.btnDanger, (disabled || busy) && { opacity: 0.55 }]}
         >
             {busy ? (
-                <ActivityIndicator color={ghost ? colors.text : colors.accentText} size="small" />
+                <ActivityIndicator color={ghost ? c.text : c.accentText} size="small" />
             ) : (
-                <Text style={[s.btnText, ghost && { color: danger ? colors.danger : colors.text }]}>{title}</Text>
+                <Text style={[styles.btnText, ghost && { color: danger ? c.danger : c.text }]}>{title}</Text>
             )}
         </Pressable>
     );
 }
 
 export function Empty({ title, text }: { title: string; text?: string }) {
+    const styles = useStyles();
     return (
-        <View style={s.empty}>
-            <Text style={s.emptyTitle}>{title}</Text>
-            {text ? <Text style={s.emptyText}>{text}</Text> : null}
+        <View style={styles.empty}>
+            <Text style={styles.emptyTitle}>{title}</Text>
+            {text ? <Text style={styles.emptyText}>{text}</Text> : null}
         </View>
     );
 }
 
 export function Loading({ text }: { text?: string }) {
+    const styles = useStyles();
+    const c = useColors();
     return (
-        <View style={s.empty}>
-            <ActivityIndicator color={colors.accent} />
-            {text ? <Text style={s.emptyText}>{text}</Text> : null}
+        <View style={styles.empty}>
+            <ActivityIndicator color={c.accent} />
+            {text ? <Text style={styles.emptyText}>{text}</Text> : null}
         </View>
     );
 }
 
 export function Section({ title, right, children }: { title: string; right?: ReactNode; children: ReactNode }) {
+    const styles = useStyles();
     return (
-        <View style={s.section}>
+        <View style={styles.section}>
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-                <Text style={s.sectionTitle}>{title}</Text>
+                <Text style={styles.sectionTitle}>{title}</Text>
                 {right}
             </View>
             {children}
@@ -99,50 +115,50 @@ export function Section({ title, right, children }: { title: string; right?: Rea
     );
 }
 
-const s = StyleSheet.create({
+const useStyles = makeStyles((c) => ({
     chip: {
-        paddingHorizontal: 12,
+        paddingHorizontal: gap.md,
         paddingVertical: 7,
-        borderRadius: radius.sm,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.border,
-        backgroundColor: colors.surfaceAlt,
+        borderRadius: radius.pill,
+        borderWidth: 1,
+        borderColor: c.border,
+        backgroundColor: c.surfaceAlt,
     },
-    chipActive: { backgroundColor: colors.accentSoft, borderColor: colors.accent },
-    chipText: { color: colors.textDim, fontSize: 12 },
-    chipTextActive: { color: colors.accent, fontWeight: "700" },
-    label: { color: colors.textDim, fontSize: 12, fontWeight: "600" },
+    chipActive: { backgroundColor: c.accentSoft, borderColor: c.accent },
+    chipText: { color: c.textDim, fontSize: font.sm },
+    chipTextActive: { color: c.accent, fontWeight: "700" },
+    label: { color: c.textDim, fontSize: font.sm, fontWeight: "600" },
     input: {
-        backgroundColor: colors.bg,
+        backgroundColor: c.bg,
         borderRadius: radius.md,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.border,
-        color: colors.text,
-        fontSize: 15,
-        paddingHorizontal: 12,
+        borderWidth: 1,
+        borderColor: c.border,
+        color: c.text,
+        fontSize: font.md,
+        paddingHorizontal: gap.md,
         paddingVertical: 11,
     },
     btn: {
-        backgroundColor: colors.accent,
+        backgroundColor: c.accent,
         borderRadius: radius.md,
         paddingVertical: 12,
-        paddingHorizontal: 16,
+        paddingHorizontal: gap.lg,
         alignItems: "center",
         justifyContent: "center",
     },
-    btnGhost: { backgroundColor: colors.surfaceAlt, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
+    btnGhost: { backgroundColor: c.surfaceAlt, borderWidth: 1, borderColor: c.border },
     btnDanger: { backgroundColor: "rgba(220,68,70,0.14)", borderColor: "rgba(220,68,70,0.5)" },
-    btnText: { color: colors.accentText, fontSize: 15, fontWeight: "700" },
-    empty: { alignItems: "center", paddingVertical: 40, gap: 8 },
-    emptyTitle: { color: colors.text, fontSize: 16, fontWeight: "600" },
-    emptyText: { color: colors.textDim, fontSize: 12, lineHeight: 19, textAlign: "center", maxWidth: 300 },
+    btnText: { color: c.accentText, fontSize: font.md, fontWeight: "700" },
+    empty: { alignItems: "center", paddingVertical: 40, gap: gap.sm },
+    emptyTitle: { color: c.text, fontSize: font.lg, fontWeight: "600" },
+    emptyText: { color: c.textDim, fontSize: font.sm, lineHeight: 19, textAlign: "center", maxWidth: 300 },
     section: {
-        backgroundColor: colors.surface,
+        backgroundColor: c.surface,
         borderRadius: radius.lg,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.border,
-        padding: 14,
-        gap: 10,
+        borderWidth: 1,
+        borderColor: c.border,
+        padding: gap.lg,
+        gap: gap.md,
     },
-    sectionTitle: { color: colors.text, fontSize: 14, fontWeight: "700" },
-});
+    sectionTitle: { color: c.text, fontSize: font.md, fontWeight: "700" },
+}));

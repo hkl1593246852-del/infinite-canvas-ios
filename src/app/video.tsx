@@ -4,7 +4,7 @@ import { VideoView, useVideoPlayer } from "expo-video";
 
 import { fetchCatalog, pickVideoModels, pollVideo, submitVideo, type Catalog } from "../lib/api-extra";
 import { useAppStore } from "../lib/store";
-import { colors, radius } from "../lib/theme";
+import { radius, makeStyles, useColors, gap, font } from "../lib/theme";
 import { Button, Chip, Field, Input, Section } from "../lib/ui";
 
 const SIZES = ["720p", "1080p"] as const;
@@ -13,6 +13,8 @@ const POLL_MS = 4000;
 const MAX_POLLS = 90;
 
 function Player({ url }: { url: string }) {
+    const styles = useStyles();
+    const c = useColors();
     const player = useVideoPlayer(url, (p) => {
         p.loop = true;
         p.play();
@@ -21,6 +23,8 @@ function Player({ url }: { url: string }) {
 }
 
 export default function VideoScreen() {
+    const styles = useStyles();
+    const c = useColors();
     const serverUrl = useAppStore((s) => s.serverUrl);
     const fitBaseUrl = useAppStore((s) => s.fitBaseUrl);
     const fitKey = useAppStore((s) => s.fitKey);
@@ -135,7 +139,7 @@ export default function VideoScreen() {
     }, [append, duration, fitBaseUrl, fitKey, image, model, poll, prompt, size]);
 
     return (
-        <ScrollView style={{ backgroundColor: colors.bg }} contentContainerStyle={{ padding: 14, paddingBottom: 48, gap: 12 }}>
+        <ScrollView style={{ backgroundColor: c.bg }} contentContainerStyle={{ padding: 14, paddingBottom: 48, gap: 12 }}>
             <Section title="视频创作台">
                 <Field label="模型">
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
@@ -171,7 +175,7 @@ export default function VideoScreen() {
                     <Input value={image} onChangeText={setImage} placeholder="https://… 或 data:image/png;base64,…" autoCapitalize="none" />
                 </Field>
                 <Button title={busy ? `生成中 ${phase}` : "生成视频"} onPress={() => void submit()} busy={busy} />
-                {taskId ? <Text style={{ color: colors.textFaint, fontSize: 11 }}>任务 ID：{taskId}</Text> : null}
+                {taskId ? <Text style={{ color: c.textFaint, fontSize: 11 }}>任务 ID：{taskId}</Text> : null}
             </Section>
 
             {videoUrl ? (
@@ -183,18 +187,18 @@ export default function VideoScreen() {
             <Section title={`任务日志 · ${log.length}`}>
                 {log.length ? (
                     log.map((line, i) => (
-                        <Text key={i} style={{ color: i === 0 ? colors.text : colors.textDim, fontSize: 11, lineHeight: 17 }}>
+                        <Text key={i} style={{ color: i === 0 ? c.text : c.textDim, fontSize: 11, lineHeight: 17 }}>
                             {line}
                         </Text>
                     ))
                 ) : (
-                    <Text style={{ color: colors.textFaint, fontSize: 12 }}>还没有任务</Text>
+                    <Text style={{ color: c.textFaint, fontSize: 12 }}>还没有任务</Text>
                 )}
             </Section>
         </ScrollView>
     );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((c) => ({
     video: { width: "100%", aspectRatio: 16 / 9, borderRadius: radius.md, backgroundColor: "#000" },
-});
+}));

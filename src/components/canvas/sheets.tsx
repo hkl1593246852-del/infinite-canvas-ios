@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { colors, radius } from "../../lib/theme";
+import { radius, makeStyles, useColors, gap, font } from "../../lib/theme";
 
 export type SheetItem = {
     key: string;
@@ -26,6 +26,8 @@ export function BottomSheet({
     children: ReactNode;
     maxHeight?: number | `${number}%`;
 }) {
+    const styles = useStyles();
+    const c = useColors();
     const insets = useSafeAreaInsets();
     return (
         <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -41,12 +43,14 @@ export function BottomSheet({
 }
 
 export function SheetList({ items, onClose }: { items: SheetItem[]; onClose?: () => void }) {
+    const styles = useStyles();
+    const c = useColors();
     return (
         <ScrollView contentContainerStyle={{ paddingVertical: 6 }} showsVerticalScrollIndicator={false}>
             {items.map((item) => (
                 <Pressable
                     key={item.key}
-                    style={({ pressed }) => [styles.row, pressed && { backgroundColor: colors.surfaceAlt }]}
+                    style={({ pressed }) => [styles.row, pressed && { backgroundColor: c.surfaceAlt }]}
                     onPress={() => {
                         onClose?.();
                         setTimeout(() => item.onPress?.(), 120);
@@ -56,7 +60,7 @@ export function SheetList({ items, onClose }: { items: SheetItem[]; onClose?: ()
                         {item.icon ?? <Text style={styles.iconFallback}>•</Text>}
                     </View>
                     <View style={{ flex: 1 }}>
-                        <Text style={[styles.rowLabel, item.danger && { color: colors.danger }]}>{item.label}</Text>
+                        <Text style={[styles.rowLabel, item.danger && { color: c.danger }]}>{item.label}</Text>
                         {item.subtitle ? <Text style={styles.rowSub}>{item.subtitle}</Text> : null}
                     </View>
                 </Pressable>
@@ -75,6 +79,8 @@ export function NodeTypeSheet({
     onClose: () => void;
     onPick: (kind: "video" | "image" | "audio" | "text" | "compose" | "upload") => void;
 }) {
+    const styles = useStyles();
+    const c = useColors();
     const kinds: { key: "video" | "image" | "audio" | "text" | "compose" | "upload"; label: string; glyph: string }[] = [
         { key: "video", label: "视频", glyph: "▶" },
         { key: "image", label: "图片", glyph: "◨" },
@@ -89,7 +95,7 @@ export function NodeTypeSheet({
                 {kinds.map((k) => (
                     <Pressable
                         key={k.key}
-                        style={({ pressed }) => [styles.addRow, pressed && { backgroundColor: colors.surfaceAlt }]}
+                        style={({ pressed }) => [styles.addRow, pressed && { backgroundColor: c.surfaceAlt }]}
                         onPress={() => {
                             onClose();
                             setTimeout(() => onPick(k.key), 120);
@@ -102,7 +108,7 @@ export function NodeTypeSheet({
                     </Pressable>
                 ))}
                 <Pressable style={styles.closeRow} onPress={onClose}>
-                    <View style={[styles.addIcon, { backgroundColor: colors.surfaceAlt }]}>
+                    <View style={[styles.addIcon, { backgroundColor: c.surfaceAlt }]}>
                         <Text style={styles.addGlyph}>×</Text>
                     </View>
                 </Pressable>
@@ -111,45 +117,45 @@ export function NodeTypeSheet({
     );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((c) => ({
     backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.55)", justifyContent: "flex-end" },
     sheet: {
-        backgroundColor: colors.surface,
+        backgroundColor: c.surface,
         borderTopLeftRadius: radius.xl,
         borderTopRightRadius: radius.xl,
         paddingTop: 8,
         paddingHorizontal: 12,
         borderTopWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.border,
+        borderColor: c.border,
     },
-    handle: { alignSelf: "center", width: 40, height: 4, borderRadius: 2, backgroundColor: colors.border, marginBottom: 8 },
-    title: { color: colors.textDim, fontSize: 12, textAlign: "center", marginBottom: 10 },
+    handle: { alignSelf: "center", width: 40, height: 4, borderRadius: 2, backgroundColor: c.border, marginBottom: 8 },
+    title: { color: c.textDim, fontSize: 12, textAlign: "center", marginBottom: 10 },
     row: { flexDirection: "row", alignItems: "center", gap: 14, paddingVertical: 12, paddingHorizontal: 10, borderRadius: radius.md },
     iconBox: {
         width: 38,
         height: 38,
         borderRadius: 12,
-        backgroundColor: colors.surfaceAlt,
+        backgroundColor: c.surfaceAlt,
         alignItems: "center",
         justifyContent: "center",
         borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.border,
+        borderColor: c.border,
     },
-    iconFallback: { color: colors.text, fontSize: 16 },
-    rowLabel: { color: colors.text, fontSize: 16, fontWeight: "600" },
-    rowSub: { color: colors.textFaint, fontSize: 11, marginTop: 2 },
+    iconFallback: { color: c.text, fontSize: 16 },
+    rowLabel: { color: c.text, fontSize: 16, fontWeight: "600" },
+    rowSub: { color: c.textFaint, fontSize: 11, marginTop: 2 },
     addRow: { flexDirection: "row", alignItems: "center", gap: 14, paddingVertical: 12, paddingHorizontal: 10, borderRadius: radius.md },
     addIcon: {
         width: 40,
         height: 40,
         borderRadius: 20,
-        backgroundColor: colors.surfaceAlt,
+        backgroundColor: c.surfaceAlt,
         alignItems: "center",
         justifyContent: "center",
         borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.border,
+        borderColor: c.border,
     },
-    addGlyph: { color: colors.text, fontSize: 17 },
-    addLabel: { color: colors.text, fontSize: 16 },
+    addGlyph: { color: c.text, fontSize: 17 },
+    addLabel: { color: c.text, fontSize: 16 },
     closeRow: { paddingVertical: 14, paddingHorizontal: 10 },
-});
+}));

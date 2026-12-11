@@ -16,9 +16,11 @@ import {
 
 import { apiRequest, login } from "../lib/api";
 import { DEFAULT_FIT_BASE_URL, useAppStore } from "../lib/store";
-import { colors, radius } from "../lib/theme";
+import { radius, makeStyles, useColors, gap, font } from "../lib/theme";
 
 export default function SettingsScreen() {
+    const styles = useStyles();
+    const c = useColors();
     const router = useRouter();
     const {
         serverUrl,
@@ -26,9 +28,13 @@ export default function SettingsScreen() {
         fitKey,
         token,
         user,
+        theme,
+        hapticsEnabled,
         setServerUrl,
         setFit,
         setSession,
+        setTheme,
+        setHaptics,
         logout,
     } = useAppStore();
 
@@ -94,7 +100,7 @@ export default function SettingsScreen() {
 
     return (
         <KeyboardAvoidingView
-            style={{ flex: 1, backgroundColor: colors.bg }}
+            style={{ flex: 1, backgroundColor: c.bg }}
             behavior={Platform.OS === "ios" ? "padding" : undefined}
         >
             <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
@@ -108,7 +114,7 @@ export default function SettingsScreen() {
                         autoCorrect={false}
                         keyboardType="url"
                         placeholder="http://172.16.0.46:3000"
-                        placeholderTextColor={colors.textFaint}
+                        placeholderTextColor={c.textFaint}
                     />
                     <Text style={styles.hint}>
                         电脑上跑的后端与前端地址。局域网填内网 IP，外网填隧道或服务器域名。
@@ -116,7 +122,7 @@ export default function SettingsScreen() {
                     <View style={styles.row}>
                         <Pressable style={styles.ghostBtn} onPress={() => void probe()} disabled={busy !== null}>
                             {busy === "probe" ? (
-                                <ActivityIndicator color={colors.text} size="small" />
+                                <ActivityIndicator color={c.text} size="small" />
                             ) : (
                                 <Text style={styles.ghostBtnText}>测试连接</Text>
                             )}
@@ -129,8 +135,8 @@ export default function SettingsScreen() {
                             <Switch
                                 value={remember}
                                 onValueChange={setRemember}
-                                trackColor={{ true: colors.accent, false: colors.border }}
-                                thumbColor={colors.text}
+                                trackColor={{ true: c.accent, false: c.border }}
+                                thumbColor={c.text}
                                 style={{ transform: [{ scale: 0.75 }] }}
                             />
                         </Pressable>
@@ -152,7 +158,7 @@ export default function SettingsScreen() {
                                     Alert.alert("已退出登录", "本机登录态已清除。");
                                 }}
                             >
-                                <Text style={[styles.ghostBtnText, { color: colors.danger }]}>退出登录</Text>
+                                <Text style={[styles.ghostBtnText, { color: c.danger }]}>退出登录</Text>
                             </Pressable>
                         </View>
                     ) : (
@@ -164,7 +170,7 @@ export default function SettingsScreen() {
                                 autoCapitalize="none"
                                 autoCorrect={false}
                                 placeholder="用户名"
-                                placeholderTextColor={colors.textFaint}
+                                placeholderTextColor={c.textFaint}
                             />
                             <TextInput
                                 style={styles.input}
@@ -172,7 +178,7 @@ export default function SettingsScreen() {
                                 onChangeText={setPassword}
                                 secureTextEntry
                                 placeholder="密码"
-                                placeholderTextColor={colors.textFaint}
+                                placeholderTextColor={c.textFaint}
                             />
                             <Pressable
                                 style={[styles.primaryBtn, busy === "login" && styles.btnDisabled]}
@@ -180,7 +186,7 @@ export default function SettingsScreen() {
                                 disabled={busy !== null}
                             >
                                 {busy === "login" ? (
-                                    <ActivityIndicator color={colors.accentText} />
+                                    <ActivityIndicator color={c.accentText} />
                                 ) : (
                                     <Text style={styles.primaryBtnText}>登录</Text>
                                 )}
@@ -202,7 +208,7 @@ export default function SettingsScreen() {
                         autoCorrect={false}
                         keyboardType="url"
                         placeholder="https://gougouapi.com"
-                        placeholderTextColor={colors.textFaint}
+                        placeholderTextColor={c.textFaint}
                     />
                     <TextInput
                         style={[styles.input, { marginTop: 10 }]}
@@ -212,7 +218,7 @@ export default function SettingsScreen() {
                         autoCorrect={false}
                         secureTextEntry
                         placeholder="令牌（sk-…）"
-                        placeholderTextColor={colors.textFaint}
+                        placeholderTextColor={c.textFaint}
                     />
                     <Text style={styles.hint}>
                         令牌只存在这台手机上，出图请求由手机直接发往 GouGouAPI，画布服务器不经手。
@@ -221,11 +227,42 @@ export default function SettingsScreen() {
 
                 <Pressable style={styles.saveBtn} onPress={save} disabled={busy !== null}>
                     {busy === "save" ? (
-                        <ActivityIndicator color={colors.accentText} />
+                        <ActivityIndicator color={c.accentText} />
                     ) : (
                         <Text style={styles.primaryBtnText}>保存设置</Text>
                     )}
                 </Pressable>
+
+                <Text style={styles.sectionTitle}>外观与手感</Text>
+                <View style={styles.section}>
+                    <View style={styles.row}>
+                        <Text style={styles.ghostBtnText}>深浅色</Text>
+                        <View style={{ flexDirection: "row", gap: gap.sm }}>
+                            <Pressable
+                                onPress={() => setTheme("dark")}
+                                style={[styles.ghostBtn, theme === "dark" && { borderColor: c.accent, backgroundColor: c.accentSoft }]}
+                            >
+                                <Text style={styles.ghostBtnText}>深色</Text>
+                            </Pressable>
+                            <Pressable
+                                onPress={() => setTheme("light")}
+                                style={[styles.ghostBtn, theme === "light" && { borderColor: c.accent, backgroundColor: c.accentSoft }]}
+                            >
+                                <Text style={styles.ghostBtnText}>浅色</Text>
+                            </Pressable>
+                        </View>
+                    </View>
+                    <View style={styles.row}>
+                        <Text style={styles.ghostBtnText}>长按与操作震动</Text>
+                        <Switch
+                            value={hapticsEnabled}
+                            onValueChange={setHaptics}
+                            trackColor={{ true: c.accent, false: c.border }}
+                            thumbColor={c.text}
+                        />
+                    </View>
+                    <Text style={styles.hint}>浅色主题会作用到画布与所有列表页，设置会记住。</Text>
+                </View>
 
                 <Pressable style={styles.linkBtn} onPress={() => router.push("/image")}>
                     <Text style={styles.linkBtnText}>去生图工作台 →</Text>
@@ -239,10 +276,10 @@ export default function SettingsScreen() {
     );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((c) => ({
     content: { padding: 16, paddingBottom: 48, gap: 8 },
     sectionTitle: {
-        color: colors.textDim,
+        color: c.textDim,
         fontSize: 12,
         fontWeight: "600",
         marginTop: 12,
@@ -250,24 +287,24 @@ const styles = StyleSheet.create({
         letterSpacing: 0.4,
     },
     section: {
-        backgroundColor: colors.surface,
+        backgroundColor: c.surface,
         borderRadius: radius.lg,
         borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.border,
+        borderColor: c.border,
         padding: 14,
         gap: 10,
     },
     input: {
-        backgroundColor: colors.bg,
+        backgroundColor: c.bg,
         borderRadius: radius.md,
         borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.border,
-        color: colors.text,
+        borderColor: c.border,
+        color: c.text,
         fontSize: 15,
         paddingHorizontal: 12,
         paddingVertical: 12,
     },
-    hint: { color: colors.textFaint, fontSize: 12, lineHeight: 18 },
+    hint: { color: c.textFaint, fontSize: 12, lineHeight: 18 },
     row: { flexDirection: "row", gap: 10, alignItems: "center" },
     ghostBtn: {
         flexDirection: "row",
@@ -277,28 +314,28 @@ const styles = StyleSheet.create({
         paddingVertical: 9,
         borderRadius: radius.md,
         borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.border,
-        backgroundColor: colors.surfaceAlt,
+        borderColor: c.border,
+        backgroundColor: c.surfaceAlt,
     },
-    ghostBtnText: { color: colors.text, fontSize: 13, fontWeight: "600" },
+    ghostBtnText: { color: c.text, fontSize: 13, fontWeight: "600" },
     primaryBtn: {
-        backgroundColor: colors.accent,
+        backgroundColor: c.accent,
         borderRadius: radius.md,
         paddingVertical: 13,
         alignItems: "center",
     },
     btnDisabled: { opacity: 0.6 },
-    primaryBtnText: { color: colors.accentText, fontSize: 15, fontWeight: "700" },
+    primaryBtnText: { color: c.accentText, fontSize: 15, fontWeight: "700" },
     saveBtn: {
         marginTop: 18,
-        backgroundColor: colors.accent,
+        backgroundColor: c.accent,
         borderRadius: radius.md,
         paddingVertical: 14,
         alignItems: "center",
     },
     linkBtn: { marginTop: 12, alignItems: "center", paddingVertical: 10 },
-    linkBtnText: { color: colors.accent, fontSize: 14, fontWeight: "600" },
-    probe: { color: colors.success, fontSize: 12 },
-    loggedIn: { color: colors.text, fontSize: 15, fontWeight: "600" },
-    footer: { color: colors.textFaint, fontSize: 11, textAlign: "center", marginTop: 26, lineHeight: 17 },
-});
+    linkBtnText: { color: c.accent, fontSize: 14, fontWeight: "600" },
+    probe: { color: c.success, fontSize: 12 },
+    loggedIn: { color: c.text, fontSize: 15, fontWeight: "600" },
+    footer: { color: c.textFaint, fontSize: 11, textAlign: "center", marginTop: 26, lineHeight: 17 },
+}));

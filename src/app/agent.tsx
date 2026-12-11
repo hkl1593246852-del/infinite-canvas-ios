@@ -26,7 +26,7 @@ import {
     type ChatMessage,
 } from "../lib/api-extra";
 import { useAppStore } from "../lib/store";
-import { colors, radius } from "../lib/theme";
+import { radius, makeStyles, useColors, gap, font } from "../lib/theme";
 import { Button, Chip, Field, Input, Section } from "../lib/ui";
 
 type Msg = { id: string; role: "user" | "assistant"; text: string; images?: string[]; busy?: boolean };
@@ -46,6 +46,8 @@ function extractPrompts(text: string): string[] {
 }
 
 export default function AgentScreen() {
+    const styles = useStyles();
+    const c = useColors();
     const serverUrl = useAppStore((s) => s.serverUrl);
     const fitBaseUrl = useAppStore((s) => s.fitBaseUrl);
     const fitKey = useAppStore((s) => s.fitKey);
@@ -170,7 +172,7 @@ export default function AgentScreen() {
     }, []);
 
     return (
-        <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+        <KeyboardAvoidingView style={{ flex: 1, backgroundColor: c.bg }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ maxHeight: 44 }} contentContainerStyle={styles.modelRow}>
                 {textModels.map((m) => (
                     <Chip key={m} label={m} active={textModel === m} onPress={() => setTextModel(m)} />
@@ -211,7 +213,7 @@ export default function AgentScreen() {
                         <View style={[styles.bubble, item.role === "user" ? styles.bubbleUser : styles.bubbleBot]}>
                             {item.busy ? (
                                 <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                                    <ActivityIndicator color={colors.accent} size="small" />
+                                    <ActivityIndicator color={c.accent} size="small" />
                                     <Text style={styles.bubbleText}>思考中…</Text>
                                 </View>
                             ) : (
@@ -265,22 +267,22 @@ export default function AgentScreen() {
     );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((c) => ({
     modelRow: { paddingHorizontal: 12, paddingTop: 10, paddingBottom: 6, gap: 8 },
     skillRow: { paddingHorizontal: 12, paddingBottom: 8, gap: 8 },
     bubble: { borderRadius: radius.lg, padding: 12, gap: 4, maxWidth: "92%" },
-    bubbleUser: { alignSelf: "flex-end", backgroundColor: colors.accentSoft, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.accent },
-    bubbleBot: { alignSelf: "flex-start", backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
-    bubbleText: { color: colors.text, fontSize: 14, lineHeight: 21 },
-    emptyTitle: { color: colors.text, fontSize: 17, fontWeight: "700", textAlign: "center" },
-    emptyText: { color: colors.textDim, fontSize: 12, lineHeight: 19, textAlign: "center", paddingHorizontal: 24 },
+    bubbleUser: { alignSelf: "flex-end", backgroundColor: c.accentSoft, borderWidth: StyleSheet.hairlineWidth, borderColor: c.accent },
+    bubbleBot: { alignSelf: "flex-start", backgroundColor: c.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border },
+    bubbleText: { color: c.text, fontSize: 14, lineHeight: 21 },
+    emptyTitle: { color: c.text, fontSize: 17, fontWeight: "700", textAlign: "center" },
+    emptyText: { color: c.textDim, fontSize: 12, lineHeight: 19, textAlign: "center", paddingHorizontal: 24 },
     inputBar: {
         flexDirection: "row",
         gap: 8,
         alignItems: "flex-end",
         padding: 12,
         borderTopWidth: StyleSheet.hairlineWidth,
-        borderTopColor: colors.borderSoft,
-        backgroundColor: colors.bg,
+        borderTopColor: c.borderSoft,
+        backgroundColor: c.bg,
     },
-});
+}));

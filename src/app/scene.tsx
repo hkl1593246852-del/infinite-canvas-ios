@@ -6,7 +6,7 @@ import { Alert, Image, PanResponder, Pressable, ScrollView, StyleSheet, Text, Vi
 
 import { generateImages } from "../lib/api";
 import { useAppStore } from "../lib/store";
-import { colors, radius } from "../lib/theme";
+import { radius, makeStyles, useColors, gap, font } from "../lib/theme";
 import { Button, Chip, Field, Input, Section } from "../lib/ui";
 
 const VERT = `
@@ -41,6 +41,8 @@ void main() {
 type Cam = { yaw: number; pitch: number; fov: number };
 
 function PanoramaViewer({ url, camRef }: { url: string; camRef: React.MutableRefObject<Cam> }) {
+    const styles = useStyles();
+    const c = useColors();
     const [ready, setReady] = useState(false);
 
     const onContextCreate = useCallback(
@@ -117,6 +119,8 @@ function PanoramaViewer({ url, camRef }: { url: string; camRef: React.MutableRef
 }
 
 export default function SceneScreen() {
+    const styles = useStyles();
+    const c = useColors();
     const fitBaseUrl = useAppStore((s) => s.fitBaseUrl);
     const fitKey = useAppStore((s) => s.fitKey);
 
@@ -194,7 +198,7 @@ export default function SceneScreen() {
     }, [camPrompt, fitBaseUrl, fitKey]);
 
     return (
-        <ScrollView style={{ backgroundColor: colors.bg }} contentContainerStyle={{ padding: 14, paddingBottom: 48, gap: 12 }}>
+        <ScrollView style={{ backgroundColor: c.bg }} contentContainerStyle={{ padding: 14, paddingBottom: 48, gap: 12 }}>
             <View style={{ flexDirection: "row", gap: 8 }}>
                 <Chip label="全景查看" active={tab === "pano"} onPress={() => setTab("pano")} />
                 <Chip label="机位与镜头" active={tab === "cam"} onPress={() => setTab("cam")} />
@@ -280,11 +284,11 @@ export default function SceneScreen() {
     );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((c) => ({
     viewer: { width: "100%", aspectRatio: 2, backgroundColor: "#050505" },
     viewerOverlay: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center" },
-    overlayText: { color: colors.textDim, fontSize: 12 },
-    hint: { color: colors.textFaint, fontSize: 11, lineHeight: 17 },
-    promptBox: { backgroundColor: colors.bg, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, padding: 12 },
-    promptText: { color: colors.textDim, fontSize: 12, lineHeight: 18 },
-});
+    overlayText: { color: c.textDim, fontSize: 12 },
+    hint: { color: c.textFaint, fontSize: 11, lineHeight: 17 },
+    promptBox: { backgroundColor: c.bg, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border, padding: 12 },
+    promptText: { color: c.textDim, fontSize: 12, lineHeight: 18 },
+}));

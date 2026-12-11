@@ -3,7 +3,7 @@ import { FlatList, Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextIn
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { NODE_LABEL, type CanvasNodeData } from "../../lib/types";
-import { colors, radius } from "../../lib/theme";
+import { radius, makeStyles, useColors, gap, font } from "../../lib/theme";
 
 function thumb(node: CanvasNodeData, resolve: (n: CanvasNodeData) => string | null) {
     return resolve(node);
@@ -39,6 +39,8 @@ export function NodeListDrawer({
     onLocate: (nodeId: string) => void;
     resolveImage: (node: CanvasNodeData) => string | null;
 }) {
+    const styles = useStyles();
+    const c = useColors();
     const insets = useSafeAreaInsets();
     const [keyword, setKeyword] = useState("");
 
@@ -67,7 +69,7 @@ export function NodeListDrawer({
                         value={keyword}
                         onChangeText={setKeyword}
                         placeholder="搜索节点"
-                        placeholderTextColor={colors.textFaint}
+                        placeholderTextColor={c.textFaint}
                         style={styles.searchInput}
                     />
                 </View>
@@ -82,7 +84,7 @@ export function NodeListDrawer({
                         const uri = thumb(item, resolveImage);
                         return (
                             <Pressable
-                                style={({ pressed }) => [styles.nodeRow, pressed && { backgroundColor: colors.surfaceAlt }]}
+                                style={({ pressed }) => [styles.nodeRow, pressed && { backgroundColor: c.surfaceAlt }]}
                                 onPress={() => {
                                     onLocate(item.id);
                                     onClose();
@@ -106,7 +108,7 @@ export function NodeListDrawer({
                         );
                     }}
                     ListEmptyComponent={
-                        <Text style={{ color: colors.textFaint, fontSize: 12, padding: 16 }}>没有匹配的节点</Text>
+                        <Text style={{ color: c.textFaint, fontSize: 12, padding: 16 }}>没有匹配的节点</Text>
                     }
                 />
             </View>
@@ -148,6 +150,8 @@ export function PromptSheet({
     polishing: boolean;
     notify: (msg: string) => void;
 }) {
+    const styles = useStyles();
+    const c = useColors();
     const insets = useSafeAreaInsets();
     const [ratio, setRatio] = useState("自动");
     const [duration, setDuration] = useState("5s");
@@ -185,7 +189,7 @@ export function PromptSheet({
                     value={prompt}
                     onChangeText={onPromptChange}
                     placeholder="描述你要的画面或镜头，可以用 @图片1 引用上面的参考图"
-                    placeholderTextColor={colors.textFaint}
+                    placeholderTextColor={c.textFaint}
                     multiline
                     style={styles.promptInput}
                 />
@@ -228,70 +232,70 @@ export function PromptSheet({
     );
 }
 
-const styles = StyleSheet.create({
-    drawer: { flex: 1, backgroundColor: colors.bg, paddingHorizontal: 14 },
+const useStyles = makeStyles((c) => ({
+    drawer: { flex: 1, backgroundColor: c.bg, paddingHorizontal: 14 },
     drawerHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingBottom: 12 },
-    drawerTitle: { color: colors.text, fontSize: 17, fontWeight: "700" },
+    drawerTitle: { color: c.text, fontSize: 17, fontWeight: "700" },
     roundBtn: {
         width: 36,
         height: 36,
         borderRadius: 18,
-        backgroundColor: colors.surfaceAlt,
+        backgroundColor: c.surfaceAlt,
         alignItems: "center",
         justifyContent: "center",
         borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.border,
+        borderColor: c.border,
     },
-    roundBtnText: { color: colors.text, fontSize: 18 },
+    roundBtnText: { color: c.text, fontSize: 18 },
     searchBox: {
         flexDirection: "row",
         alignItems: "center",
         gap: 8,
-        backgroundColor: colors.surface,
+        backgroundColor: c.surface,
         borderRadius: radius.md,
         borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.border,
+        borderColor: c.border,
         paddingHorizontal: 12,
         paddingVertical: 9,
     },
-    searchIcon: { color: colors.textFaint, fontSize: 14 },
-    searchInput: { flex: 1, color: colors.text, fontSize: 14, padding: 0 },
-    groupLabel: { color: colors.textFaint, fontSize: 12, paddingVertical: 12 },
+    searchIcon: { color: c.textFaint, fontSize: 14 },
+    searchInput: { flex: 1, color: c.text, fontSize: 14, padding: 0 },
+    groupLabel: { color: c.textFaint, fontSize: 12, paddingVertical: 12 },
     nodeRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 10, borderRadius: radius.md, paddingHorizontal: 6 },
-    nodeThumb: { width: 54, height: 40, borderRadius: 8, backgroundColor: colors.surfaceAlt },
+    nodeThumb: { width: 54, height: 40, borderRadius: 8, backgroundColor: c.surfaceAlt },
     nodeThumbEmpty: { alignItems: "center", justifyContent: "center" },
-    nodeThumbText: { color: colors.textDim, fontSize: 14 },
-    nodeTitle: { color: colors.text, fontSize: 14, fontWeight: "600" },
-    nodeMeta: { color: colors.textFaint, fontSize: 11, marginTop: 2 },
-    locate: { color: colors.textDim, fontSize: 16 },
-    promptRoot: { flex: 1, backgroundColor: colors.bg, justifyContent: "space-between" },
+    nodeThumbText: { color: c.textDim, fontSize: 14 },
+    nodeTitle: { color: c.text, fontSize: 14, fontWeight: "600" },
+    nodeMeta: { color: c.textFaint, fontSize: 11, marginTop: 2 },
+    locate: { color: c.textDim, fontSize: 16 },
+    promptRoot: { flex: 1, backgroundColor: c.bg, justifyContent: "space-between" },
     promptHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 14 },
     polishBtn: {
-        backgroundColor: colors.surface,
+        backgroundColor: c.surface,
         borderRadius: 999,
         paddingHorizontal: 14,
         paddingVertical: 8,
         borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.border,
+        borderColor: c.border,
     },
-    polishText: { color: colors.text, fontSize: 13, fontWeight: "600" },
+    polishText: { color: c.text, fontSize: 13, fontWeight: "600" },
     refRow: { paddingHorizontal: 14, paddingVertical: 12, gap: 10, alignItems: "center" },
     refAdd: {
         width: 64,
         height: 64,
         borderRadius: radius.md,
         borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.border,
-        backgroundColor: colors.surface,
+        borderColor: c.border,
+        backgroundColor: c.surface,
         alignItems: "center",
         justifyContent: "center",
         gap: 2,
     },
-    refAddText: { color: colors.textDim, fontSize: 18 },
-    refAddLabel: { color: colors.textFaint, fontSize: 9 },
-    refItem: { width: 64, height: 64, borderRadius: radius.md, overflow: "hidden", backgroundColor: colors.surfaceAlt },
+    refAddText: { color: c.textDim, fontSize: 18 },
+    refAddLabel: { color: c.textFaint, fontSize: 9 },
+    refItem: { width: 64, height: 64, borderRadius: radius.md, overflow: "hidden", backgroundColor: c.surfaceAlt },
     refImg: { width: "100%", height: "100%" },
-    refImgEmpty: { backgroundColor: colors.surface },
+    refImgEmpty: { backgroundColor: c.surface },
     refBadge: {
         position: "absolute",
         left: 3,
@@ -301,40 +305,40 @@ const styles = StyleSheet.create({
         paddingHorizontal: 4,
         paddingVertical: 1,
     },
-    refBadgeText: { color: colors.text, fontSize: 9 },
+    refBadgeText: { color: c.text, fontSize: 9 },
     promptInput: {
         flex: 1,
         marginHorizontal: 14,
-        color: colors.text,
+        color: c.text,
         fontSize: 15,
         lineHeight: 22,
         textAlignVertical: "top",
         padding: 12,
-        backgroundColor: colors.surface,
+        backgroundColor: c.surface,
         borderRadius: radius.lg,
         borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.border,
+        borderColor: c.border,
     },
     optRow: { paddingHorizontal: 12, paddingVertical: 10, gap: 8, alignItems: "center" },
     opt: {
-        backgroundColor: colors.surface,
+        backgroundColor: c.surface,
         borderRadius: 999,
         paddingHorizontal: 12,
         paddingVertical: 8,
         borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.border,
+        borderColor: c.border,
         maxWidth: 140,
     },
-    optText: { color: colors.text, fontSize: 12, fontWeight: "600" },
+    optText: { color: c.text, fontSize: 12, fontWeight: "600" },
     sendBtn: {
         width: 40,
         height: 40,
         borderRadius: 20,
-        backgroundColor: colors.accent,
+        backgroundColor: c.accent,
         alignItems: "center",
         justifyContent: "center",
     },
-    sendText: { color: colors.accentText, fontSize: 17, fontWeight: "800" },
-    voiceBar: { marginHorizontal: 14, paddingVertical: 10, alignItems: "center", backgroundColor: colors.surface, borderRadius: 999 },
-    voiceText: { color: colors.textDim, fontSize: 12 },
-});
+    sendText: { color: c.accentText, fontSize: 17, fontWeight: "800" },
+    voiceBar: { marginHorizontal: 14, paddingVertical: 10, alignItems: "center", backgroundColor: c.surface, borderRadius: 999 },
+    voiceText: { color: c.textDim, fontSize: 12 },
+}));

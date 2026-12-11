@@ -17,13 +17,15 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { generateImages, type ImageGenItem } from "../lib/api";
 import { useAppStore } from "../lib/store";
-import { colors, radius } from "../lib/theme";
+import { radius, makeStyles, useColors, gap, font } from "../lib/theme";
 
 const SIZES = ["1024x1024", "1024x1536", "1536x1024"] as const;
 const COUNTS = [1, 2, 4] as const;
 const MODELS = ["gpt-image-1", "gpt-image-2"] as const;
 
 export default function ImageScreen() {
+    const styles = useStyles();
+    const c = useColors();
     const router = useRouter();
     const insets = useSafeAreaInsets();
     const { width } = useWindowDimensions();
@@ -72,7 +74,7 @@ export default function ImageScreen() {
 
     return (
         <KeyboardAvoidingView
-            style={{ flex: 1, backgroundColor: colors.bg }}
+            style={{ flex: 1, backgroundColor: c.bg }}
             behavior={Platform.OS === "ios" ? "padding" : undefined}
         >
             <FlatList
@@ -91,7 +93,7 @@ export default function ImageScreen() {
                                 onChangeText={setPrompt}
                                 multiline
                                 placeholder="描述画面：主体、风格、构图、光线和用途"
-                                placeholderTextColor={colors.textFaint}
+                                placeholderTextColor={c.textFaint}
                             />
 
                             <Text style={styles.label}>模型</Text>
@@ -141,7 +143,7 @@ export default function ImageScreen() {
                                 disabled={busy}
                             >
                                 {busy ? (
-                                    <ActivityIndicator color={colors.accentText} />
+                                    <ActivityIndicator color={c.accentText} />
                                 ) : (
                                     <Text style={styles.primaryBtnText}>开始生成</Text>
                                 )}
@@ -175,7 +177,7 @@ export default function ImageScreen() {
                     <View style={{ width: cardSize }}>
                         <Image
                             source={{ uri: item.b64_json ? `data:image/png;base64,${item.b64_json}` : item.url }}
-                            style={{ width: cardSize, height: cardSize, borderRadius: radius.md, backgroundColor: colors.surfaceAlt }}
+                            style={{ width: cardSize, height: cardSize, borderRadius: radius.md, backgroundColor: c.surfaceAlt }}
                             resizeMode="cover"
                         />
                     </View>
@@ -186,22 +188,22 @@ export default function ImageScreen() {
     );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((c) => ({
     card: {
-        backgroundColor: colors.surface,
+        backgroundColor: c.surface,
         borderRadius: radius.lg,
         borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.border,
+        borderColor: c.border,
         padding: 14,
         gap: 8,
     },
-    label: { color: colors.textDim, fontSize: 12, fontWeight: "600", marginTop: 4 },
+    label: { color: c.textDim, fontSize: 12, fontWeight: "600", marginTop: 4 },
     input: {
-        backgroundColor: colors.bg,
+        backgroundColor: c.bg,
         borderRadius: radius.md,
         borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.border,
-        color: colors.text,
+        borderColor: c.border,
+        color: c.text,
         fontSize: 15,
         paddingHorizontal: 12,
         paddingVertical: 11,
@@ -213,27 +215,27 @@ const styles = StyleSheet.create({
         paddingVertical: 7,
         borderRadius: radius.sm,
         borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.border,
-        backgroundColor: colors.surfaceAlt,
+        borderColor: c.border,
+        backgroundColor: c.surfaceAlt,
     },
-    chipActive: { backgroundColor: colors.accentSoft, borderColor: colors.accent },
-    chipText: { color: colors.textDim, fontSize: 12 },
-    chipTextActive: { color: colors.accent, fontWeight: "700" },
+    chipActive: { backgroundColor: c.accentSoft, borderColor: c.accent },
+    chipText: { color: c.textDim, fontSize: 12 },
+    chipTextActive: { color: c.accent, fontWeight: "700" },
     primaryBtn: {
         marginTop: 10,
-        backgroundColor: colors.accent,
+        backgroundColor: c.accent,
         borderRadius: radius.md,
         paddingVertical: 13,
         alignItems: "center",
     },
     btnDisabled: { opacity: 0.6 },
-    primaryBtnText: { color: colors.accentText, fontSize: 15, fontWeight: "700" },
-    error: { color: colors.danger, fontSize: 12, lineHeight: 18 },
-    hint: { color: colors.textFaint, fontSize: 11 },
+    primaryBtnText: { color: c.accentText, fontSize: 15, fontWeight: "700" },
+    error: { color: c.danger, fontSize: 12, lineHeight: 18 },
+    hint: { color: c.textFaint, fontSize: 11 },
     linkRow: { paddingVertical: 6 },
-    link: { color: colors.accent, fontSize: 13, fontWeight: "600" },
-    sectionTitle: { color: colors.textDim, fontSize: 12, fontWeight: "600", marginTop: 4 },
+    link: { color: c.accent, fontSize: 13, fontWeight: "600" },
+    sectionTitle: { color: c.textDim, fontSize: 12, fontWeight: "600", marginTop: 4 },
     emptyWrap: { alignItems: "center", paddingVertical: 36, gap: 8 },
-    emptyTitle: { color: colors.text, fontSize: 16, fontWeight: "600" },
-    emptyText: { color: colors.textDim, fontSize: 12, lineHeight: 19, textAlign: "center", maxWidth: 300 },
-});
+    emptyTitle: { color: c.text, fontSize: 16, fontWeight: "600" },
+    emptyText: { color: c.textDim, fontSize: 12, lineHeight: 19, textAlign: "center", maxWidth: 300 },
+}));

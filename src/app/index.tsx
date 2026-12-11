@@ -16,7 +16,7 @@ import { useLayoutEffect } from "react";
 import { fetchCurrentUser, listCanvasProjects, saveCanvasProject } from "../lib/api";
 import { createEmptyProject, nextCanvasTitle } from "../lib/factory";
 import { useAppStore } from "../lib/store";
-import { colors, radius } from "../lib/theme";
+import { radius, makeStyles, useColors, gap, font } from "../lib/theme";
 import type { CanvasProject } from "../lib/types";
 
 function formatTime(iso: string) {
@@ -27,6 +27,8 @@ function formatTime(iso: string) {
 }
 
 export default function ProjectListScreen() {
+    const styles = useStyles();
+    const c = useColors();
     const router = useRouter();
     const navigation = useNavigation();
     const insets = useSafeAreaInsets();
@@ -34,6 +36,8 @@ export default function ProjectListScreen() {
     const token = useAppStore((s) => s.token);
     const user = useAppStore((s) => s.user);
     const setUser = useAppStore((s) => s.setUser);
+    const theme = useAppStore((s) => s.theme);
+    const toggleTheme = useAppStore((s) => s.toggleTheme);
 
     const [projects, setProjects] = useState<CanvasProject[]>([]);
     const [loading, setLoading] = useState(false);
@@ -101,13 +105,16 @@ export default function ProjectListScreen() {
 
     const tools = useMemo(
         () => [
-            { label: "批量生图", route: "/studio" },
-            { label: "视频创作台", route: "/video" },
-            { label: "Agent", route: "/agent" },
-            { label: "提示词/素材", route: "/library" },
-            { label: "全景/机位", route: "/scene" },
+            { key: "studio", label: "批量生图", onPress: () => router.push("/studio") },
+            { key: "video", label: "视频创作台", onPress: () => router.push("/video") },
+            { key: "agent", label: "Agent", onPress: () => router.push("/agent") },
+            { key: "library", label: "提示词/素材", onPress: () => router.push("/library") },
+            { key: "scene", label: "全景/机位", onPress: () => router.push("/scene") },
+            { key: "image", label: "生图工作台", onPress: () => router.push("/image") },
+            { key: "theme", label: theme === "dark" ? "切换浅色" : "切换深色", onPress: () => toggleTheme() },
+            { key: "settings", label: "设置", onPress: () => router.push("/settings") },
         ],
-        [],
+        [router, theme, toggleTheme],
     );
 
     useEffect(() => {
@@ -154,13 +161,13 @@ export default function ProjectListScreen() {
                     <RefreshControl
                         refreshing={refreshing}
                         onRefresh={() => void load(true)}
-                        tintColor={colors.textDim}
+                        tintColor={c.textDim}
                     />
                 }
                 ListEmptyComponent={
                     loading ? (
                         <View style={styles.center}>
-                            <ActivityIndicator color={colors.accent} />
+                            <ActivityIndicator color={c.accent} />
                             <Text style={styles.emptyText}>正在加载画布…</Text>
                         </View>
                     ) : (
@@ -201,7 +208,7 @@ export default function ProjectListScreen() {
                         <Text style={styles.toolsTitle}>创作工具</Text>
                         <View style={styles.toolsGrid}>
                             {tools.map((t) => (
-                                <Pressable key={t.route} style={styles.toolCard} onPress={() => router.push(t.route as never)}>
+                                <Pressable key={t.key} style={styles.toolCard} onPress={t.onPress}>
                                     <Text style={styles.toolLabel}>{t.label}</Text>
                                 </Pressable>
                             ))}
@@ -212,7 +219,7 @@ export default function ProjectListScreen() {
 
             <Pressable style={styles.fab} onPress={() => void create()} disabled={creating}>
                 {creating ? (
-                    <ActivityIndicator color={colors.accentText} size="small" />
+                    <ActivityIndicator color={c.accentText} size="small" />
                 ) : (
                     <Text style={styles.fabText}>＋ 新建画布</Text>
                 )}
@@ -221,8 +228,8 @@ export default function ProjectListScreen() {
     );
 }
 
-const styles = StyleSheet.create({
-    root: { flex: 1, backgroundColor: colors.bg },
+const useStyles = makeStyles((c) => ({
+    root: { flex: 1, backgroundColor: c.bg },
     center: { alignItems: "center", justifyContent: "center", paddingVertical: 48, gap: 10 },
     statusBar: {
         flexDirection: "row",
@@ -231,36 +238,36 @@ const styles = StyleSheet.create({
         paddingHorizontal: 16,
         paddingVertical: 10,
         borderBottomWidth: StyleSheet.hairlineWidth,
-        borderBottomColor: colors.borderSoft,
+        borderBottomColor: c.borderSoft,
     },
-    statusText: { color: colors.text, fontSize: 13, fontWeight: "600", flexShrink: 1 },
-    statusDim: { color: colors.textFaint, fontSize: 12, flexShrink: 1, marginLeft: 12 },
+    statusText: { color: c.text, fontSize: 13, fontWeight: "600", flexShrink: 1 },
+    statusDim: { color: c.textFaint, fontSize: 12, flexShrink: 1, marginLeft: 12 },
     headerActions: { flexDirection: "row", gap: 12, paddingRight: 4 },
     headerBtn: { paddingHorizontal: 3, paddingVertical: 2 },
-    headerBtnText: { color: colors.accent, fontSize: 15, fontWeight: "600" },
+    headerBtnText: { color: c.accent, fontSize: 15, fontWeight: "600" },
     card: {
-        backgroundColor: colors.surface,
+        backgroundColor: c.surface,
         borderRadius: radius.lg,
         borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.border,
+        borderColor: c.border,
         padding: 16,
         gap: 8,
     },
-    cardPressed: { backgroundColor: colors.surfaceAlt, borderColor: colors.accent },
-    cardTitle: { color: colors.text, fontSize: 16, fontWeight: "600" },
+    cardPressed: { backgroundColor: c.surfaceAlt, borderColor: c.accent },
+    cardTitle: { color: c.text, fontSize: 16, fontWeight: "600" },
     cardMetaRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-    cardMeta: { color: colors.textFaint, fontSize: 12 },
-    dot: { width: 3, height: 3, borderRadius: 2, backgroundColor: colors.border },
-    emptyTitle: { color: colors.text, fontSize: 17, fontWeight: "600" },
-    emptyText: { color: colors.textDim, fontSize: 13, lineHeight: 20, textAlign: "center", maxWidth: 300 },
+    cardMeta: { color: c.textFaint, fontSize: 12 },
+    dot: { width: 3, height: 3, borderRadius: 2, backgroundColor: c.border },
+    emptyTitle: { color: c.text, fontSize: 17, fontWeight: "600" },
+    emptyText: { color: c.textDim, fontSize: 13, lineHeight: 20, textAlign: "center", maxWidth: 300 },
     primaryBtn: {
         marginTop: 6,
-        backgroundColor: colors.accent,
+        backgroundColor: c.accent,
         borderRadius: radius.md,
         paddingHorizontal: 22,
         paddingVertical: 11,
     },
-    primaryBtnText: { color: colors.accentText, fontSize: 15, fontWeight: "700" },
+    primaryBtnText: { color: c.accentText, fontSize: 15, fontWeight: "700" },
     errorBar: {
         marginHorizontal: 16,
         marginTop: 12,
@@ -271,32 +278,32 @@ const styles = StyleSheet.create({
         borderColor: "rgba(220,68,70,0.5)",
         gap: 4,
     },
-    errorText: { color: colors.danger, fontSize: 12, lineHeight: 18 },
-    errorRetry: { color: colors.textDim, fontSize: 11 },
+    errorText: { color: c.danger, fontSize: 12, lineHeight: 18 },
+    errorRetry: { color: c.textDim, fontSize: 11 },
     fab: {
         position: "absolute",
         right: 18,
         bottom: 28,
-        backgroundColor: colors.accent,
+        backgroundColor: c.accent,
         borderRadius: 999,
         paddingHorizontal: 20,
         paddingVertical: 13,
         minWidth: 132,
         alignItems: "center",
     },
-    fabText: { color: colors.accentText, fontWeight: "700", fontSize: 15 },
+    fabText: { color: c.accentText, fontWeight: "700", fontSize: 15 },
     tools: { marginTop: 18, gap: 10 },
-    toolsTitle: { color: colors.textDim, fontSize: 12, fontWeight: "600" },
+    toolsTitle: { color: c.textDim, fontSize: 12, fontWeight: "600" },
     toolsGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
     toolCard: {
         flexBasis: "47%",
         flexGrow: 1,
-        backgroundColor: colors.surface,
+        backgroundColor: c.surface,
         borderRadius: radius.md,
         borderWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.border,
+        borderColor: c.border,
         paddingVertical: 16,
         alignItems: "center",
     },
-    toolLabel: { color: colors.text, fontSize: 14, fontWeight: "600" },
-});
+    toolLabel: { color: c.text, fontSize: 14, fontWeight: "600" },
+}));
