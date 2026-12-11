@@ -14,6 +14,7 @@ import {
     View,
 } from "react-native";
 
+import { apiRequest } from "../lib/api";
 import {
     fetchAssets,
     fetchMyAssets,
@@ -23,6 +24,7 @@ import {
     type PromptItem,
 } from "../lib/api-extra";
 import { listCanvasProjects, saveCanvasProject } from "../lib/api";
+import { useHaptics } from "../lib/haptics";
 import { useAppStore } from "../lib/store";
 import { radius, makeStyles, useColors, gap, font } from "../lib/theme";
 import { Button, Chip, Empty, Input, Loading } from "../lib/ui";
@@ -38,6 +40,7 @@ const TABS: { key: Tab; label: string }[] = [
 export default function LibraryScreen() {
     const styles = useStyles();
     const c = useColors();
+    const h = useHaptics();
     const serverUrl = useAppStore((s) => s.serverUrl);
     const token = useAppStore((s) => s.token);
 
@@ -160,6 +163,74 @@ export default function LibraryScreen() {
         },
         [appendToCanvas, serverUrl, token],
     );
+
+    /** 我的素材：整表提交（与网页端同一接口） */
+    const saveMyAssetList = useCallback(
+        async (next: MyAsset[]) => {
+            if (!token) throw new Error("先登录");
+            await apiRequest(serverUrl, "/api/v1/user-data/assets", {
+                method: "POST",
+                body: { data: next },
+                token,
+                timeoutMs: 40000,
+            });
+            setMine(next);
+            h.success();
+        },
+        [h, serverUrl, token],
+    );
+
+    const editMyAsset = useCallback(
+        (asset: MyAsset) => {
+            Alert.prompt?.("编辑标题", asset.title ?? "", (text) => {
+                if (!text?.trim()) return;
+                void saveMyAssetList(mine.map((x) => (x.id === asset.id ? { ...x, title: text.trim() } : x))).catch((e) =>
+                    Alert.alert("保存失败", e instanceof Error ? e.message : "未知错误"),
+                );
+            });
+        },
+        [mine, saveMyAssetList],
+    );
+
+    const deleteMyAsset = useCallback(
+        (asset: MyAsset) => {
+            Alert.alert("删除素材", asset.title ?? "这条素材", [
+                { text: "取消", style: "cancel" },
+                {
+                    text: "删除",
+                    style: "destructive",
+                    onPress: () =>
+                        void saveMyAssetList(mine.filter((x) => x.id !== asset.id)).catch((e) =>
+                            Alert.alert("删除失败", e instanceof Error ? e.message : "未知错误"),
+                        ),
+                },
+            ]);
+        },
+        [mine, saveMyAssetList],
+    );
+
+    const addTextAsset = useCallback(
+        () => {
+            Alert.prompt?.("新建文本素材", "标题", (title) => {
+                if (!title?.trim()) return;
+                const now = new Date().toISOString();
+                const next: MyAsset[] = [
+                    {
+                        id: `asset-${Date.now().toString(36)}`,
+                        title: title.trim(),
+                        type: "text",
+                        content: "",
+                        tags: [],
+                        category: "手动",
+                        createdAt: now,
+                    },
+                    ...mine,
+                ];
+                void saveMyAssetList(next).catch((e) => Alert.alert("保存失败", e instanceof Error ? e.message : "未知错误"));
+            });
+        },
+        [mine, saveMyAssetList],
+    );
     const copy = useCallback(async (text: string, label: string) => {
         await Clipboard.setStringAsync(text);
         Alert.alert("已复制", `${label}已复制到剪贴板。`);
@@ -216,6 +287,13 @@ export default function LibraryScreen() {
                 <Button title="搜" onPress={() => void load()} />
             </View>
 
+            {tab === "mine" ? (
+                <View style={{ flexDirection: "row", gap: gap.sm, paddingHorizontal: 12, paddingBottom: 6 }}>
+                    <Chip label="＋ 新建文本素材" onPress={addTextAsset} />
+                    <Chip label="刷新" onPress={() => void load()} />
+                </View>
+            ) : null}
+
             {cats.length ? (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.catRow}>
                     <Chip label="全部" active={!category} onPress={() => setCategory("")} />
@@ -245,6 +323,15 @@ export default function LibraryScreen() {
                     return (
                         <Pressable
                             style={styles.card}
+                            onLongPress={() => {
+                                if (tab !== "mine") return;
+                                const asset = item as MyAsset;
+                                Alert.alert(asset.title ?? "素材", "", [
+                                    { text: "取消", style: "cancel" },
+                                    { text: "编辑标题", onPress: () => editMyAsset(asset) },
+                                    { text: "删除", style: "destructive", onPress: () => deleteMyAsset(asset) },
+                                ]);
+                            }}
                             onPress={() => {
                                 if (anyItem.prompt) setDetail(item as PromptItem);
                                 else if (text) void copy(text, "内容");

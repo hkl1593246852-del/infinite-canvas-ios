@@ -1688,6 +1688,11 @@ function NodeCard(props: NodeCardProps) {
                     </View>
                 )}
             </Pressable>
+            <View style={styles.cardTitleBar} pointerEvents="none">
+                <Text style={styles.cardTitleText} numberOfLines={1}>
+                    {node.title || NODE_LABEL[node.type]}
+                </Text>
+            </View>
             <View style={[styles.connDot, styles.connDotLeft]} />
             <View style={[styles.connDot, styles.connDotRight]} />
             {node.metadata?.starred ? <Text style={styles.star}>★</Text> : null}
@@ -1783,6 +1788,16 @@ const useStyles = makeStyles((c) => ({
     cardEmpty: { flex: 1, alignItems: "center", justifyContent: "center" },
     cardEmptyText: { fontSize: font.sm },
     star: { position: "absolute", right: 4, top: 2, color: "#fadb14", fontSize: font.xs },
+    cardTitleBar: {
+        position: "absolute",
+        left: 0,
+        right: 0,
+        bottom: 0,
+        backgroundColor: "rgba(0,0,0,0.45)",
+        paddingHorizontal: 5,
+        paddingVertical: 3,
+    },
+    cardTitleText: { color: "#fff", fontSize: 9 },
     connDot: {
         position: "absolute",
         top: "48%",
