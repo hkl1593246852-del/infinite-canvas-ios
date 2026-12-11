@@ -14,6 +14,23 @@ import {
     View,
 } from "react-native";
 import Slider from "@react-native-community/slider";
+import {
+    AlignJustify,
+    Eraser,
+    Globe2,
+    Image as ImageIcon,
+    Layers,
+    MousePointer2,
+    Music,
+    Palette,
+    RotateCcw,
+    RotateCw,
+    Spline,
+    Trash2,
+    Type,
+    Upload,
+    Video as VideoIcon,
+} from "lucide-react-native";
 import Svg, { Circle, Defs, Line, Path, Pattern, Rect } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -516,6 +533,14 @@ export default function CanvasScreen() {
         h.select();
     }, [h, nodes]);
 
+    const centerOn = useCallback((pos: { x: number; y: number }, size = { w: 150, h: 168 }) => {
+        setVp((prev) => ({
+            ...prev,
+            tx: -(pos.x + size.w / 2) * prev.k + (stageSize.w || 320) / 2,
+            ty: -(pos.y + size.h / 2) * prev.k + (stageSize.h || 480) / 2,
+        }));
+    }, [stageSize.h, stageSize.w]);
+
     const addNode = useCallback(
         (type: CanvasNodeType) => {
             const spot = nextSpot(project?.nodes ?? []);
@@ -535,6 +560,7 @@ export default function CanvasScreen() {
                     },
                 ],
             }));
+            centerOn(spot, { w: isText ? 200 : 150, h: isText ? 96 : 168 });
             h.tap();
         },
         [h, patch, project?.nodes],
@@ -1336,27 +1362,33 @@ export default function CanvasScreen() {
                     style={styles.toolStrip}
                     contentContainerStyle={styles.toolScroll}
                 >
-                    {[
-                        { key: "select", glyph: "▭", label: "选择", onPress: () => setBoxArmed((v) => !v), active: boxArmed },
-                        { key: "undo", glyph: "↶", label: "撤销", onPress: undo },
-                        { key: "redo", glyph: "↷", label: "重做", onPress: redo },
-                        { key: "text", glyph: "T", label: "文本", onPress: () => addNode(CanvasNodeType.Text) },
-                        { key: "image", glyph: "▣", label: "图片", onPress: () => addNode(CanvasNodeType.Image) },
-                        { key: "video", glyph: "▶", label: "视频", onPress: () => addNode(CanvasNodeType.Video) },
-                        { key: "audio", glyph: "♪", label: "音频", onPress: () => addNode(CanvasNodeType.Audio) },
-                        { key: "panorama", glyph: "◍", label: "全景图", onPress: () => addNode(CanvasNodeType.Panorama) },
-                        { key: "director", glyph: "◱", label: "导演台", onPress: () => router.push("/director") },
-                        { key: "config", glyph: "⚙", label: "生成配置", onPress: () => addNode(CanvasNodeType.Config) },
-                        { key: "upload", glyph: "⬆", label: "上传素材", onPress: () => void uploadAsset() },
-                        { key: "library", glyph: "▦", label: "素材库", onPress: () => router.push("/library") },
-                        { key: "assets", glyph: "★", label: "我的素材", onPress: () => router.push("/profile") },
-                        { key: "delete", glyph: "⌫", label: "删除选中", onPress: deleteSelected, danger: true },
+                    {([
+                        { key: "select", icon: MousePointer2, label: "选择", onPress: () => setBoxArmed((v) => !v), active: boxArmed },
+                        { key: "undo", icon: RotateCcw, label: "撤销", onPress: () => undo },
+                        { key: "redo", icon: RotateCw, label: "重做", onPress: () => redo },
+                        { key: "text", icon: Type, label: "文本", onPress: () => addNode(CanvasNodeType.Text) },
+                        { key: "image", icon: ImageIcon, label: "图片", onPress: () => addNode(CanvasNodeType.Image) },
+                        { key: "video", icon: VideoIcon, label: "视频", onPress: () => addNode(CanvasNodeType.Video) },
+                        { key: "audio", icon: Music, label: "音频", onPress: () => addNode(CanvasNodeType.Audio) },
+                        { key: "panorama", icon: Globe2, label: "全景", onPress: () => addNode(CanvasNodeType.Panorama) },
+                        { key: "layers", icon: Layers, label: "图层", onPress: () => setListOpen(true) },
                         {
-                            key: "clear",
-                            glyph: "✖",
-                            label: "清空画布",
+                            key: "link",
+                            icon: Spline,
+                            label: "连线",
+                            onPress: () => Alert.alert("连线", "选中节点后，从节点右侧圆点拖到目标节点左侧圆点即可建立连线（网页端同一套操作）。"),
+                        },
+                        { key: "upload", icon: Upload, label: "上传", onPress: () => void uploadAsset() },
+                        { key: "align", icon: AlignJustify, label: "整理", onPress: () => arrange },
+                        { key: "palette", icon: Palette, label: "外观", onPress: () => toggleTheme() },
+                        { key: "trash", icon: Trash2, label: "删除", onPress: () => deleteSelected, danger: true },
+                        {
+                            key: "eraser",
+                            icon: Eraser,
+                            label: "清空",
+                            danger: true,
                             onPress: () =>
-                                Alert.alert("清空画布", "所有节点和连线会被删除，可用撤销恢复。", [
+                                Alert.alert("清空画布", "所有节点与连线会被删除，可用撤销恢复。", [
                                     { text: "取消", style: "cancel" },
                                     {
                                         text: "清空",
@@ -1365,19 +1397,22 @@ export default function CanvasScreen() {
                                     },
                                 ]),
                         },
-                    ].map((t) => (
-                        <Pressable
-                            key={t.key}
-                            style={[styles.toolIcon, t.active && { borderColor: c.accent }]}
-                            onPress={() => {
-                                h.tap();
-                                t.onPress();
-                            }}
-                            onLongPress={() => Alert.alert(t.label, "长按提示：这个按钮和网页端底栏同名同序。")}
-                        >
-                            <Text style={[styles.toolGlyph, t.danger && { color: c.danger }]}>{t.glyph}</Text>
-                        </Pressable>
-                    ))}
+                    ] as { key: string; icon: typeof Type; label: string; onPress: () => void; danger?: boolean; active?: boolean }[]).map((t) => {
+                        const Icon = t.icon;
+                        return (
+                            <Pressable
+                                key={t.key}
+                                style={[styles.toolItem, t.active && { backgroundColor: c.surfaceAlt }]}
+                                onPress={() => {
+                                    h.tap();
+                                    t.onPress();
+                                }}
+                            >
+                                <Icon size={18} color={t.danger ? c.danger : c.text} strokeWidth={1.8} />
+                                <Text style={[styles.toolLabel, t.danger && { color: c.danger }]}>{t.label}</Text>
+                            </Pressable>
+                        );
+                    })}
                 </ScrollView>
 
                 <Pressable style={styles.smallRound} onPress={() => { h.tap(); setMoreOpen(true); }} hitSlop={6}>
@@ -1808,6 +1843,15 @@ const useStyles = makeStyles((c) => ({
     bottomRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: gap.lg, paddingTop: gap.sm, gap: gap.sm },
     toolStrip: { flex: 1, marginHorizontal: gap.sm },
     toolScroll: { paddingHorizontal: 2, gap: 6, alignItems: "center" },
+    toolItem: {
+        width: 48,
+        paddingVertical: 4,
+        borderRadius: radius.sm,
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 2,
+    },
+    toolLabel: { color: c.textFaint, fontSize: 9 },
     toolIcon: {
         width: 40,
         height: 40,
