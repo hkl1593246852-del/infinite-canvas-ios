@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useLocalSearchParams } from "expo-router";
 import * as Clipboard from "expo-clipboard";
 import * as MediaLibrary from "expo-media-library";
 import {
@@ -44,7 +45,9 @@ export default function LibraryScreen() {
     const serverUrl = useAppStore((s) => s.serverUrl);
     const token = useAppStore((s) => s.token);
 
-    const [tab, setTab] = useState<Tab>("prompts");
+    const routeParams = useLocalSearchParams<{ tab?: string }>();
+    const initialTab: Tab = routeParams.tab === "library" || routeParams.tab === "mine" ? routeParams.tab : "prompts";
+    const [tab, setTab] = useState<Tab>(initialTab);
     const [keyword, setKeyword] = useState("");
     const [category, setCategory] = useState<string>("");
     const [loading, setLoading] = useState(false);

@@ -20,6 +20,11 @@ import {
 import Slider from "@react-native-community/slider";
 import {
     Aperture,
+    FolderOpen,
+    Library,
+    Redo2,
+    Settings2,
+    Undo2,
     ArrowUp,
     BookOpen,
     ChevronDown,
@@ -29,6 +34,7 @@ import {
     Hand,
     Image as ImageIcon,
     Layers,
+    Layers3,
     MousePointer2,
     Music,
     Maximize2,
@@ -207,6 +213,10 @@ export default function CanvasScreen() {
     vpRef.current = vp;
     const stage = useRef({ startTx: 0, startTy: 0, pinch: 0, box: null as null | { x: number; y: number } });
     const lastPan = useRef({ dx: 0, dy: 0 });
+    // 抓手模式要放行浮动按钮：尺寸用 ref 读，避免手势闭包拿到旧值
+    const stageSizeRef = useRef({ w: 0, h: 0 });
+    const miniMapRef = useRef(false);
+    miniMapRef.current = miniMapOpen;
 
     useEffect(() => {
         fetchCatalog(serverUrl)
@@ -343,6 +353,21 @@ export default function CanvasScreen() {
     const stagePan = useMemo(
         () =>
             PanResponder.create({
+                // 网页端：移动(抓手)工具用捕获阶段接管，节点也拖不动，只能平移画布
+                onStartShouldSetPanResponderCapture: (evt) => {
+                    if (!moveMode) return false;
+                    const x = evt.nativeEvent.locationX;
+                    const y = evt.nativeEvent.locationY;
+                    const size = stageSizeRef.current;
+                    // 左上：侧栏开关
+                    if (x < 60 && y < 60) return false;
+                    // 左下：缩放坞
+                    if (x < 250 && y > size.h - 76) return false;
+                    // 右下：小地图
+                    if (miniMapRef.current && x > size.w - 140 && y > size.h - 150) return false;
+                    return true;
+                },
+                onMoveShouldSetPanResponderCapture: () => moveMode,
                 onStartShouldSetPanResponder: () => true,
                 onMoveShouldSetPanResponder: () => true,
                 onPanResponderGrant: (evt, g) => {
@@ -1284,6 +1309,7 @@ export default function CanvasScreen() {
                 {...stagePan.panHandlers}
                 onLayout={(e) => {
                     const { width, height } = e.nativeEvent.layout;
+                    stageSizeRef.current = { w: width, h: height };
                     setStageSize({ w: width, h: height });
                 }}
             >
@@ -1498,7 +1524,7 @@ export default function CanvasScreen() {
                 {nodes.length === 0 ? (
                     <View pointerEvents="none" style={styles.emptyOverlay}>
                         <Text style={styles.emptyTitle}>空画布</Text>
-                        <Text style={styles.emptyText}>单指拖动平移，长按空白框选，点左下「＋」加节点</Text>
+                        <Text style={styles.emptyText}>底栏「图片 / 视频 / 文本」加节点，单指拖动平移，长按空白框选</Text>
                     </View>
                 ) : null}
             </View>
@@ -1585,78 +1611,93 @@ export default function CanvasScreen() {
                   })()
                 : null}
             <View style={[styles.bottomBar, { paddingBottom: insets.bottom + gap.sm }]}>
-                <Pressable style={styles.addBtn} onPress={() => { h.tap(); setAddOpen(true); }}>
-                    <Text style={styles.addBtnText}>＋</Text>
-                </Pressable>
 
                 {/* 一行工具条，横向滑动，不占额外高度 */}
                 <ScrollView
                     horizontal
                     showsHorizontalScrollIndicator={false}
                     style={styles.toolStrip}
-                    contentContainerStyle={styles.toolScroll}
+                    contentContainerStyle={[styles.toolScroll, { flexGrow: 1, justifyContent: "center" }]}
                 >
                     {([
-                        {
-                            key: "select",
-                            icon: moveMode ? Hand : MousePointer2,
-                            label: moveMode ? "移动" : "选择",
-                            active: moveMode,
-                            onPress: () => {
-                                setMoveMode((v) => !v);
-                                setBoxArmed(false);
-                            },
+                    {
+                        key: "tool",
+                        icon: moveMode ? Hand : MousePointer2,
+                        label: moveMode ? "移动" : "选择",
+                        active: true,
+                        onPress: () => {
+                            setMoveMode((v) => !v);
+                            setBoxArmed(false);
                         },
-                        { key: "undo", icon: RotateCcw, label: "撤销", onPress: () => undo },
-                        { key: "redo", icon: RotateCw, label: "重做", onPress: () => redo },
-                        { key: "text", icon: Type, label: "文本", onPress: () => addNode(CanvasNodeType.Text) },
-                        { key: "image", icon: ImageIcon, label: "图片", onPress: () => addNode(CanvasNodeType.Image) },
-                        { key: "video", icon: VideoIcon, label: "视频", onPress: () => addNode(CanvasNodeType.Video) },
-                        { key: "audio", icon: Music, label: "音频", onPress: () => addNode(CanvasNodeType.Audio) },
-                        { key: "panorama", icon: Globe2, label: "全景", onPress: () => addNode(CanvasNodeType.Panorama) },
-                        { key: "layers", icon: Layers, label: "图层", onPress: () => setListOpen(true) },
-                        {
-                            key: "link",
-                            icon: Spline,
-                            label: "连线",
-                            onPress: () => Alert.alert("连线", "选中节点后，从节点右侧圆点拖到目标节点左侧圆点即可建立连线（网页端同一套操作）。"),
-                        },
-                        { key: "upload", icon: Upload, label: "上传", onPress: () => void uploadAsset() },
-                        { key: "align", icon: AlignJustify, label: "整理", onPress: () => arrange },
-                        { key: "palette", icon: Palette, label: "外观", onPress: () => setAppearanceOpen(true) },
-                        { key: "trash", icon: Trash2, label: "删除", onPress: () => deleteSelected, danger: true },
-                        {
-                            key: "eraser",
-                            icon: Eraser,
-                            label: "清空",
-                            danger: true,
-                            onPress: () =>
-                                Alert.alert("清空画布", "所有节点与连线会被删除，可用撤销恢复。", [
-                                    { text: "取消", style: "cancel" },
-                                    {
-                                        text: "清空",
-                                        style: "destructive",
-                                        onPress: () => patch((prev) => ({ ...prev, nodes: [], connections: [] })),
-                                    },
-                                ]),
-                        },
-                    ] as { key: string; icon: typeof Type; label: string; onPress: () => void; danger?: boolean; active?: boolean }[]).map((t) => {
-                        const Icon = t.icon;
-                        return (
-                            <Pressable
-                                key={t.key}
-                                style={[styles.toolItem, t.active && { backgroundColor: c.surfaceAlt }]}
-                                onPress={() => {
-                                    h.tap();
-                                    t.onPress();
-                                }}
-                            >
-                                <Icon size={18} color={t.danger ? c.danger : c.text} strokeWidth={1.8} />
-                                <Text style={[styles.toolLabel, t.danger && { color: c.danger }]}>{t.label}</Text>
-                            </Pressable>
-                        );
-                    })}
-                </ScrollView>
+                    },
+                    { key: "undo", icon: Undo2, label: "撤销", onPress: () => undo },
+                    { key: "redo", icon: Redo2, label: "重做", onPress: () => redo },
+                    { key: "d1", divider: true },
+                    { key: "text", icon: Type, label: "文本", onPress: () => addNode(CanvasNodeType.Text) },
+                    { key: "image", icon: ImageIcon, label: "图片", onPress: () => addNode(CanvasNodeType.Image) },
+                    { key: "video", icon: VideoIcon, label: "视频", onPress: () => addNode(CanvasNodeType.Video) },
+                    { key: "audio", icon: Music, label: "音频", onPress: () => addNode(CanvasNodeType.Audio) },
+                    { key: "panorama", icon: Globe2, label: "全景图", onPress: () => addNode(CanvasNodeType.Panorama) },
+                    { key: "director", icon: Layers3, label: "导演台", onPress: () => router.push("/director") },
+                    { key: "config", icon: Settings2, label: "生成配置", onPress: () => addNode(CanvasNodeType.Config) },
+                    { key: "upload", icon: Upload, label: "上传素材", onPress: () => void uploadAsset() },
+                    { key: "d2", divider: true },
+                    { key: "library", icon: Library, label: "素材库", onPress: () => router.push("/library?tab=library") },
+                    { key: "mine", icon: FolderOpen, label: "我的素材", onPress: () => router.push("/library?tab=mine") },
+                    {
+                        key: "style",
+                        icon: Palette,
+                        label: "画布外观",
+                        active: appearanceOpen,
+                        onPress: () => setAppearanceOpen(true),
+                    },
+                    ...(selectedIds.length
+                        ? [
+                              { key: "d3", divider: true },
+                              { key: "delete", icon: Trash2, label: "删除选中", danger: true, onPress: () => deleteSelected() },
+                          ]
+                        : []),
+                    { key: "d4", divider: true },
+                    {
+                        key: "clear",
+                        icon: Eraser,
+                        label: "清空画布",
+                        danger: true,
+                        onPress: () =>
+                            Alert.alert("清空画布", "所有节点与连线会被删除，可用撤销恢复。", [
+                                { text: "取消", style: "cancel" },
+                                {
+                                    text: "清空",
+                                    style: "destructive",
+                                    onPress: () => patch((prev) => ({ ...prev, nodes: [], connections: [] })),
+                                },
+                            ]),
+                    },
+                ] as {
+                    key: string;
+                    icon?: typeof Type;
+                    label?: string;
+                    onPress?: () => void;
+                    danger?: boolean;
+                    active?: boolean;
+                    divider?: boolean;
+                }[]).map((t) => {
+                    if (t.divider) return <View key={t.key} style={styles.toolDivider} />;
+                    const Icon = t.icon ?? Type;
+                    return (
+                        <Pressable
+                            key={t.key}
+                            style={[styles.toolItem, t.active && { backgroundColor: c.surfaceAlt }]}
+                            onPress={() => {
+                                h.tap();
+                                t.onPress?.();
+                            }}
+                        >
+                            <Icon size={18} color={t.danger ? c.danger : c.text} strokeWidth={1.8} />
+                            <Text style={[styles.toolLabel, t.danger && { color: c.danger }]}>{t.label}</Text>
+                        </Pressable>
+                    );
+                })}                </ScrollView>
 
                 <Pressable style={styles.smallRound} onPress={() => { h.tap(); setMoreOpen(true); }} hitSlop={6}>
                     <Text style={styles.smallIcon}>···</Text>
@@ -2174,6 +2215,7 @@ const useStyles = makeStyles((c) => ({
     bottomRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: gap.lg, paddingTop: gap.sm, gap: gap.sm },
     toolStrip: { flex: 1, marginHorizontal: gap.sm },
     toolScroll: { paddingHorizontal: 2, gap: 6, alignItems: "center" },
+    toolDivider: { width: 1, height: 22, backgroundColor: c.border, marginHorizontal: 2 },
     toolItem: {
         width: 48,
         paddingVertical: 4,
@@ -2301,7 +2343,7 @@ const useStyles = makeStyles((c) => ({
     },
     smallIcon: { color: c.text, fontSize: font.md },
     promptCard: {
-        marginHorizontal: gap.sm,
+        marginHorizontal: 12,
         marginTop: gap.xs,
         marginBottom: gap.sm,
         padding: gap.md,
@@ -2316,8 +2358,8 @@ const useStyles = makeStyles((c) => ({
         shadowOffset: { width: 0, height: 4 },
         elevation: 3,
     },
-    promptRefLabel: { color: c.textDim, fontSize: 11, fontWeight: "500" },
-    promptRefRow: { flexDirection: "row", gap: gap.sm, alignItems: "center", paddingBottom: 2, paddingRight: gap.sm },
+    promptRefLabel: { color: c.textDim, fontSize: 11, fontWeight: "500", marginBottom: 6 },
+    promptRefRow: { flexDirection: "row", gap: gap.sm, alignItems: "center", minHeight: 48, paddingBottom: 4, paddingRight: gap.sm },
     promptRefTile: { width: 48, height: 48, borderRadius: radius.sm, backgroundColor: c.surfaceAlt },
     promptRefAddTile: {
         width: 48,
@@ -2329,15 +2371,16 @@ const useStyles = makeStyles((c) => ({
         justifyContent: "center",
     },
     promptInput: {
-        minHeight: 84,
-        maxHeight: 128,
+        height: 128,
+        borderRadius: radius.md,
+        paddingHorizontal: 12,
+        paddingVertical: 8,
         color: c.text,
-        fontSize: font.md,
+        fontSize: 14,
         lineHeight: 20,
         textAlignVertical: "top",
-        paddingVertical: 2,
     },
-    promptToolRow: { flexDirection: "row", alignItems: "center", gap: gap.sm },
+    promptToolRow: { flexDirection: "row", alignItems: "center", gap: gap.sm, marginTop: 8 },
     promptTools: { flexDirection: "row", alignItems: "center", gap: gap.sm, paddingRight: gap.sm },
     promptIconBtn: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
     promptChip: {
@@ -2354,7 +2397,8 @@ const useStyles = makeStyles((c) => ({
     },
     promptChipText: { color: c.text, fontSize: font.sm },
     promptSend: {
-        width: 56,
+        minWidth: 64,
+        paddingHorizontal: 16,
         height: 40,
         borderRadius: radius.pill,
         backgroundColor: c.accent,
