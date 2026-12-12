@@ -6,9 +6,12 @@ import * as MediaLibrary from "expo-media-library";
 import { router, useLocalSearchParams } from "expo-router";
 import {
     Aperture,
+    Square,
     Image as ImageIcon,
     LayoutList,
     Lock,
+    Maximize,
+    Move,
     Maximize2,
     MousePointer2,
     Search,
@@ -25,6 +28,7 @@ import {
     EyeOff,
     Film,
     Grid2x2,
+    Grid3x3,
     Layers,
     Pause,
     PersonStanding,
@@ -257,6 +261,8 @@ export default function DirectorScreen() {
     const [panoramaPath, setPanoramaPath] = useState<string | null>(null);
     const [propMeshes, setPropMeshes] = useState<Record<string, GlbMesh>>({});
     const [channel, setChannel] = useState<Channel>("x");
+    const [toolMode, setToolMode] = useState<"移动" | "旋转" | "缩放">("移动");
+    const [aspect, setAspect] = useState("16:9");
     const insets = useSafeAreaInsets();
     const [tab, setTab] = useState<"props" | "pose" | "capture">("pose");
     const [labels, setLabels] = useState<{ id: string; name: string; x: number; y: number; color: string }[]>([]);
@@ -1061,6 +1067,19 @@ export default function DirectorScreen() {
         void ensurePanorama(scene.panoramaUri);
     }, [ensurePanorama, scene.panoramaUri]);
 
+    const importPanorama = useCallback(async () => {
+        try {
+            const res = await DocumentPicker.getDocumentAsync({ type: "image/*", copyToCacheDirectory: true });
+            if (res.canceled || !res.assets?.[0]?.uri) return;
+            setPanoramaPath(res.assets[0].uri);
+            setScene((s) => ({ ...s, panoramaUri: res.assets[0].uri }));
+            repaint();
+            h.success();
+        } catch (e) {
+            Alert.alert("导入失败", e instanceof Error ? e.message : "未知错误");
+        }
+    }, [h, repaint]);
+
     const importModel = useCallback(async () => {
         try {
             const res = await DocumentPicker.getDocumentAsync({
@@ -1084,6 +1103,33 @@ export default function DirectorScreen() {
             Alert.alert("导入失败", e instanceof Error ? e.message : "未知错误");
         }
     }, [h, repaint]);
+
+    const multiShot = useCallback(
+        async (count: number) => {
+            const saved: string[] = [];
+            const base = { ...orbit };
+            try {
+                for (let i = 0; i < count; i++) {
+                    setOrbit({ ...base, yaw: (i / count) * Math.PI * 2 });
+                    repaint();
+                    await new Promise((r) => setTimeout(r, 110));
+                    const uri = await snapshot();
+                    if (uri) {
+                        await MediaLibrary.createAssetAsync(uri);
+                        saved.push(uri);
+                    }
+                }
+                h.success();
+                Alert.alert("已完成", `${saved.length} 张截图已进相册`);
+            } catch (e) {
+                Alert.alert("截图失败", e instanceof Error ? e.message : "未知错误");
+            } finally {
+                setOrbit(base);
+                repaint();
+            }
+        },
+        [h, orbit, repaint, snapshot],
+    );
 
     const captureCamera = useCallback(async () => {
         const camId = activeCam ?? selected?.id ?? "";
@@ -1206,21 +1252,20 @@ export default function DirectorScreen() {
     const activeCamObj = objects.find((o) => o.id === activeCam && o.kind === "camera") ?? null;
 
     const pill = [
-        { key: "select", icon: MousePointer2, label: "选择", on: () => { setMode("director"); } },
-        { key: "tree", icon: LayoutList, label: "场景", on: () => { setLeftW(null); setLeftOpen((v) => !v); setRightOpen(false); } },
-        { key: "add", icon: UserPlus, label: "加角色", on: () => addCharacter() },
-        { key: "camera", icon: CameraIcon, label: "加机位", on: () => addCamera() },
-        { key: "model", icon: Box, label: "导入模型", on: () => void importModel() },
-        { key: "shot", icon: ImageIcon, label: "截图", on: () => void saveShot() },
-        { key: "play", icon: playing ? Pause : Play, label: playing ? "暂停" : "播放", on: () => setPlaying((p) => !p) },
-        { key: "key", icon: Diamond, label: "打帧", on: () => addKey() },
-        { key: "seq", icon: Film, label: "序列帧", on: () => void exportSequence() },
-        { key: "send", icon: Share2, label: "发到画布", on: () => void sendToCanvas() },
-        { key: "grid", icon: Grid2x2, label: "地面", on: () => { setScene((s) => ({ ...s, showGround: !s.showGround })); repaint(); } },
-        { key: "label", icon: Tag, label: "标签", on: () => { setScene((s) => ({ ...s, showLabels: !s.showLabels })); repaint(); } },
-        { key: "expand", icon: Maximize2, label: "复位", on: () => { setOrbit({ yaw: 0.62, pitch: 0.28, dist: 6.4, target: [0, 0.95, 0] }); repaint(); } },
+        { key: "translate", icon: Move, label: "移动", on: () => setToolMode("移动") },
+        { key: "rotate", icon: RotateCcw, label: "旋转", on: () => setToolMode("旋转") },
+        { key: "scale", icon: Maximize2, label: "缩放", on: () => setToolMode("缩放") },
+        { key: "addActor", icon: UserPlus, label: "添加角色", on: () => addCharacter() },
+        { key: "importPano", icon: ImageIcon, label: "导入全景图", on: () => void importPanorama() },
+        { key: "importModel", icon: Box, label: "导入本地模型", on: () => void importModel() },
+        { key: "library", icon: Layers, label: "模型库", on: () => Alert.alert("模型库", "手机端暂未内置模型库，用「导入本地模型」加载 .glb。") },
+        { key: "addCamera", icon: CameraIcon, label: "添加机位", on: () => addCamera() },
+        { key: "aspect", icon: Square, label: "选择画幅比例", on: () => setAspect((a) => (a === "16:9" ? "9:16" : a === "9:16" ? "1:1" : a === "1:1" ? "4:3" : "16:9")) },
+        { key: "shotCurrent", icon: Aperture, label: "当前视角截图", on: () => void saveShot() },
+        { key: "shotFour", icon: Grid2x2, label: "四方位截图", on: () => void multiShot(4) },
+        { key: "shotTwelve", icon: Grid3x3, label: "十二方位截图", on: () => void multiShot(12) },
+        { key: "fullscreen", icon: Maximize, label: "全屏", on: () => { setLeftOpen(false); setRightOpen(false); setTimelineOpen(false); } },
         { key: "timeline", icon: Clock, label: "时间轴", on: () => setTimelineOpen((v) => !v) },
-        { key: "props", icon: SlidersHorizontal, label: "属性", on: () => { setRightOpen((v) => !v); setLeftOpen(false); } },
     ] as { key: string; icon: typeof Play; label: string; on: () => void }[];
 
     return (
