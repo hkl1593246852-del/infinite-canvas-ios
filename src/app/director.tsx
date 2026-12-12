@@ -510,13 +510,13 @@ function hitTransformGizmo(state: GizmoHitState, x: number, y: number, width: nu
             hit.score = score;
         }
     };
-    if (state.toolMode !== "旋转") offer("XYZ", Math.hypot(lx - center.x, ly - center.y), 12);
+    if (state.toolMode !== "旋转") offer("XYZ", Math.hypot(lx - center.x, ly - center.y), 20);
 
     const axisSegments = (axisName: "X" | "Y" | "Z", direction: Vec3) => {
         for (const sign of [-1, 1]) {
             const start = projectWorld(add3(worldPosition, scale3(direction, sign * size * 0.15)));
             const end = projectWorld(add3(worldPosition, scale3(direction, sign * size * 0.65)));
-            if (start.ok && end.ok) offer(axisName, distanceToSegment(lx, ly, start, end), 17);
+            if (start.ok && end.ok) offer(axisName, distanceToSegment(lx, ly, start, end), 24);
             const handle = projectWorld(add3(worldPosition, scale3(direction, sign * size * 0.54)));
             if (state.toolMode === "缩放" && handle.ok) offer(axisName, Math.hypot(lx - handle.x, ly - handle.y), 18);
         }
@@ -782,8 +782,8 @@ function torusTriangles(radius: number, tube: number, u: Vec3, v: Vec3, normal: 
     return vertices;
 }
 
-const GIZMO_ARROW = coneTriangles(0.04, 0.1, 12);
-const GIZMO_SHAFT = cylinderTriangles(0.0075, 0.5, 3);
+const GIZMO_ARROW = coneTriangles(0.055, 0.16, 14);
+const GIZMO_SHAFT = cylinderTriangles(0.013, 0.5, 6);
 const GIZMO_SCALE_HANDLE = boxTriangles(0.08, 0.08, 0.08);
 const GIZMO_TRANSLATE_CENTER = octahedronTriangles(0.1);
 const GIZMO_SCALE_CENTER = boxTriangles(0.1, 0.1, 0.1);
@@ -1382,6 +1382,38 @@ export default function DirectorScreen() {
                 drawArray([0, groundY, -100, 0, groundY, 100, -100, groundY, 0, 100, groundY, 0], axisColor as [number, number, number], mul(vp, root), gl.LINES);
             }
 
+            /* 机位视锥（对齐 three.js CameraHelper）：白色线框，一眼看清每个机位的取景范围 */
+            const frustumLines: number[] = [];
+            snap.objects.forEach((o) => {
+                if (o.kind !== "camera" || !o.visible) return;
+                const yaw = (o.ry * Math.PI) / 180;
+                const pitch = ((o.pitch ?? 0) * Math.PI) / 180;
+                const dir: Vec3 = [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
+                const rightAxis = normalize3(cross3(dir, [0, 1, 0]));
+                const upAxis = normalize3(cross3(rightAxis, dir));
+                const near = 0.18;
+                const far = 1.9;
+                const halfH = Math.tan((o.fov * Math.PI) / 360);
+                const halfW = halfH * 1.6;
+                const corner = (d: number, sx: number, sy: number): Vec3 => {
+                    const base = add3(o.pos, scale3(dir, d));
+                    return add3(base, add3(scale3(rightAxis, sx * halfW * d), scale3(upAxis, sy * halfH * d)));
+                };
+                const nearCorners = [corner(near, -1, -1), corner(near, 1, -1), corner(near, 1, 1), corner(near, -1, 1)];
+                const farCorners = [corner(far, -1, -1), corner(far, 1, -1), corner(far, 1, 1), corner(far, -1, 1)];
+                for (let i = 0; i < 4; i += 1) {
+                    const j = (i + 1) % 4;
+                    frustumLines.push(
+                        nearCorners[i][0], nearCorners[i][1], nearCorners[i][2], nearCorners[j][0], nearCorners[j][1], nearCorners[j][2],
+                        farCorners[i][0], farCorners[i][1], farCorners[i][2], farCorners[j][0], farCorners[j][1], farCorners[j][2],
+                        o.pos[0], o.pos[1], o.pos[2], farCorners[i][0], farCorners[i][1], farCorners[i][2],
+                    );
+                }
+            });
+            if (frustumLines.length) {
+                drawArray(frustumLines, (dark ? [0.55, 0.58, 0.64] : [0.72, 0.74, 0.8]) as [number, number, number], mul(vp, root), gl.LINES);
+            }
+
             /* 角色 */
             const charColorOf = (hex: string) => hexToRgb(hex);
             snap.objects.forEach((o) => {
@@ -1712,7 +1744,7 @@ export default function DirectorScreen() {
         redraw();
     }, [c.accent, dark]);
 
-    /* 点选 */
+    /* 点选：先把包围盒 8 个角投到屏幕取 AABB，再做点是否在框内判断（手指比鼠标粗，这样好点） */
     const pick = useCallback((x: number, y: number) => {
         const snap = stateRef.current;
         const vs = snap.viewSize;
@@ -1725,16 +1757,51 @@ export default function DirectorScreen() {
             lookAtRolled(camera.eye, camera.target, camera.roll),
         );
         const root = TRS(snap.scene.position, snap.scene.rotation, snap.scene.scale);
-        const best = { id: "", distance: 52 };
+        const projectPoint = (point: Vec3) =>
+            project(mul(viewProjection, mul(root, TRS(point, [0, 0, 0], 1))), [0, 0, 0], frame.width, frame.height);
+        const best = { id: "", area: Number.POSITIVE_INFINITY, distance: 64 };
         snap.objects.forEach((object) => {
             if (!object.visible) return;
             const key = sampleKeys(object.keys, snap.time, { t: 0, pos: object.pos, ry: object.ry, scale: object.scale, ease: "linear" });
             const heightScale = Math.max(...(object.scale3 ?? [1, 1, 1]).map(Math.abs));
-            const center = [key.pos[0], key.pos[1] + (object.kind === "camera" ? 0.85 : 0.95 * key.scale * heightScale), key.pos[2]];
-            const point = project(mul(viewProjection, mul(root, TRS(center, [0, 0, 0], 1))), [0, 0, 0], frame.width, frame.height);
-            if (!point.ok) return;
-            const distance = Math.hypot(point.x - lx, point.y - ly);
-            if (distance < best.distance) {
+            const halfW = object.kind === "camera" ? 0.4 : 0.6 * key.scale * heightScale;
+            const bottom = key.pos[1];
+            const top = object.kind === "camera" ? key.pos[1] + 0.9 : key.pos[1] + 1.9 * key.scale * heightScale;
+            let minX = Number.POSITIVE_INFINITY;
+            let maxX = Number.NEGATIVE_INFINITY;
+            let minY = Number.POSITIVE_INFINITY;
+            let maxY = Number.NEGATIVE_INFINITY;
+            let resolvable = true;
+            for (const sx of [-1, 1]) {
+                for (const sy of [0, 1]) {
+                    for (const sz of [-1, 1]) {
+                        const p = projectPoint([key.pos[0] + sx * halfW, bottom + (top - bottom) * sy, key.pos[2] + sz * halfW]);
+                        if (!p.ok) {
+                            resolvable = false;
+                            break;
+                        }
+                        minX = Math.min(minX, p.x);
+                        maxX = Math.max(maxX, p.x);
+                        minY = Math.min(minY, p.y);
+                        maxY = Math.max(maxY, p.y);
+                    }
+                }
+            }
+            if (resolvable) {
+                const pad = 14;
+                if (lx >= minX - pad && lx <= maxX + pad && ly >= minY - pad && ly <= maxY + pad) {
+                    const area = Math.max(1, (maxX - minX) * (maxY - minY));
+                    if (area < best.area) {
+                        best.id = object.id;
+                        best.area = area;
+                    }
+                    return;
+                }
+            }
+            const center = projectPoint([key.pos[0], (bottom + top) / 2, key.pos[2]]);
+            if (!center.ok) return;
+            const distance = Math.hypot(center.x - lx, center.y - ly);
+            if (!best.id && distance < best.distance) {
                 best.id = object.id;
                 best.distance = distance;
             }
@@ -1858,7 +1925,7 @@ export default function DirectorScreen() {
 
     const panRelease = useCallback((e: GestureResponderEvent) => {
                 const d = dragRef.current;
-                if (d.mode !== "transform" && d.travel < 8) pick(e.nativeEvent.locationX, e.nativeEvent.locationY);
+                if (d.mode !== "transform" && d.travel < 14) pick(e.nativeEvent.locationX, e.nativeEvent.locationY);
                 d.grab = null;
                 d.transform = null;
                 repaint();
@@ -2452,11 +2519,19 @@ export default function DirectorScreen() {
                     <GLView style={{ flex: 1 }} onContextCreate={onContextCreate} />
 
                     {labels.map((l) => (
-                        <View key={l.id} pointerEvents="none" style={[styles.label, { left: l.x - 34, top: l.y - 16, borderColor: l.color }]}>
+                        <Pressable
+                            key={l.id}
+                            onPress={() => {
+                                h.select();
+                                selectObject(l.id);
+                            }}
+                            hitSlop={10}
+                            style={[styles.label, { left: l.x - 34, top: l.y - 16, borderColor: l.color }]}
+                        >
                             <Text style={styles.labelText} numberOfLines={1}>
                                 {l.name}
                             </Text>
-                        </View>
+                        </Pressable>
                     ))}
 
                     <View pointerEvents="none" style={[styles.axis, leftOpen ? { right: 18 } : null]}>
