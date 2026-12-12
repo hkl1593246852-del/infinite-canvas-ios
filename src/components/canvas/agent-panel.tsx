@@ -11,8 +11,9 @@ import {
     Video as VideoIcon,
     Wand2,
 } from "lucide-react-native";
-import { useCallback, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, Alert, Keyboard, Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { chatCompletion, pickImageModels, pickTextModels, type Catalog, type ChatMessage } from "../../lib/api-extra";
 import { useHaptics } from "../../lib/haptics";
@@ -63,6 +64,8 @@ function extractTools(text: string): AgentTool[] {
 
 const IMAGE_SIZES = ["1:1", "16:9", "9:16", "4:3"];
 const VIDEO_SIZES = ["16:9", "9:16", "1:1"];
+const IMAGE_OPTS = ["1:1", "16:9", "9:16", "4:3", "3:4", "横图 1792×1024", "竖图 1024×1792"];
+const VIDEO_OPTS = ["16:9", "9:16", "1:1", "4:3", "5s", "10s"];
 const PRESETS = [
     { label: "故事分镜", text: "把这句故事拆成 6 个分镜，每个分镜配一句英文图片提示词：" },
     { label: "产品宣传片", text: "为这个产品写一支 15 秒宣传片的分镜脚本，并给出每个镜头的英文提示词：" },
@@ -92,6 +95,19 @@ export function CanvasAgentPanel({
     const styles = useStyles();
     const c = useColors();
     const h = useHaptics();
+    const insets = useSafeAreaInsets();
+    const [kbHeight, setKbHeight] = useState(0);
+    const [picker, setPicker] = useState<null | "image" | "video" | "model">(null);
+
+    // 自己跟随键盘：KAV 的 padding 不会挪动绝对定位的面板，只能靠键盘高度顶起来
+    useEffect(() => {
+        const show = Keyboard.addListener("keyboardWillShow", (e) => setKbHeight(e.endCoordinates.height));
+        const hide = Keyboard.addListener("keyboardWillHide", () => setKbHeight(0));
+        return () => {
+            show.remove();
+            hide.remove();
+        };
+    }, []);
     const [msgs, setMsgs] = useState<Msg[]>([]);
     const [input, setInput] = useState("");
     const [busy, setBusy] = useState(false);
@@ -156,9 +172,9 @@ export function CanvasAgentPanel({
     if (!visible) return null;
 
     return (
-        <View style={styles.root}>
+        <View style={[styles.root, kbHeight > 0 ? { bottom: kbHeight } : null]}>
             {/* 头部：Bot + 标题 + 切换按钮 | 设置 + 收起 */}
-            <View style={styles.head}>
+            <View style={[styles.head, { paddingTop: insets.top + 12 }]}>
                 <View style={styles.headLeft}>
                     <Bot size={16} color={c.text} strokeWidth={2} />
                     <Text style={styles.headTitle}>{codex ? "Codex" : "创作 Agent"}</Text>
@@ -175,16 +191,7 @@ export function CanvasAgentPanel({
                     </Pressable>
                 </View>
                 <View style={styles.headRight}>
-                    <Pressable
-                        style={styles.iconBtn}
-                        hitSlop={6}
-                        onPress={() =>
-                            Alert.alert("文本模型", models.chosen, [
-                                ...models.list.slice(0, 6).map((m) => ({ text: m, onPress: () => setModel(m) })),
-                                { text: "取消", style: "cancel" as const },
-                            ])
-                        }
-                    >
+                    <Pressable style={styles.iconBtn} hitSlop={6} onPress={() => setPicker("model")}>
                         <Settings2 size={16} color={c.textDim} strokeWidth={2} />
                     </Pressable>
                     <Pressable style={styles.iconBtn} hitSlop={6} onPress={onClose}>
@@ -259,33 +266,17 @@ export function CanvasAgentPanel({
                             >
                                 <Wand2 size={16} color={c.text} strokeWidth={2} />
                             </Pressable>
-                            <Pressable
-                                style={styles.paramChip}
-                                onPress={() => {
-                                    const i = IMAGE_SIZES.indexOf(imageSize);
-                                    setImageSize(IMAGE_SIZES[(i + 1) % IMAGE_SIZES.length]);
-                                }}
-                            >
+                            <Pressable style={styles.paramChip} onPress={() => setPicker("image")}>
                                 <ImageIcon size={13} color={c.textDim} strokeWidth={2} />
                                 <Text style={styles.paramText}>{imageSize}</Text>
                             </Pressable>
-                            <Pressable
-                                style={styles.paramChip}
-                                onPress={() => {
-                                    const i = VIDEO_SIZES.indexOf(videoSize);
-                                    setVideoSize(VIDEO_SIZES[(i + 1) % VIDEO_SIZES.length]);
-                                }}
-                            >
+                            <Pressable style={styles.paramChip} onPress={() => setPicker("video")}>
                                 <VideoIcon size={13} color={c.textDim} strokeWidth={2} />
                                 <Text style={styles.paramText}>{videoSize}</Text>
                             </Pressable>
                         </View>
                         <View style={styles.composerRight}>
-                            <Pressable
-                                style={styles.iconBtn}
-                                hitSlop={6}
-                                onPress={() => Alert.alert("图片模型", imageModels[0] ?? "未配置")}
-                            >
+                            <Pressable style={styles.iconBtn} hitSlop={6} onPress={() => setPicker("model")}>
                                 <Settings2 size={16} color={c.textDim} strokeWidth={2} />
                             </Pressable>
                             <Pressable
@@ -303,6 +294,36 @@ export function CanvasAgentPanel({
                     </View>
                 </View>
             </View>
+            <Modal visible={picker !== null} transparent animationType="fade" onRequestClose={() => setPicker(null)}>
+                <Pressable style={styles.sheetBackdrop} onPress={() => setPicker(null)}>
+                    <View style={styles.sheet}>
+                        <Text style={styles.sheetTitle}>
+                            {picker === "model" ? "文本模型" : picker === "image" ? "图片参数" : "视频参数"}
+                        </Text>
+                        <ScrollView style={{ maxHeight: 360 }}>
+                            {(picker === "model" ? models.list : picker === "image" ? IMAGE_OPTS : VIDEO_OPTS).map((v) => {
+                                const on = picker === "model" ? models.chosen === v : picker === "image" ? imageSize === v : videoSize === v;
+                                return (
+                                    <Pressable
+                                        key={v}
+                                        style={styles.sheetRow}
+                                        onPress={() => {
+                                            if (picker === "model") setModel(v);
+                                            else if (picker === "image") setImageSize(v);
+                                            else setVideoSize(v);
+                                            h.select();
+                                            setPicker(null);
+                                        }}
+                                    >
+                                        <Text style={[styles.sheetRowText, on ? { color: c.accent, fontWeight: "600" } : null]}>{v}</Text>
+                                        {on ? <View style={styles.sheetDot} /> : null}
+                                    </Pressable>
+                                );
+                            })}
+                        </ScrollView>
+                    </View>
+                </Pressable>
+            </Modal>
         </View>
     );
 }
@@ -355,6 +376,20 @@ const useStyles = makeStyles((c) => ({
     },
     emptyTitle: { color: c.text, fontSize: font.lg, fontWeight: "500", marginTop: 16 },
     emptyText: { color: c.textDim, fontSize: font.sm, lineHeight: 22, textAlign: "center", marginTop: 8, maxWidth: 260 },
+    sheetBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.28)", justifyContent: "flex-end" },
+    sheet: {
+        backgroundColor: c.surface,
+        borderTopLeftRadius: radius.lg,
+        borderTopRightRadius: radius.lg,
+        paddingHorizontal: 16,
+        paddingTop: 14,
+        paddingBottom: 24,
+        gap: 4,
+    },
+    sheetTitle: { color: c.textDim, fontSize: font.xs, fontWeight: "600", marginBottom: 6 },
+    sheetRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 12 },
+    sheetRowText: { color: c.text, fontSize: font.md },
+    sheetDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: c.accent },
     bubble: { borderRadius: radius.lg, padding: gap.md, maxWidth: "96%" },
     bubbleUser: { alignSelf: "flex-end", backgroundColor: c.accentSoft, borderWidth: 1, borderColor: c.accent },
     bubbleBot: { alignSelf: "flex-start", backgroundColor: c.surfaceAlt, borderWidth: 1, borderColor: c.border },

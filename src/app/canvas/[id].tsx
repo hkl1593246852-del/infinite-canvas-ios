@@ -611,13 +611,14 @@ export default function CanvasScreen() {
                         type,
                         title: `${NODE_LABEL[type]} ${p.nodes.length + 1}`,
                         position: spot,
-                        width: isText ? 200 : 150,
-                        height: isText ? 96 : 168,
+                        width: type === CanvasNodeType.Director ? 220 : isText ? 200 : 150,
+                        height: type === CanvasNodeType.Director ? 220 : isText ? 96 : 168,
                         metadata: isText ? { content: "", status: "idle" } : { status: "idle" },
                     },
                 ],
             }));
-            centerOn(spot, { w: isText ? 200 : 150, h: isText ? 96 : 168 });
+            const box = type === CanvasNodeType.Director ? { w: 220, h: 220 } : { w: isText ? 200 : 150, h: isText ? 96 : 168 };
+            centerOn(spot, box);
             h.tap();
         },
         [h, patch, project?.nodes],
@@ -1190,6 +1191,7 @@ export default function CanvasScreen() {
     const editorNode = nodes.find((n) => n.id === editorId) ?? null;
 
     return (
+        <View style={{ flex: 1 }}>
         <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === "ios" ? "padding" : undefined}>
                         <View style={[styles.topBar, { paddingTop: insets.top + gap.sm }]}>
                 <Pressable style={styles.barBtn} onPress={() => { h.tap(); setSideOpen((v) => !v); }} hitSlop={8}>
@@ -1246,7 +1248,7 @@ export default function CanvasScreen() {
                     setStageSize({ w: width, h: height });
                 }}
             >
-                {moveMode ? (
+                {moveMode && !sideOpen ? (
                     <View style={styles.modeHint} pointerEvents="none">
                         <Text style={styles.modeHintText}>✥ 抓手模式 · 按住拖动平移</Text>
                     </View>
@@ -1337,6 +1339,7 @@ export default function CanvasScreen() {
                                 h.longPress();
                                 setCtxMenu({ nodeId: node.id, x: e.nativeEvent.pageX, y: e.nativeEvent.pageY });
                             }}
+                            onOpenDirector={() => router.push(`/director?id=${project.id}&node=${node.id}`)}
                             onDragStart={() => startDrag(node.id)}
                             onDragMove={(dx, dy, positions) => moveSelection(node.id, dx, dy, positions)}
                             onDragEnd={endMove}
@@ -1460,7 +1463,7 @@ export default function CanvasScreen() {
                     );
                 })()}
 
-                <View style={styles.zoomWrap}>
+                <View style={[styles.zoomWrap, sideOpen ? { left: 312 } : null]}>
                     <Pressable
                         style={styles.zoomIconBtn}
                         onPress={() => {
@@ -1711,7 +1714,7 @@ export default function CanvasScreen() {
                     { key: "video", icon: VideoIcon, label: "视频", onPress: () => addNode(CanvasNodeType.Video) },
                     { key: "audio", icon: Music, label: "音频", onPress: () => addNode(CanvasNodeType.Audio) },
                     { key: "panorama", icon: Globe2, label: "全景图", onPress: () => addNode(CanvasNodeType.Panorama) },
-                    { key: "director", icon: Layers3, label: "导演台", onPress: () => router.push("/director") },
+                    { key: "director", icon: Layers3, label: "导演台", onPress: () => addNode(CanvasNodeType.Director) },
                     { key: "config", icon: Settings2, label: "生成配置", onPress: () => addNode(CanvasNodeType.Config) },
                     { key: "upload", icon: Upload, label: "上传素材", onPress: () => void uploadAsset() },
                     { key: "d2", divider: true },
@@ -1940,16 +1943,7 @@ export default function CanvasScreen() {
                     {previewUri ? <Image source={{ uri: previewUri }} style={styles.previewImage} resizeMode="contain" /> : null}
                 </Pressable>
             </Modal>
-            <CanvasAgentPanel
-                visible={agentOpen}
-                onClose={() => setAgentOpen(false)}
-                onUpload={() => void uploadAsset()}
-                onOpenAssets={() => { setAgentOpen(false); setListOpen(true); }}
-                catalog={catalog}
-                fitBaseUrl={fitBaseUrl}
-                fitKey={fitKey}
-                onApply={applyAgentTool}
-            />
+
             <NodeEditorModal
                 visible={!!editorNode}
                 node={editorNode}
@@ -1989,6 +1983,18 @@ export default function CanvasScreen() {
                 }}
             />
         </KeyboardAvoidingView>
+
+            <CanvasAgentPanel
+                visible={agentOpen}
+                onClose={() => setAgentOpen(false)}
+                onUpload={() => void uploadAsset()}
+                onOpenAssets={() => { setAgentOpen(false); setListOpen(true); }}
+                catalog={catalog}
+                fitBaseUrl={fitBaseUrl}
+                fitKey={fitKey}
+                onApply={applyAgentTool}
+            />
+        </View>
     );
 }
 
@@ -2004,6 +2010,7 @@ type NodeCardProps = {
     onSelect: () => void;
     onOpen: () => void;
     onLongPress: (event: GestureResponderEvent) => void;
+    onOpenDirector: () => void;
     onDragStart: () => void;
     onDragMove: (dx: number, dy: number, positions: Record<string, { x: number; y: number }>) => void;
     onDragEnd: () => void;
@@ -2074,7 +2081,15 @@ function NodeCard(props: NodeCardProps) {
             {...drag.panHandlers}
         >
             <Pressable style={{ flex: 1 }} onPress={props.onSelect} onLongPress={props.onLongPress} delayLongPress={320}>
-                {props.uri ? (
+                {node.type === CanvasNodeType.Director ? (
+                    <View style={styles.directorBody}>
+                        <Layers3 size={44} color={c.textDim} strokeWidth={1.8} />
+                        <Text style={styles.directorText}>在3D空间中搭建场景并进行多视角截图</Text>
+                        <Pressable style={styles.directorBtn} onPress={props.onOpenDirector}>
+                            <Text style={styles.directorBtnText}>打开导演台</Text>
+                        </Pressable>
+                    </View>
+                ) : props.uri ? (
                     <Image source={{ uri: props.uri }} style={styles.cardImage} resizeMode="cover" />
                 ) : (
                     <View style={styles.cardEmpty}>
@@ -2289,6 +2304,17 @@ const useStyles = makeStyles((c) => ({
     bottomRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: gap.lg, paddingTop: gap.sm, gap: gap.sm },
     toolStrip: { flex: 1, marginHorizontal: gap.sm },
     toolScroll: { paddingHorizontal: 2, gap: 6, alignItems: "center" },
+    directorBody: { flex: 1, alignItems: "center", justifyContent: "center", gap: 16, paddingHorizontal: 16 },
+    directorText: { color: c.textDim, fontSize: 15, lineHeight: 22, textAlign: "center", fontWeight: "500" },
+    directorBtn: {
+        borderRadius: radius.md,
+        borderWidth: 1,
+        borderColor: c.border,
+        backgroundColor: c.surfaceAlt,
+        paddingHorizontal: 22,
+        paddingVertical: 8,
+    },
+    directorBtnText: { color: c.text, fontSize: 15, fontWeight: "500" },
     ctxScrim: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 40 },
     ctxMenu: {
         position: "absolute",

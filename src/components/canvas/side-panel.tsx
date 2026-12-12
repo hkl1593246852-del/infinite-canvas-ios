@@ -219,6 +219,8 @@ const useStyles = makeStyles((c) => ({
         top: 0,
         bottom: 0,
         width: 300,
+        zIndex: 20,
+        elevation: 20,
         backgroundColor: c.surface,
         borderRightWidth: 1,
         borderRightColor: c.border,
