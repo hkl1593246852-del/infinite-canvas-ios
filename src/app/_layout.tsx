@@ -23,7 +23,7 @@ export default function RootLayout() {
                         fullScreenGestureEnabled: false,
                     }}
                 >
-                    <Stack.Screen name="index" options={{ title: "无限画布" }} />
+                    <Stack.Screen name="index" options={{ headerShown: false }} />
                     <Stack.Screen name="settings" options={{ title: "设置" }} />
                     <Stack.Screen name="image" options={{ title: "生图工作台" }} />
                     <Stack.Screen name="library" options={{ title: "提示词与素材" }} />
