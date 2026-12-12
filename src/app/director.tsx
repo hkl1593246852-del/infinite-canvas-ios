@@ -962,26 +962,9 @@ export default function DirectorScreen() {
             onMoveShouldSetPanResponder: () => true,
             onPanResponderGrant: (e) => {
                 const touches = e.nativeEvent.touches;
-                // 抓没抓住选中对象：抓住就按当前工具（移动/旋转/缩放）改它，否则转视角
-                let grabbed: string | null = null;
-                {
-                    const snap = stateRef.current;
-                    const sel = snap.objects.find((o) => o.id === snap.selectedId);
-                    if (sel && snap.mode === "director") {
-                        const w = viewSize.current.w || 1;
-                        const hh = viewSize.current.h || 1;
-                        const o2 = snap.orbit;
-                        const eye = [
-                            o2.target[0] + Math.sin(o2.yaw) * Math.cos(o2.pitch) * o2.dist,
-                            o2.target[1] + Math.sin(o2.pitch) * o2.dist,
-                            o2.target[2] + Math.cos(o2.yaw) * Math.cos(o2.pitch) * o2.dist,
-                        ];
-                        const vp2 = mul(perspective(52, w / Math.max(1, hh), 0.05, 200), lookAt(eye, o2.target));
-                        const mid = [sel.pos[0], sel.pos[1] + 0.9 * sel.scale, sel.pos[2]];
-                        const p = project(mul(vp2, TRS(mid, [0, 0, 0], 1)), [0, 0, 0], w, hh);
-                        if (p.ok && Math.hypot(p.x - e.nativeEvent.locationX, p.y - e.nativeEvent.locationY) < 140) grabbed = sel.id;
-                    }
-                }
+                // 有选中对象时，单指拖动一律作用在对象上；双指才转视角（手机上点不中三轴）
+                const selNow = stateRef.current.objects.find((o) => o.id === stateRef.current.selectedId);
+                const grabbed: string | null = stateRef.current.mode === "director" && selNow ? selNow.id : null;
                 dragRef.current = {
                     mode: touches.length > 1 ? "pan" : "orbit",
                     grab: grabbed,
@@ -1097,7 +1080,7 @@ export default function DirectorScreen() {
             },
             onPanResponderRelease: (e) => {
                 const d = dragRef.current;
-                if (d.travel < 8 && !d.grab) pick(e.nativeEvent.locationX, e.nativeEvent.locationY);
+                if (d.travel < 8) pick(e.nativeEvent.locationX, e.nativeEvent.locationY);
                 d.grab = null;
             },
         }),
@@ -1610,6 +1593,14 @@ export default function DirectorScreen() {
                         </View>
                     ) : null}
 
+                    {selectedId ? (
+                        <View pointerEvents="none" style={styles.modePill}>
+                            <Text style={styles.modePillText}>
+                                {toolMode} · 单指拖动调整 · 双指转视角
+                            </Text>
+                        </View>
+                    ) : null}
+
                     {playing || time > 0 ? (
                         <View pointerEvents="none" style={styles.timelineStrip}>
                             <View style={[styles.timelineFill, { width: `${(time / DURATION) * 100}%` as `${number}%` }]} />
@@ -1918,6 +1909,17 @@ const useStyles = makeStyles((c) => ({
     leftGripBar: { width: 3, height: 56, borderRadius: 2, backgroundColor: c.border },
     pillRow: { flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: 6 },
     pillLabel: { color: c.textDim, fontSize: 9, marginTop: 1 },
+    modePill: {
+        position: "absolute",
+        alignSelf: "center",
+        top: 10,
+        paddingHorizontal: 12,
+        paddingVertical: 5,
+        borderRadius: radius.pill,
+        backgroundColor: "rgba(0,0,0,0.55)",
+        zIndex: 25,
+    },
+    modePillText: { color: "#fff", fontSize: 11 },
     ratioWrap: {
         position: "absolute",
         alignSelf: "center",
