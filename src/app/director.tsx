@@ -209,7 +209,7 @@ const FRAG = "precision mediump float; uniform vec3 u_color; void main(){ gl_Fra
 
 const STORE_KEY = "infinite-canvas-director-v1";
 
-type DragState = { mode: "orbit" | "pan"; lastX: number; lastY: number; lastDist: number; travel: number };
+type DragState = { mode: "orbit" | "pan"; lastX: number; lastY: number; lastDist: number; travel: number; grab: string | null };
 
 export default function DirectorScreen() {
     const styles = useStyles();
@@ -277,7 +277,7 @@ export default function DirectorScreen() {
     const redrawRef = useRef<() => void>(() => undefined);
     const viewSize = useRef({ w: 1, h: 1 });
     const loopRef = useRef<number | null>(null);
-    const dragRef = useRef<DragState>({ mode: "orbit", lastX: 0, lastY: 0, lastDist: 0, travel: 0 });
+    const dragRef = useRef<DragState>({ mode: "orbit", lastX: 0, lastY: 0, lastDist: 0, travel: 0, grab: null });
     const lastLabelAt = useRef(0);
     const labelCountRef = useRef(0);
     labelCountRef.current = labels.length;
@@ -560,6 +560,15 @@ export default function DirectorScreen() {
                 proj = perspective(52, w / hh, 0.05, 200);
             }
             const vp = mul(proj, view);
+            // 画幅：按 aspect 在 GL 表面里取一块居中矩形
+            const ar = aspect === "16:9" ? 16 / 9 : aspect === "9:16" ? 9 / 16 : aspect === "1:1" ? 1 : 4 / 3;
+            let vw = w;
+            let vh = hh;
+            if (w / hh > ar) vw = Math.round(hh * ar);
+            else vh = Math.round(w / ar);
+            const vx = Math.round((w - vw) / 2);
+            const vy = Math.round((hh - vh) / 2);
+            gl.viewport(vx, vy, vw, vh);
 
             /* 场景根 */
             const s = snap.scene;
@@ -769,8 +778,29 @@ export default function DirectorScreen() {
             onMoveShouldSetPanResponder: () => true,
             onPanResponderGrant: (e) => {
                 const touches = e.nativeEvent.touches;
+                // 抓没抓住选中对象：抓住就按当前工具（移动/旋转/缩放）改它，否则转视角
+                let grabbed: string | null = null;
+                {
+                    const snap = stateRef.current;
+                    const sel = snap.objects.find((o) => o.id === snap.selectedId);
+                    if (sel && snap.mode === "director") {
+                        const w = viewSize.current.w || 1;
+                        const hh = viewSize.current.h || 1;
+                        const o2 = snap.orbit;
+                        const eye = [
+                            o2.target[0] + Math.sin(o2.yaw) * Math.cos(o2.pitch) * o2.dist,
+                            o2.target[1] + Math.sin(o2.pitch) * o2.dist,
+                            o2.target[2] + Math.cos(o2.yaw) * Math.cos(o2.pitch) * o2.dist,
+                        ];
+                        const vp2 = mul(perspective(52, w / Math.max(1, hh), 0.05, 200), lookAt(eye, o2.target));
+                        const mid = [sel.pos[0], sel.pos[1] + 0.9 * sel.scale, sel.pos[2]];
+                        const p = project(mul(vp2, TRS(mid, [0, 0, 0], 1)), [0, 0, 0], w, hh);
+                        if (p.ok && Math.hypot(p.x - e.nativeEvent.locationX, p.y - e.nativeEvent.locationY) < 90) grabbed = sel.id;
+                    }
+                }
                 dragRef.current = {
                     mode: touches.length > 1 ? "pan" : "orbit",
+                    grab: grabbed,
                     lastX: e.nativeEvent.locationX,
                     lastY: e.nativeEvent.locationY,
                     lastDist: 0,
@@ -835,6 +865,35 @@ export default function DirectorScreen() {
                 d.travel += Math.abs(dx) + Math.abs(dy);
                 if (Math.abs(dx) + Math.abs(dy) > 1) d.mode = "orbit";
                 const snap = stateRef.current;
+                const grabId = d.grab;
+                if (grabId) {
+                    const mode = toolMode;
+                    setObjects((list) =>
+                        list.map((o) => {
+                            if (o.id !== grabId) return o;
+                            if (mode === "移动") {
+                                const k = 0.012 * snap.orbit.dist;
+                                const yaw = snap.orbit.yaw;
+                                const rightX = Math.cos(yaw);
+                                const rightZ = -Math.sin(yaw);
+                                const fwdX = Math.sin(yaw);
+                                const fwdZ = Math.cos(yaw);
+                                return {
+                                    ...o,
+                                    pos: [
+                                        o.pos[0] + (rightX * dx - fwdX * dy) * k,
+                                        o.pos[1],
+                                        o.pos[2] + (rightZ * dx - fwdZ * dy) * k,
+                                    ] as [number, number, number],
+                                };
+                            }
+                            if (mode === "旋转") return { ...o, ry: o.ry + dx * 0.5 };
+                            return { ...o, scale: Math.min(3, Math.max(0.2, o.scale * (1 - dy * 0.004))) };
+                        }),
+                    );
+                    repaint();
+                    return;
+                }
                 const camId = snap.mode === "camera" ? snap.activeCam : null;
                 const cam = camId ? snap.objects.find((o) => o.id === camId && o.kind === "camera") : null;
                 if (cam) {
@@ -862,7 +921,8 @@ export default function DirectorScreen() {
             },
             onPanResponderRelease: (e) => {
                 const d = dragRef.current;
-                if (d.travel < 8) pick(e.nativeEvent.locationX, e.nativeEvent.locationY);
+                if (d.travel < 8 && !d.grab) pick(e.nativeEvent.locationX, e.nativeEvent.locationY);
+                d.grab = null;
             },
         }),
     ).current;
