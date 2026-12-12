@@ -211,7 +211,28 @@ function project(mvp: M4, p: number[], width: number, height: number): { x: numb
 }
 
 type Vec3 = [number, number, number];
-type Quaternion = [number, number, number, number];
+/** 画幅比例对应的居中渲染矩形（网页端画幅遮罩） */
+function aspectViewport(width: number, height: number, aspect: string) {
+    const ar =
+        aspect === "1:1"
+            ? 1
+            : aspect === "2:1"
+              ? 2
+              : aspect === "3:4"
+                ? 3 / 4
+                : aspect === "4:3"
+                  ? 4 / 3
+                  : aspect === "16:9"
+                    ? 16 / 9
+                    : aspect === "21:9"
+                      ? 21 / 9
+                      : aspect === "9:16"
+                        ? 9 / 16
+                        : width / Math.max(1, height);
+    const vw = width / height > ar ? Math.round(height * ar) : width;
+    const vh = width / height > ar ? height : Math.round(width / ar);
+    return { x: Math.round((width - vw) / 2), y: Math.round((height - vh) / 2), width: Math.max(1, vw), height: Math.max(1, vh) };
+}type Quaternion = [number, number, number, number];
 type TransformAxis = "X" | "Y" | "Z" | "XY" | "YZ" | "XZ" | "XYZ" | "E" | "XYZE";
 type DirectorViewState = {
     mode: "director" | "camera";
@@ -232,6 +253,7 @@ type TransformDrag = {
     axis: TransformAxis;
     toolMode: "移动" | "旋转" | "缩放";
     view: DirectorCameraView;
+    frame: { x: number; y: number; width: number; height: number };
     width: number;
     height: number;
     planePoint: Vec3;
@@ -424,13 +446,17 @@ type GizmoHitState = DirectorViewState & {
     scene: SceneSettings;
     selectedId: string | null;
     toolMode: "移动" | "旋转" | "缩放";
+    aspect: string;
 };
 
 function hitTransformGizmo(state: GizmoHitState, x: number, y: number, width: number, height: number): TransformAxis | null {
     if (state.mode !== "director" || !state.selectedId) return null;
     const selected = state.objects.find((object) => object.id === state.selectedId);
     if (!selected) return null;
-    const view = directorCameraView(state, width, height);
+    const frame = aspectViewport(width, height, state.aspect);
+    const lx = x - frame.x;
+    const ly = y - frame.y;
+    const view = directorCameraView(state, frame.width, frame.height);
     const root = TRS(state.scene.position, state.scene.rotation, state.scene.scale);
     const worldPosition = transformPoint(root, selected.pos);
     const distance = Math.hypot(view.eye[0] - worldPosition[0], view.eye[1] - worldPosition[1], view.eye[2] - worldPosition[2]);
@@ -457,20 +483,20 @@ function hitTransformGizmo(state: GizmoHitState, x: number, y: number, width: nu
             hit.score = score;
         }
     };
-    if (state.toolMode !== "旋转") offer("XYZ", Math.hypot(x - center.x, y - center.y), 12);
+    if (state.toolMode !== "旋转") offer("XYZ", Math.hypot(lx - center.x, ly - center.y), 12);
 
     const axisSegments = (axisName: "X" | "Y" | "Z", direction: Vec3) => {
         for (const sign of [-1, 1]) {
             const start = projectWorld(add3(worldPosition, scale3(direction, sign * size * 0.15)));
             const end = projectWorld(add3(worldPosition, scale3(direction, sign * size * 0.65)));
-            if (start.ok && end.ok) offer(axisName, distanceToSegment(x, y, start, end), 17);
+            if (start.ok && end.ok) offer(axisName, distanceToSegment(lx, ly, start, end), 17);
             const handle = projectWorld(add3(worldPosition, scale3(direction, sign * size * 0.54)));
-            if (state.toolMode === "缩放" && handle.ok) offer(axisName, Math.hypot(x - handle.x, y - handle.y), 18);
+            if (state.toolMode === "缩放" && handle.ok) offer(axisName, Math.hypot(lx - handle.x, ly - handle.y), 18);
         }
     };
 
     if (state.toolMode === "旋转") {
-        offer("XYZE", Math.hypot(x - center.x, y - center.y), 12);
+        offer("XYZE", Math.hypot(lx - center.x, ly - center.y), 12);
         const ringAxes: Record<"X" | "Y" | "Z", [Vec3, Vec3]> = {
             X: [[0, 1, 0], [0, 0, 1]],
             Y: [[1, 0, 0], [0, 0, 1]],
@@ -483,7 +509,7 @@ function hitTransformGizmo(state: GizmoHitState, x: number, y: number, width: nu
                 const angle = (index / 64) * Math.PI * 2;
                 const point = add3(worldPosition, add3(scale3(u, Math.cos(angle) * size * 0.5), scale3(v, Math.sin(angle) * size * 0.5)));
                 const projected = projectWorld(point);
-                if (projected.ok && previous) offer(name, distanceToSegment(x, y, previous, projected), 16);
+                if (projected.ok && previous) offer(name, distanceToSegment(lx, ly, previous, projected), 16);
                 previous = projected.ok ? projected : null;
             }
         }
@@ -492,7 +518,7 @@ function hitTransformGizmo(state: GizmoHitState, x: number, y: number, width: nu
             const angle = (index / 64) * Math.PI * 2;
             const point = add3(worldPosition, add3(scale3(view.right, Math.cos(angle) * size * 0.75), scale3(view.up, Math.sin(angle) * size * 0.75)));
             const projected = projectWorld(point);
-            if (projected.ok && previous) offer("E", distanceToSegment(x, y, previous, projected), 17);
+            if (projected.ok && previous) offer("E", distanceToSegment(lx, ly, previous, projected), 17);
             previous = projected.ok ? projected : null;
         }
         return hit.axis;
@@ -509,7 +535,7 @@ function hitTransformGizmo(state: GizmoHitState, x: number, y: number, width: nu
     for (const plane of planes) {
         const point = add3(worldPosition, add3(scale3(plane.u, size * 0.15), scale3(plane.v, size * 0.15)));
         const projected = projectWorld(point);
-        if (projected.ok) offer(plane.axis, Math.hypot(x - projected.x, y - projected.y), 13);
+        if (projected.ok) offer(plane.axis, Math.hypot(lx - projected.x, ly - projected.y), 13);
     }
     axisSegments("X", xAxis);
     axisSegments("Y", yAxis);
@@ -521,7 +547,10 @@ function beginTransformDrag(state: GizmoHitState, x: number, y: number, width: n
     const axis = hitTransformGizmo(state, x, y, width, height);
     const selected = state.objects.find((object) => object.id === state.selectedId);
     if (!axis || !selected) return null;
-    const view = directorCameraView(state, width, height);
+    const frame = aspectViewport(width, height, state.aspect);
+    const lx = x - frame.x;
+    const ly = y - frame.y;
+    const view = directorCameraView(state, frame.width, frame.height);
     const root = TRS(state.scene.position, state.scene.rotation, state.scene.scale);
     const worldPosition = transformPoint(root, selected.pos);
     const parentQuaternion = quaternionFromEuler(state.scene.rotation);
@@ -550,7 +579,7 @@ function beginTransformDrag(state: GizmoHitState, x: number, y: number, width: n
         const direction = axes[axis as "X" | "Y" | "Z"];
         planeNormal = normalize3(cross3(direction, cross3(eye, direction)));
     }
-    const intersection = intersectRayPlane(screenRay(view, x, y, width, height), worldPosition, planeNormal);
+    const intersection = intersectRayPlane(screenRay(view, lx, ly, frame.width, frame.height), worldPosition, planeNormal);
     if (!intersection) return null;
     const rotation = selected.rotation3 ?? [0, 0, 0];
     const startScale = selected.scale3 ?? [1, 1, 1];
@@ -558,8 +587,9 @@ function beginTransformDrag(state: GizmoHitState, x: number, y: number, width: n
         axis,
         toolMode: state.toolMode,
         view,
-        width,
-        height,
+        frame,
+        width: frame.width,
+        height: frame.height,
         planePoint: worldPosition,
         planeNormal,
         pointStart: sub3(intersection, worldPosition),
@@ -576,7 +606,9 @@ function beginTransformDrag(state: GizmoHitState, x: number, y: number, width: n
 
 function applyTransformDrag(object: DObject, drag: TransformDrag, scene: SceneSettings, x: number, y: number): DObject {
     if (object.locked) return object;
-    const intersection = intersectRayPlane(screenRay(drag.view, x, y, drag.width, drag.height), drag.planePoint, drag.planeNormal);
+    const lx = x - drag.frame.x;
+    const ly = y - drag.frame.y;
+    const intersection = intersectRayPlane(screenRay(drag.view, lx, ly, drag.width, drag.height), drag.planePoint, drag.planeNormal);
     if (!intersection) return object;
     const pointEnd = sub3(intersection, drag.worldPosition);
     const offset = sub3(pointEnd, drag.pointStart);
@@ -1214,30 +1246,8 @@ export default function DirectorScreen() {
             }
             const vp = mul(proj, view);
             // 画幅：按 aspect 在 GL 表面里取一块居中矩形
-            const curAspect = stateRef.current.aspect;
-            const ar =
-                curAspect === "1:1"
-                    ? 1
-                    : curAspect === "2:1"
-                      ? 2
-                      : curAspect === "3:4"
-                        ? 3 / 4
-                        : curAspect === "4:3"
-                          ? 4 / 3
-                          : curAspect === "16:9"
-                            ? 16 / 9
-                            : curAspect === "21:9"
-                              ? 21 / 9
-                              : curAspect === "9:16"
-                                ? 9 / 16
-                                : w / hh;
-            let vw = w;
-            let vh = hh;
-            if (w / hh > ar) vw = Math.round(hh * ar);
-            else vh = Math.round(w / ar);
-            const vx = Math.round((w - vw) / 2);
-            const vy = Math.round((hh - vh) / 2);
-            gl.viewport(vx, vy, vw, vh);
+            const frame = aspectViewport(w, hh, stateRef.current.aspect);
+            gl.viewport(frame.x, frame.y, frame.width, frame.height);
 
             /* 场景根 */
             const s = snap.scene;
@@ -1592,14 +1602,17 @@ export default function DirectorScreen() {
                                 scale: o.scale,
                                 ease: "linear" as Ease,
                             });
-                            const topY = o.kind === "camera" ? key.pos[1] + 0.45 : key.pos[1] + 1.92 * key.scale;
+                            const topY =
+                                o.kind === "camera"
+                                    ? key.pos[1] + 0.45
+                                    : key.pos[1] + 1.92 * key.scale * Math.max(...(o.scale3 ?? [1, 1, 1]).map(Math.abs));
                             const p = project(
                                 mul(vp, mul(root, TRS([key.pos[0], topY, key.pos[2]], [0, 0, 0], 1))),
                                 [0, 0, 0],
-                                vs.w,
-                                vs.h,
+                                frame.width,
+                                frame.height,
                             );
-                            return { id: o.id, name: o.name, x: p.x, y: p.y, color: o.colorHex, ok: p.ok };
+                            return { id: o.id, name: o.name, x: p.x + frame.x, y: p.y + frame.y, color: o.colorHex, ok: p.ok };
                         })
                         .filter((x) => x.ok && x.x > -80 && x.x < viewSize.current.w + 80 && x.y > -40 && x.y < viewSize.current.h + 40)
                         .map(({ id, name, x, y, color }) => ({ id, name, x, y, color }));
@@ -1748,9 +1761,12 @@ export default function DirectorScreen() {
     const pick = useCallback((x: number, y: number) => {
         const snap = stateRef.current;
         const vs = viewSize.current;
-        const camera = directorCameraView(snap, vs.w, vs.h);
+        const frame = aspectViewport(vs.w, vs.h, snap.aspect);
+        const lx = x - frame.x;
+        const ly = y - frame.y;
+        const camera = directorCameraView(snap, frame.width, frame.height);
         const viewProjection = mul(
-            perspective(camera.fov, vs.w / Math.max(1, vs.h), 0.05, 200),
+            perspective(camera.fov, frame.width / Math.max(1, frame.height), 0.05, 200),
             lookAtRolled(camera.eye, camera.target, camera.roll),
         );
         const root = TRS(snap.scene.position, snap.scene.rotation, snap.scene.scale);
@@ -1760,9 +1776,9 @@ export default function DirectorScreen() {
             const key = sampleKeys(object.keys, snap.time, { t: 0, pos: object.pos, ry: object.ry, scale: object.scale, ease: "linear" });
             const heightScale = Math.max(...(object.scale3 ?? [1, 1, 1]).map(Math.abs));
             const center = [key.pos[0], key.pos[1] + (object.kind === "camera" ? 0.85 : 0.95 * key.scale * heightScale), key.pos[2]];
-            const point = project(mul(viewProjection, mul(root, TRS(center, [0, 0, 0], 1))), [0, 0, 0], vs.w, vs.h);
+            const point = project(mul(viewProjection, mul(root, TRS(center, [0, 0, 0], 1))), [0, 0, 0], frame.width, frame.height);
             if (!point.ok) return;
-            const distance = Math.hypot(point.x - x, point.y - y);
+            const distance = Math.hypot(point.x - lx, point.y - ly);
             if (distance < best.distance) {
                 best.id = object.id;
                 best.distance = distance;
