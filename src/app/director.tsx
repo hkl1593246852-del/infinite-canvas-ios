@@ -1060,9 +1060,17 @@ export default function DirectorScreen() {
                 const panos = ((proj?.nodes ?? []) as { id: string; type: string; title?: string; metadata?: Record<string, unknown> }[])
                     .filter((n) => n.type === "panorama")
                     .map((n) => {
-                        const key = typeof n.metadata?.storageKey === "string" ? n.metadata.storageKey : "";
-                        const content = typeof n.metadata?.content === "string" ? n.metadata.content : "";
-                        const uri = content && /^(https?:|data:)/.test(content) ? content : key ? storageUrl(serverUrl, key) : "";
+                        const meta = (n.metadata ?? {}) as Record<string, unknown>;
+                        const key = typeof meta.storageKey === "string" ? meta.storageKey : "";
+                        const refs = Array.isArray(meta.references) ? meta.references : [];
+                        // 与网页端 resolveMediaUrl 一致：先直链（content/url/publicUrl/references），再回落到存储键
+                        const direct = [
+                            typeof meta.content === "string" ? meta.content : "",
+                            typeof meta.url === "string" ? meta.url : "",
+                            typeof meta.publicUrl === "string" ? meta.publicUrl : "",
+                            typeof refs[0] === "string" ? refs[0] : "",
+                        ].find((v) => v && /^(https?:|data:)/.test(v));
+                        const uri = direct || (key ? storageUrl(serverUrl, key) : "");
                         return { id: n.id, label: n.title || "全景图", uri };
                     })
                     .filter((n) => Boolean(n.uri));
