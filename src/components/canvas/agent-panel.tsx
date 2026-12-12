@@ -1,16 +1,34 @@
+import {
+    ArrowLeftRight,
+    ArrowUp,
+    Bot,
+    Image as ImageIcon,
+    Menu,
+    PanelRightClose,
+    Settings2,
+    Sparkles,
+    Square,
+    Video as VideoIcon,
+    Wand2,
+} from "lucide-react-native";
 import { useCallback, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 
-import { chatCompletion, pickTextModels, type Catalog, type ChatMessage } from "../../lib/api-extra";
+import { chatCompletion, pickImageModels, pickTextModels, type Catalog, type ChatMessage } from "../../lib/api-extra";
 import { useHaptics } from "../../lib/haptics";
 import { font, gap, makeStyles, radius, useColors } from "../../lib/theme";
 
 type Msg = { id: string; role: "user" | "assistant"; text: string; busy?: boolean };
 
-const SYSTEM = `你是「无限画布」的画布助手，运行在手机里。规则：
+const SYSTEM_AGENT = `你是「无限画布」的创作 Agent，运行在手机里。规则：
 1. 用中文回答，先给方案，再给英文图片提示词（每条以 PROMPT: 开头）；
 2. 需要往画布写内容时，输出 JSON 代码块：{"tool":"insert_text","title":"…","content":"…"} 或 {"tool":"insert_image","title":"…","prompt":"…"}；
 3. 一次最多 3 个操作，不要输出表格。`;
+
+const SYSTEM_CODEX = `你是「无限画布」的 Codex 模式助手。用中文、以工程师口吻回答：
+1. 直接给可执行的改动清单与代码/命令；
+2. 涉及画布时同样用 JSON 代码块 {"tool":"insert_text"|"insert_image", ...}；
+3. 不寒暄，不总结，不解释你自己。`;
 
 const uid = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
@@ -43,7 +61,15 @@ function extractTools(text: string): AgentTool[] {
     return out.slice(0, 3);
 }
 
-/** 画布内右侧 Agent 面板（对齐网页端的创作 Agent 侧栏） */
+const IMAGE_SIZES = ["1:1", "16:9", "9:16", "4:3"];
+const VIDEO_SIZES = ["16:9", "9:16", "1:1"];
+const PRESETS = [
+    { label: "故事分镜", text: "把这句故事拆成 6 个分镜，每个分镜配一句英文图片提示词：" },
+    { label: "产品宣传片", text: "为这个产品写一支 15 秒宣传片的分镜脚本，并给出每个镜头的英文提示词：" },
+    { label: "风格迁移", text: "把选中的图片换成赛博朋克夜景风格，保留构图和人物姿态。" },
+];
+
+/** 画布内右侧创作 Agent 面板（对齐网页端 canvas-assistant-panel.tsx + composer） */
 export function CanvasAgentPanel({
     visible,
     onClose,
@@ -51,6 +77,8 @@ export function CanvasAgentPanel({
     fitBaseUrl,
     fitKey,
     onApply,
+    onUpload,
+    onOpenAssets,
 }: {
     visible: boolean;
     onClose: () => void;
@@ -58,6 +86,8 @@ export function CanvasAgentPanel({
     fitBaseUrl: string;
     fitKey: string;
     onApply: (tool: AgentTool) => Promise<void>;
+    onUpload?: () => void;
+    onOpenAssets?: () => void;
 }) {
     const styles = useStyles();
     const c = useColors();
@@ -65,8 +95,11 @@ export function CanvasAgentPanel({
     const [msgs, setMsgs] = useState<Msg[]>([]);
     const [input, setInput] = useState("");
     const [busy, setBusy] = useState(false);
+    const [codex, setCodex] = useState(false);
     const [model, setModel] = useState("");
-    const listRef = useRef<FlatList<Msg>>(null);
+    const [imageSize, setImageSize] = useState(IMAGE_SIZES[0]);
+    const [videoSize, setVideoSize] = useState(VIDEO_SIZES[0]);
+    const scrollRef = useRef<ScrollView>(null);
 
     const models = useMemo(() => {
         const list = pickTextModels(catalog);
@@ -74,9 +107,11 @@ export function CanvasAgentPanel({
         return { list: list.length ? list : ["gpt-4o-mini"], chosen };
     }, [catalog, model]);
 
+    const imageModels = useMemo(() => pickImageModels(catalog), [catalog]);
+
     const send = useCallback(async () => {
         const text = input.trim();
-        if (!text) return;
+        if (!text || busy) return;
         if (!fitKey) {
             h.warn();
             Alert.alert("还没填令牌", "设置里填上 GouGouAPI 令牌。");
@@ -88,8 +123,9 @@ export function CanvasAgentPanel({
         setInput("");
         setBusy(true);
 
+        const hint = `\n当前画布偏好：图片尺寸 ${imageSize}，视频比例 ${videoSize}。`;
         const history: ChatMessage[] = [
-            { role: "system", content: SYSTEM },
+            { role: "system", content: (codex ? SYSTEM_CODEX : SYSTEM_AGENT) + hint },
             ...msgs.filter((m) => !m.busy).slice(-8).map((m) => ({ role: m.role, content: m.text } as ChatMessage)),
             { role: "user", content: text },
         ];
@@ -110,84 +146,162 @@ export function CanvasAgentPanel({
             setMsgs((m) => m.map((x) => (x.id === pending.id ? { ...x, text: (reply || "（空回复）") + suffix, busy: false } : x)));
             if (notes.length) h.success();
         } catch (e) {
-            setMsgs((m) =>
-                m.map((x) => (x.id === pending.id ? { ...x, text: `失败：${e instanceof Error ? e.message : "未知"}`, busy: false } : x)),
-            );
+            setMsgs((m) => m.map((x) => (x.id === pending.id ? { ...x, text: `失败：${e instanceof Error ? e.message : "未知"}`, busy: false } : x)));
         } finally {
             setBusy(false);
-            setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 150);
+            setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 120);
         }
-    }, [busy, fitBaseUrl, fitKey, h, input, models.chosen, msgs, onApply]);
+    }, [busy, codex, fitBaseUrl, fitKey, h, imageSize, input, models.chosen, msgs, onApply, videoSize]);
 
     if (!visible) return null;
 
     return (
         <View style={styles.root}>
+            {/* 头部：Bot + 标题 + 切换按钮 | 设置 + 收起 */}
             <View style={styles.head}>
-                <Text style={styles.headTitle}>创作 Agent</Text>
-                <Pressable onPress={onClose} hitSlop={8}>
-                    <Text style={styles.headClose}>×</Text>
-                </Pressable>
+                <View style={styles.headLeft}>
+                    <Bot size={16} color={c.text} strokeWidth={2} />
+                    <Text style={styles.headTitle}>{codex ? "Codex" : "创作 Agent"}</Text>
+                    <Pressable
+                        style={styles.swapBtn}
+                        onPress={() => {
+                            h.select();
+                            setCodex((v) => !v);
+                        }}
+                        disabled={busy}
+                    >
+                        <ArrowLeftRight size={13} color={c.text} strokeWidth={2} />
+                        <Text style={styles.swapText}>{codex ? "创作 Agent" : "Codex"}</Text>
+                    </Pressable>
+                </View>
+                <View style={styles.headRight}>
+                    <Pressable
+                        style={styles.iconBtn}
+                        hitSlop={6}
+                        onPress={() =>
+                            Alert.alert("文本模型", models.chosen, [
+                                ...models.list.slice(0, 6).map((m) => ({ text: m, onPress: () => setModel(m) })),
+                                { text: "取消", style: "cancel" as const },
+                            ])
+                        }
+                    >
+                        <Settings2 size={16} color={c.textDim} strokeWidth={2} />
+                    </Pressable>
+                    <Pressable style={styles.iconBtn} hitSlop={6} onPress={onClose}>
+                        <PanelRightClose size={16} color={c.textDim} strokeWidth={2} />
+                    </Pressable>
+                </View>
             </View>
 
-            <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={styles.modelScroll}
-                contentContainerStyle={styles.modelRow}
-            >
-                {models.list.slice(0, 6).map((m) => (
-                    <Pressable
-                        key={m}
-                        onPress={() => setModel(m)}
-                        style={[styles.modelChip, models.chosen === m && styles.modelChipActive]}
-                    >
-                        <Text style={[styles.modelText, models.chosen === m && { color: c.accent }]} numberOfLines={1}>
-                            {m}
-                        </Text>
-                    </Pressable>
-                ))}
-            </ScrollView>
-
-            <FlatList
-                ref={listRef}
-                data={msgs}
-                keyExtractor={(m) => m.id}
-                contentContainerStyle={{ padding: gap.md, gap: gap.sm }}
-                ListEmptyComponent={
-                    <View style={{ paddingTop: gap.xl, gap: gap.sm, alignItems: "center" }}>
+            {/* 正文 */}
+            <ScrollView ref={scrollRef} style={{ flex: 1 }} contentContainerStyle={styles.body}>
+                {msgs.length === 0 ? (
+                    <View style={styles.empty}>
+                        <View style={styles.emptyIcon}>
+                            <Sparkles size={20} color={c.textDim} strokeWidth={1.8} />
+                        </View>
                         <Text style={styles.emptyTitle}>从一个想法开始</Text>
                         <Text style={styles.emptyText}>描述故事、宣传片或现有素材，Agent 会与你沟通并直接操作当前画布</Text>
                     </View>
-                }
-                renderItem={({ item }) => (
-                    <View style={[styles.bubble, item.role === "user" ? styles.bubbleUser : styles.bubbleBot]}>
-                        {item.busy ? (
-                            <View style={{ flexDirection: "row", alignItems: "center", gap: gap.sm }}>
-                                <ActivityIndicator color={c.accent} size="small" />
-                                <Text style={styles.bubbleText}>思考中…</Text>
-                            </View>
-                        ) : (
-                            <Text style={styles.bubbleText} selectable>
-                                {item.text}
-                            </Text>
-                        )}
-                    </View>
+                ) : (
+                    msgs.map((m) => (
+                        <View key={m.id} style={[styles.bubble, m.role === "user" ? styles.bubbleUser : styles.bubbleBot]}>
+                            {m.busy ? (
+                                <View style={{ flexDirection: "row", alignItems: "center", gap: gap.sm }}>
+                                    <ActivityIndicator color={c.accent} size="small" />
+                                    <Text style={styles.bubbleText}>思考中…</Text>
+                                </View>
+                            ) : (
+                                <Text style={styles.bubbleText} selectable>
+                                    {m.text}
+                                </Text>
+                            )}
+                        </View>
+                    ))
                 )}
-            />
+            </ScrollView>
 
-            <View style={styles.inputBar}>
-                <TextInput
-                    value={input}
-                    onChangeText={setInput}
-                    placeholder="描述创作目标，或让我继续操作画布"
-                    placeholderTextColor={c.textFaint}
-                    multiline
-                    style={styles.input}
-                />
-                <Pressable style={[styles.sendBtn, busy && { opacity: 0.5 }]} onPress={() => void send()} disabled={busy}>
-                    <Text style={styles.sendText}>↑</Text>
-                </Pressable>
+            {/* 输入器：网页端 px-2 pb-2 卡片 */}
+            <View style={styles.composerOuter}>
+                <View style={styles.composerCard}>
+                    <TextInput
+                        value={input}
+                        onChangeText={setInput}
+                        placeholder="描述创作目标，或让我继续操作画布"
+                        placeholderTextColor={c.textFaint}
+                        multiline
+                        style={styles.composerInput}
+                    />
+                    <View style={styles.composerRow}>
+                        <View style={styles.composerLeft}>
+                            <Pressable
+                                style={styles.iconBtn}
+                                hitSlop={6}
+                                onPress={() =>
+                                    Alert.alert("添加素材", undefined, [
+                                        { text: "上传文件", onPress: onUpload },
+                                        { text: "我的素材", onPress: onOpenAssets },
+                                        { text: "取消", style: "cancel" },
+                                    ])
+                                }
+                            >
+                                <Menu size={16} color={c.text} strokeWidth={2} />
+                            </Pressable>
+                            <Pressable
+                                style={styles.iconBtn}
+                                hitSlop={6}
+                                onPress={() =>
+                                    Alert.alert("快捷提示", undefined, [
+                                        ...PRESETS.map((p) => ({ text: p.label, onPress: () => setInput(p.text) })),
+                                        { text: "取消", style: "cancel" as const },
+                                    ])
+                                }
+                            >
+                                <Wand2 size={16} color={c.text} strokeWidth={2} />
+                            </Pressable>
+                            <Pressable
+                                style={styles.paramChip}
+                                onPress={() => {
+                                    const i = IMAGE_SIZES.indexOf(imageSize);
+                                    setImageSize(IMAGE_SIZES[(i + 1) % IMAGE_SIZES.length]);
+                                }}
+                            >
+                                <ImageIcon size={13} color={c.textDim} strokeWidth={2} />
+                                <Text style={styles.paramText}>{imageSize}</Text>
+                            </Pressable>
+                            <Pressable
+                                style={styles.paramChip}
+                                onPress={() => {
+                                    const i = VIDEO_SIZES.indexOf(videoSize);
+                                    setVideoSize(VIDEO_SIZES[(i + 1) % VIDEO_SIZES.length]);
+                                }}
+                            >
+                                <VideoIcon size={13} color={c.textDim} strokeWidth={2} />
+                                <Text style={styles.paramText}>{videoSize}</Text>
+                            </Pressable>
+                        </View>
+                        <View style={styles.composerRight}>
+                            <Pressable
+                                style={styles.iconBtn}
+                                hitSlop={6}
+                                onPress={() => Alert.alert("图片模型", imageModels[0] ?? "未配置")}
+                            >
+                                <Settings2 size={16} color={c.textDim} strokeWidth={2} />
+                            </Pressable>
+                            <Pressable
+                                style={[styles.sendBtn, (busy || !input.trim()) && { opacity: 0.45 }]}
+                                onPress={() => void send()}
+                                disabled={busy || !input.trim()}
+                            >
+                                {busy ? (
+                                    <Square size={14} color={c.accentText} strokeWidth={2.4} />
+                                ) : (
+                                    <ArrowUp size={16} color={c.accentText} strokeWidth={2.4} />
+                                )}
+                            </Pressable>
+                        </View>
+                    </View>
+                </View>
             </View>
         </View>
     );
@@ -199,71 +313,94 @@ const useStyles = makeStyles((c) => ({
         top: 0,
         right: 0,
         bottom: 0,
-        width: 320,
+        width: "94%",
         backgroundColor: c.surface,
         borderLeftWidth: 1,
         borderLeftColor: c.border,
-        paddingTop: gap.md,
     },
     head: {
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "space-between",
-        paddingHorizontal: gap.md,
-        paddingBottom: gap.sm,
+        gap: gap.sm,
+        paddingHorizontal: 16,
+        paddingVertical: 12,
         borderBottomWidth: 1,
         borderBottomColor: c.borderSoft,
     },
-    headTitle: { color: c.text, fontSize: font.md, fontWeight: "700" },
-    headClose: { color: c.textDim, fontSize: font.lg },
-    modelScroll: { maxHeight: 42, flexGrow: 0 },
-    modelRow: { paddingHorizontal: gap.md, paddingVertical: 6, gap: gap.sm, alignItems: "center" },
-    modelChip: {
-        paddingHorizontal: gap.md,
-        paddingVertical: 6,
-        borderRadius: radius.pill,
+    headLeft: { flexDirection: "row", alignItems: "center", gap: 8, flex: 1, minWidth: 0 },
+    headTitle: { color: c.text, fontSize: font.md, fontWeight: "600" },
+    swapBtn: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 4,
+        height: 28,
+        paddingHorizontal: 10,
+        borderRadius: 6,
         borderWidth: 1,
         borderColor: c.border,
-        backgroundColor: c.surfaceAlt,
-        maxWidth: 150,
-        alignSelf: "center",
     },
-    modelChipActive: { borderColor: c.accent, backgroundColor: c.accentSoft },
-    modelText: { color: c.textDim, fontSize: font.xs },
+    swapText: { color: c.text, fontSize: font.xs },
+    headRight: { flexDirection: "row", alignItems: "center", gap: 4 },
+    iconBtn: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
+    body: { flexGrow: 1, paddingHorizontal: 16, paddingVertical: 16, gap: gap.sm },
+    empty: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 24, paddingTop: 120 },
+    emptyIcon: {
+        width: 48,
+        height: 48,
+        borderRadius: 16,
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: c.surfaceAlt,
+    },
+    emptyTitle: { color: c.text, fontSize: font.lg, fontWeight: "500", marginTop: 16 },
+    emptyText: { color: c.textDim, fontSize: font.sm, lineHeight: 22, textAlign: "center", marginTop: 8, maxWidth: 260 },
     bubble: { borderRadius: radius.lg, padding: gap.md, maxWidth: "96%" },
     bubbleUser: { alignSelf: "flex-end", backgroundColor: c.accentSoft, borderWidth: 1, borderColor: c.accent },
     bubbleBot: { alignSelf: "flex-start", backgroundColor: c.surfaceAlt, borderWidth: 1, borderColor: c.border },
-    bubbleText: { color: c.text, fontSize: font.sm, lineHeight: 19 },
-    emptyTitle: { color: c.text, fontSize: font.lg, fontWeight: "700", textAlign: "center" },
-    emptyText: { color: c.textDim, fontSize: font.xs, lineHeight: 18, textAlign: "center", paddingHorizontal: gap.md },
-    inputBar: {
-        flexDirection: "row",
-        alignItems: "flex-end",
-        gap: gap.sm,
-        padding: gap.md,
-        borderTopWidth: 1,
-        borderTopColor: c.borderSoft,
-    },
-    input: {
-        flex: 1,
-        minHeight: 42,
-        maxHeight: 110,
-        backgroundColor: c.bg,
-        borderRadius: radius.md,
+    bubbleText: { color: c.text, fontSize: font.sm, lineHeight: 20 },
+    composerOuter: { paddingHorizontal: 8, paddingBottom: 8 },
+    composerCard: {
+        borderRadius: radius.lg,
         borderWidth: 1,
         borderColor: c.border,
+        backgroundColor: c.surface,
+        paddingHorizontal: 12,
+        paddingTop: 12,
+        paddingBottom: 12,
+        gap: 8,
+    },
+    composerInput: {
+        minHeight: 80,
+        maxHeight: 220,
         color: c.text,
         fontSize: font.sm,
-        paddingHorizontal: gap.md,
-        paddingVertical: 9,
+        lineHeight: 20,
+        textAlignVertical: "top",
+        paddingHorizontal: 4,
+        paddingVertical: 0,
     },
+    composerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 8 },
+    composerLeft: { flexDirection: "row", alignItems: "center", gap: 4, flex: 1, minWidth: 0 },
+    composerRight: { flexDirection: "row", alignItems: "center", gap: 4 },
+    paramChip: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 4,
+        height: 32,
+        paddingHorizontal: 10,
+        borderRadius: radius.pill,
+        borderWidth: 1,
+        borderColor: c.border,
+        maxWidth: 116,
+    },
+    paramText: { color: c.textDim, fontSize: font.xs },
     sendBtn: {
-        width: 38,
-        height: 38,
-        borderRadius: 19,
+        width: 40,
+        height: 40,
+        borderRadius: 20,
         backgroundColor: c.accent,
         alignItems: "center",
         justifyContent: "center",
     },
-    sendText: { color: c.accentText, fontSize: font.lg, fontWeight: "800" },
 }));

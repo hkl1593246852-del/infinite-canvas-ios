@@ -1,198 +1,277 @@
-import { useMemo, useState } from "react";
+import {
+    ChevronDown,
+    Folder,
+    Globe2,
+    Image as ImageIcon,
+    Layers3,
+    Music,
+    Search,
+    Settings2,
+    Type,
+    Video as VideoIcon,
+    X,
+} from "lucide-react-native";
+import { useEffect, useMemo, useState } from "react";
 import { Image, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 
-import { NODE_LABEL, type CanvasNodeData } from "../../lib/types";
+import { fetchPrompts, type PromptItem } from "../../lib/api-extra";
+import { useAppStore } from "../../lib/store";
+import { NODE_LABEL, CanvasNodeType, type CanvasNodeData } from "../../lib/types";
 import { font, gap, makeStyles, radius, useColors } from "../../lib/theme";
 
-type Tab = "canvas" | "assets";
+type Tab = "canvas" | "assets" | "prompts";
 
-/** 左侧面板：元素计数、搜索、节点卡片列表（对齐网页端左栏） */
+const TYPE_ICON: Record<string, typeof Type> = {
+    [CanvasNodeType.Image]: ImageIcon,
+    [CanvasNodeType.Panorama]: Globe2,
+    [CanvasNodeType.Director]: Layers3,
+    [CanvasNodeType.Video]: VideoIcon,
+    [CanvasNodeType.Audio]: Music,
+    [CanvasNodeType.Text]: Type,
+    [CanvasNodeType.Config]: Settings2,
+    [CanvasNodeType.Group]: Folder,
+};
+
+const FILTERS: { key: string; label: string }[] = [
+    { key: "all", label: "全部" },
+    { key: CanvasNodeType.Image, label: "图片" },
+    { key: CanvasNodeType.Video, label: "视频" },
+    { key: CanvasNodeType.Audio, label: "音频" },
+    { key: CanvasNodeType.Panorama, label: "全景" },
+    { key: CanvasNodeType.Text, label: "文本" },
+];
+
+/** 画布左侧面板：画布 / 资产 / 提示词库（对齐网页端 canvas-side-panel.tsx） */
 export function CanvasSidePanel({
     nodes,
-    onLocate,
-    onPickType,
+    selectedIds,
     resolveImage,
+    onLocate,
+    onInsertPrompt,
     onClose,
 }: {
     nodes: CanvasNodeData[];
-    onLocate: (id: string) => void;
-    onPickType: (type: "image" | "video" | "audio" | "text" | "panorama") => void;
+    selectedIds: string[];
     resolveImage: (n: CanvasNodeData) => string | null;
+    onLocate: (nodeId: string) => void;
+    onInsertPrompt?: (text: string) => void;
     onClose: () => void;
 }) {
     const styles = useStyles();
     const c = useColors();
+    const serverUrl = useAppStore((s) => s.serverUrl);
     const [tab, setTab] = useState<Tab>("canvas");
     const [keyword, setKeyword] = useState("");
+    const [filter, setFilter] = useState("all");
+    const [prompts, setPrompts] = useState<PromptItem[]>([]);
 
-    const filtered = useMemo(() => {
-        const k = keyword.trim().toLowerCase();
-        if (!k) return nodes;
-        return nodes.filter((n) => (n.title ?? "").toLowerCase().includes(k) || (NODE_LABEL[n.type] ?? "").includes(k));
-    }, [keyword, nodes]);
+    useEffect(() => {
+        if (tab !== "prompts" || prompts.length) return;
+        fetchPrompts(serverUrl, { pageSize: 30 })
+            .then((res) => setPrompts((res as { items?: PromptItem[] }).items ?? []))
+            .catch(() => setPrompts([]));
+    }, [prompts.length, serverUrl, tab]);
 
-    const counts = useMemo(() => {
-        const map: Record<string, number> = {};
-        nodes.forEach((n) => {
-            map[n.type] = (map[n.type] ?? 0) + 1;
+    const rows = useMemo(() => {
+        const q = keyword.trim().toLowerCase();
+        return nodes.filter((n) => {
+            if (filter !== "all" && n.type !== filter) return false;
+            if (!q) return true;
+            return [n.title, NODE_LABEL[n.type], n.metadata?.content, n.metadata?.prompt]
+                .filter(Boolean)
+                .join(" ")
+                .toLowerCase()
+                .includes(q);
         });
-        return map;
-    }, [nodes]);
+    }, [filter, keyword, nodes]);
+
+    const assets = useMemo(
+        () => nodes.filter((n) => n.type === CanvasNodeType.Image || n.type === CanvasNodeType.Panorama).filter((n) => resolveImage(n)),
+        [nodes, resolveImage],
+    );
+
+    const filterLabel = FILTERS.find((f) => f.key === filter)?.label ?? "全部";
 
     return (
         <View style={styles.root}>
             <View style={styles.tabs}>
-                <Pressable onPress={() => setTab("canvas")} style={[styles.tab, tab === "canvas" && styles.tabActive]}>
-                    <Text style={[styles.tabText, tab === "canvas" && styles.tabTextActive]}>画布</Text>
-                </Pressable>
-                <Pressable onPress={() => setTab("assets")} style={[styles.tab, tab === "assets" && styles.tabActive]}>
-                    <Text style={[styles.tabText, tab === "assets" && styles.tabTextActive]}>资产</Text>
-                </Pressable>
-                <Pressable style={styles.closeBtn} onPress={onClose} hitSlop={8}>
-                    <Text style={styles.closeText}>‹</Text>
+                {(
+                    [
+                        { key: "canvas", label: "画布" },
+                        { key: "assets", label: "资产" },
+                        { key: "prompts", label: "提示词库" },
+                    ] as { key: Tab; label: string }[]
+                ).map((t) => {
+                    const on = tab === t.key;
+                    return (
+                        <Pressable key={t.key} onPress={() => setTab(t.key)} style={styles.tabBtn}>
+                            <Text style={[styles.tabText, on ? null : { opacity: 0.45 }]}>{t.label}</Text>
+                            {on ? <View style={styles.tabUnderline} /> : null}
+                        </Pressable>
+                    );
+                })}
+                <View style={{ flex: 1 }} />
+                <Pressable onPress={onClose} hitSlop={8} style={styles.closeBtn}>
+                    <X size={16} color={c.textDim} strokeWidth={2} />
                 </Pressable>
             </View>
 
-            <View style={styles.countRow}>
-                <Text style={styles.count}>画布元素 {nodes.length}</Text>
-                <Text style={styles.count}>全部 ⌄</Text>
-            </View>
+            {tab === "canvas" ? (
+                <View style={{ flex: 1 }}>
+                    <View style={styles.elHead}>
+                        <Text style={styles.elLabel}>画布元素</Text>
+                        <Text style={styles.elCount}>{nodes.length}</Text>
+                        <Pressable
+                            style={styles.filterChip}
+                            onPress={() => {
+                                const i = FILTERS.findIndex((f) => f.key === filter);
+                                setFilter(FILTERS[(i + 1) % FILTERS.length].key);
+                            }}
+                        >
+                            <Text style={styles.filterText}>{filterLabel}</Text>
+                            <ChevronDown size={12} color={c.textDim} strokeWidth={2} />
+                        </Pressable>
+                    </View>
 
-            <View style={styles.searchBox}>
-                <Text style={styles.searchIcon}>⌕</Text>
-                <TextInput
-                    value={keyword}
-                    onChangeText={setKeyword}
-                    placeholder="搜索节点"
-                    placeholderTextColor={c.textFaint}
-                    style={styles.searchInput}
-                />
-            </View>
+                    <View style={styles.searchWrap}>
+                        <Search size={14} color={c.textFaint} strokeWidth={2} />
+                        <TextInput
+                            value={keyword}
+                            onChangeText={setKeyword}
+                            placeholder="搜索节点"
+                            placeholderTextColor={c.textFaint}
+                            style={styles.searchInput}
+                        />
+                    </View>
+
+                    <ScrollView contentContainerStyle={styles.list}>
+                        {rows.length === 0 ? <Text style={styles.empty}>没有匹配的节点</Text> : null}
+                        {rows.map((n) => {
+                            const uri = resolveImage(n);
+                            const Icon = TYPE_ICON[n.type] ?? Type;
+                            const on = selectedIds.includes(n.id);
+                            return (
+                                <Pressable
+                                    key={n.id}
+                                    onPress={() => onLocate(n.id)}
+                                    style={[styles.row, on ? { backgroundColor: c.accentSoft } : null]}
+                                >
+                                    <View style={styles.rowIcon}>
+                                        {uri ? (
+                                            <Image source={{ uri }} style={{ width: 40, height: 40 }} />
+                                        ) : (
+                                            <Icon size={16} color={c.textDim} strokeWidth={1.8} />
+                                        )}
+                                    </View>
+                                    <View style={{ flex: 1, minWidth: 0 }}>
+                                        <Text style={styles.rowTitle} numberOfLines={1}>
+                                            {n.title || NODE_LABEL[n.type]}
+                                        </Text>
+                                        <Text style={styles.rowType}>{NODE_LABEL[n.type]}</Text>
+                                    </View>
+                                </Pressable>
+                            );
+                        })}
+                    </ScrollView>
+                </View>
+            ) : null}
 
             {tab === "assets" ? (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.typeRow}>
-                    {(["image", "video", "audio", "text", "panorama"] as const).map((t) => (
-                        <Pressable key={t} onPress={() => onPickType(t)} style={styles.typeChip}>
-                            <Text style={styles.typeChipText}>
-                                {NODE_LABEL[t as keyof typeof NODE_LABEL] ?? t}
-                                {counts[t] ? ` · ${counts[t]}` : ""}
+                <ScrollView contentContainerStyle={styles.grid}>
+                    {assets.length === 0 ? <Text style={styles.empty}>画布上还没有图片素材</Text> : null}
+                    {assets.map((n) => {
+                        const uri = resolveImage(n);
+                        return (
+                            <Pressable key={n.id} onPress={() => onLocate(n.id)} style={styles.gridCell}>
+                                {uri ? <Image source={{ uri }} style={styles.gridImg} /> : null}
+                                <Text style={styles.gridLabel} numberOfLines={1}>
+                                    {n.title || NODE_LABEL[n.type]}
+                                </Text>
+                            </Pressable>
+                        );
+                    })}
+                </ScrollView>
+            ) : null}
+
+            {tab === "prompts" ? (
+                <ScrollView contentContainerStyle={styles.list}>
+                    {prompts.length === 0 ? <Text style={styles.empty}>提示词库是空的</Text> : null}
+                    {prompts.map((p) => (
+                        <Pressable key={p.id} onPress={() => onInsertPrompt?.(p.prompt)} style={styles.promptRow}>
+                            <Text style={styles.rowTitle} numberOfLines={1}>
+                                {p.title || "未命名提示词"}
+                            </Text>
+                            <Text style={styles.promptText} numberOfLines={2}>
+                                {p.prompt}
                             </Text>
                         </Pressable>
                     ))}
                 </ScrollView>
             ) : null}
-
-            <ScrollView contentContainerStyle={{ paddingBottom: gap.xl }}>
-                {filtered.length === 0 ? (
-                    <Text style={styles.empty}>画布暂无节点</Text>
-                ) : (
-                    filtered.map((n) => {
-                        const uri = resolveImage(n);
-                        const glyph =
-                            n.type === "image"
-                                ? "▣"
-                                : n.type === "video"
-                                  ? "▶"
-                                  : n.type === "audio"
-                                    ? "♪"
-                                    : n.type === "panorama"
-                                      ? "◍"
-                                      : "T";
-                        return (
-                            <Pressable
-                                key={n.id}
-                                style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
-                                onPress={() => onLocate(n.id)}
-                            >
-                                {uri ? (
-                                    <Image source={{ uri }} style={styles.iconBox} />
-                                ) : (
-                                    <View style={styles.iconBox}>
-                                        <Text style={styles.iconGlyph}>{glyph}</Text>
-                                    </View>
-                                )}
-                                <View style={{ flex: 1 }}>
-                                    <Text style={styles.cardTitle} numberOfLines={1}>
-                                        {n.title || NODE_LABEL[n.type]}
-                                    </Text>
-                                    <Text style={styles.cardMeta}>{NODE_LABEL[n.type]}</Text>
-                                </View>
-                            </Pressable>
-                        );
-                    })
-                )}
-            </ScrollView>
         </View>
     );
 }
 
 const useStyles = makeStyles((c) => ({
     root: {
-        width: 248,
+        position: "absolute",
+        left: 0,
+        top: 0,
+        bottom: 0,
+        width: 300,
         backgroundColor: c.surface,
         borderRightWidth: 1,
         borderRightColor: c.border,
-        paddingTop: gap.sm,
-        paddingHorizontal: gap.sm,
-        gap: gap.sm,
     },
-    tabs: { flexDirection: "row", alignItems: "center", gap: gap.md, paddingHorizontal: 2 },
-    tab: { paddingVertical: 4 },
-    tabActive: { borderBottomWidth: 2, borderBottomColor: c.accent },
-    tabText: { color: c.textDim, fontSize: font.md, fontWeight: "600" },
-    tabTextActive: { color: c.text },
-    closeBtn: { marginLeft: "auto", padding: 4 },
-    closeText: { color: c.textDim, fontSize: font.lg },
-    countRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 2 },
-    count: { color: c.textFaint, fontSize: font.xs },
-    searchBox: {
+    tabs: { flexDirection: "row", alignItems: "center", gap: 18, paddingHorizontal: 16, paddingTop: 14 },
+    tabBtn: { paddingBottom: 6 },
+    tabText: { color: c.text, fontSize: font.md, fontWeight: "600" },
+    tabUnderline: { position: "absolute", left: 0, right: 0, bottom: 0, height: 2, borderRadius: 1, backgroundColor: c.accent },
+    closeBtn: { padding: 4, marginBottom: 6 },
+    elHead: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingBottom: 10, paddingTop: 4 },
+    elLabel: { color: c.textDim, fontSize: font.xs, fontWeight: "500" },
+    elCount: { color: c.textFaint, fontSize: font.xs },
+    filterChip: {
         flexDirection: "row",
         alignItems: "center",
-        gap: gap.xs,
-        backgroundColor: c.bg,
+        gap: 3,
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+        borderRadius: radius.sm,
+    },
+    filterText: { color: c.textDim, fontSize: font.xs },
+    searchWrap: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        marginHorizontal: 12,
+        marginBottom: 10,
+        paddingHorizontal: 10,
+        height: 34,
         borderRadius: radius.sm,
         borderWidth: 1,
         borderColor: c.border,
-        paddingHorizontal: gap.sm,
-        paddingVertical: 6,
+        backgroundColor: c.surfaceAlt,
     },
-    searchIcon: { color: c.textFaint, fontSize: font.sm },
     searchInput: { flex: 1, color: c.text, fontSize: font.sm, padding: 0 },
-    typeRow: { gap: gap.sm, paddingVertical: 2 },
-    typeChip: {
-        paddingHorizontal: gap.sm,
-        paddingVertical: 5,
-        borderRadius: radius.pill,
-        backgroundColor: c.surfaceAlt,
-        borderWidth: 1,
-        borderColor: c.border,
-    },
-    typeChipText: { color: c.textDim, fontSize: font.xs },
-    empty: { color: c.textFaint, fontSize: font.sm, paddingVertical: gap.xl, textAlign: "center" },
-    card: {
-        flexDirection: "row",
-        alignItems: "center",
-        gap: gap.md,
-        paddingVertical: gap.sm,
-        paddingHorizontal: gap.sm,
-        borderRadius: radius.md,
-        backgroundColor: c.surfaceAlt,
-        borderWidth: 1,
-        borderColor: c.borderSoft,
-        marginBottom: 6,
-    },
-    cardPressed: { borderColor: c.info },
-    iconBox: {
-        width: 36,
-        height: 36,
-        borderRadius: radius.sm,
-        backgroundColor: c.surface,
+    list: { paddingHorizontal: 8, paddingBottom: 24, gap: 6 },
+    empty: { color: c.textFaint, fontSize: font.xs, padding: gap.md },
+    row: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 8, paddingHorizontal: 8, borderRadius: radius.sm },
+    rowIcon: {
+        width: 40,
+        height: 40,
+        borderRadius: 6,
+        overflow: "hidden",
         alignItems: "center",
         justifyContent: "center",
-        borderWidth: 1,
-        borderColor: c.border,
+        backgroundColor: c.surfaceAlt,
     },
-    iconGlyph: { color: c.textDim, fontSize: font.lg },
-    cardTitle: { color: c.text, fontSize: font.sm, fontWeight: "600" },
-    cardMeta: { color: c.textFaint, fontSize: font.xs, marginTop: 2 },
+    rowTitle: { color: c.text, fontSize: font.sm, fontWeight: "500" },
+    rowType: { color: c.textFaint, fontSize: 11, marginTop: 1 },
+    grid: { flexDirection: "row", flexWrap: "wrap", padding: 12, gap: 8 },
+    gridCell: { width: 128, gap: 4 },
+    gridImg: { width: 128, height: 96, borderRadius: radius.sm, backgroundColor: c.surfaceAlt },
+    gridLabel: { color: c.textDim, fontSize: 10 },
+    promptRow: { paddingVertical: 8, paddingHorizontal: 8, gap: 2, borderBottomWidth: 1, borderBottomColor: c.borderSoft },
+    promptText: { color: c.textFaint, fontSize: 11, lineHeight: 15 },
 }));

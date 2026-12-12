@@ -20,6 +20,13 @@ import {
 import Slider from "@react-native-community/slider";
 import {
     Aperture,
+    Bot,
+    LayoutGrid,
+    Menu,
+    Moon,
+    PanelLeftClose,
+    PanelLeftOpen,
+    Sun,
     FolderOpen,
     Library,
     Redo2,
@@ -1251,12 +1258,16 @@ export default function CanvasScreen() {
 
     return (
         <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-            <View style={[styles.topBar, { paddingTop: insets.top + gap.sm }]}>
-                <Pressable style={styles.roundBtn} onPress={() => { h.tap(); void save().then(() => router.back()); }} hitSlop={8}>
-                    <Text style={styles.roundBtnText}>×</Text>
+                        <View style={[styles.topBar, { paddingTop: insets.top + gap.sm }]}>
+                <Pressable style={styles.barBtn} onPress={() => { h.tap(); setSideOpen((v) => !v); }} hitSlop={8}>
+                    {sideOpen ? (
+                        <PanelLeftClose size={17} color={c.text} strokeWidth={1.9} />
+                    ) : (
+                        <PanelLeftOpen size={17} color={c.text} strokeWidth={1.9} />
+                    )}
                 </Pressable>
-                <Pressable style={styles.menuBtn} onPress={() => { h.tap(); setMoreOpen(true); }} hitSlop={6}>
-                    <Text style={styles.menuGlyph}>☰</Text>
+                <Pressable style={styles.barBtn} onPress={() => { h.tap(); setMoreOpen(true); }} hitSlop={8}>
+                    <Menu size={19} color={c.text} strokeWidth={1.9} />
                 </Pressable>
                 <Pressable style={styles.titleChip} onPress={() => { h.select(); setTitleOpen(true); }}>
                     <Text style={styles.titleText} numberOfLines={1}>
@@ -1264,23 +1275,24 @@ export default function CanvasScreen() {
                     </Text>
                     <Text style={styles.chev}>⌄</Text>
                 </Pressable>
-                <View style={styles.topRight}>
-                    <Pressable style={styles.creditChip} onPress={() => { h.select(); toggleTheme(); }}>
-                        <Text style={styles.creditText}>⚡{Math.round(credits)}</Text>
-                    </Pressable>
-                    <Pressable style={styles.roundBtn} onPress={() => { h.tap(); setAgentOpen(true); }} hitSlop={8}>
-                        <Text style={styles.listIcon}>◈</Text>
-                    </Pressable>
-                    <Pressable style={styles.roundBtn} onPress={() => { h.tap(); setListOpen(true); }} hitSlop={8}>
-                        <Text style={styles.listIcon}>≡</Text>
-                    </Pressable>
-                </View>
+                <View style={{ flex: 1 }} />
+                <Pressable style={styles.barBtn} onPress={() => { h.tap(); arrange(); }} hitSlop={8}>
+                    <LayoutGrid size={17} color={c.textDim} strokeWidth={1.9} />
+                </Pressable>
+                <Pressable style={styles.barBtn} onPress={() => { h.select(); toggleTheme(); }} hitSlop={8}>
+                    {isDark ? <Sun size={17} color={c.textDim} strokeWidth={1.9} /> : <Moon size={17} color={c.textDim} strokeWidth={1.9} />}
+                </Pressable>
+                <Pressable style={styles.agentBtn} onPress={() => { h.tap(); setAgentOpen(true); }} hitSlop={8}>
+                    <Bot size={16} color={c.accentText} strokeWidth={2} />
+                    <Text style={styles.agentBtnText}>Agent</Text>
+                </Pressable>
             </View>
 
-            <View style={styles.body}>
+<View style={styles.body}>
             {sideOpen ? (
                 <CanvasSidePanel
                     nodes={nodes}
+                    selectedIds={selectedIds}
                     resolveImage={(n) => imageUriOf(n, serverUrl)}
                     onLocate={(nodeId) => {
                         const n = nodes.find((x) => x.id === nodeId);
@@ -1288,19 +1300,7 @@ export default function CanvasScreen() {
                         setSelectedIds([nodeId]);
                         setVp((prev) => ({ tx: -n.position.x * prev.k + 120, ty: -n.position.y * prev.k + 220, k: prev.k }));
                     }}
-                    onPickType={(t) =>
-                        addNode(
-                            t === "image"
-                                ? CanvasNodeType.Image
-                                : t === "video"
-                                  ? CanvasNodeType.Video
-                                  : t === "audio"
-                                    ? CanvasNodeType.Audio
-                                    : t === "panorama"
-                                      ? CanvasNodeType.Panorama
-                                      : CanvasNodeType.Text,
-                        )
-                    }
+                    onInsertPrompt={(t) => setPromptText(t)}
                     onClose={() => setSideOpen(false)}
                 />
             ) : null}
@@ -1313,9 +1313,6 @@ export default function CanvasScreen() {
                     setStageSize({ w: width, h: height });
                 }}
             >
-                <Pressable style={styles.sideToggle} onPress={() => { h.tap(); setSideOpen((v) => !v); }} hitSlop={6}>
-                    <Text style={styles.sideToggleText}>▤</Text>
-                </Pressable>
                 {moveMode ? (
                     <View style={styles.modeHint} pointerEvents="none">
                         <Text style={styles.modeHintText}>✥ 抓手模式 · 按住拖动平移</Text>
@@ -1751,6 +1748,8 @@ export default function CanvasScreen() {
                         { key: "prompt", label: "新建生成", subtitle: "写提示词直接在画布上出图", onPress: () => setPromptOpen(true) },
                         { key: "theme", label: "切换深浅色", onPress: () => toggleTheme() },
                         { key: "save", label: dirty ? "保存改动" : "已保存", onPress: () => void save() },
+                        { key: "credits", label: "积分", subtitle: String(Math.round(credits)), onPress: () => undefined },
+                        { key: "back", label: "返回画布列表", subtitle: "自动保存后退出", onPress: () => void save().then(() => router.back()) },
                     ]}
                 />
             </BottomSheet>
@@ -1871,6 +1870,8 @@ export default function CanvasScreen() {
             <CanvasAgentPanel
                 visible={agentOpen}
                 onClose={() => setAgentOpen(false)}
+                onUpload={() => void uploadAsset()}
+                onOpenAssets={() => { setAgentOpen(false); setListOpen(true); }}
                 catalog={catalog}
                 fitBaseUrl={fitBaseUrl}
                 fitKey={fitKey}
@@ -2215,6 +2216,18 @@ const useStyles = makeStyles((c) => ({
     bottomRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: gap.lg, paddingTop: gap.sm, gap: gap.sm },
     toolStrip: { flex: 1, marginHorizontal: gap.sm },
     toolScroll: { paddingHorizontal: 2, gap: 6, alignItems: "center" },
+    barBtn: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
+    agentBtn: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 5,
+        height: 34,
+        paddingHorizontal: 12,
+        borderRadius: radius.md,
+        backgroundColor: c.accent,
+        marginLeft: 4,
+    },
+    agentBtnText: { color: c.accentText, fontSize: font.sm, fontWeight: "600" },
     toolDivider: { width: 1, height: 22, backgroundColor: c.border, marginHorizontal: 2 },
     toolItem: {
         width: 48,
