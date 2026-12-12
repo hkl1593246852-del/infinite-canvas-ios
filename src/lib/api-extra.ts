@@ -151,16 +151,18 @@ export async function fetchCatalog(baseUrl: string, apiKey: string): Promise<Cat
     });
     const text = await response.text();
     if (!response.ok) throw new ApiError(text.slice(0, 240) || `HTTP ${response.status}`, response.status);
-    const payload = JSON.parse(text) as { data?: Array<{ id?: string }> };
+    const payload = JSON.parse(text) as { data?: { id?: string }[] };
     return {
         pricing: (payload.data ?? [])
             .map(({ id }) => ({
                 model_name: id ?? "",
                 tags: /video|veo|kling|sora|runway|pika|hailuo|wan/i.test(id ?? "")
                     ? "视频"
-                    : /image|dall|flux|seedream|qwen-image|gpt-image/i.test(id ?? "")
-                      ? "图片"
-                      : "文本",
+                    : /tts|speech|audio|voice/i.test(id ?? "")
+                      ? "音频"
+                      : /image|dall|flux|seedream|qwen-image|gpt-image/i.test(id ?? "")
+                        ? "图片"
+                        : "文本",
             }))
             .filter((model) => model.model_name),
     };
@@ -178,6 +180,14 @@ export function pickImageModels(catalog: Catalog | null): string[] {
     if (!catalog?.pricing) return [];
     return catalog.pricing
         .filter((m) => (m.tags ?? "").includes("图片") || /image|dall|flux|seedream|qwen-image|gpt-image/i.test(m.model_name))
+        .map((m) => m.model_name)
+        .slice(0, 60);
+}
+
+export function pickAudioModels(catalog: Catalog | null): string[] {
+    if (!catalog?.pricing) return [];
+    return catalog.pricing
+        .filter((m) => (m.tags ?? "").includes("音频") || /tts|speech|audio|voice/i.test(m.model_name))
         .map((m) => m.model_name)
         .slice(0, 60);
 }

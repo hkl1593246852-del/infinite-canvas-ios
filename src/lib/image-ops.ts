@@ -75,3 +75,12 @@ export async function cropRatioFile(uri: string, ratio: number): Promise<string>
     );
     return result.uri;
 }
+
+/** 按官方导出规格缩放到固定分辨率（默认 1280×720），返回 PNG 文件地址 */
+export async function resizeToFile(uri: string, width = 1280, height = 720): Promise<string> {
+    const result = await ImageManipulator.manipulateAsync(uri, [{ resize: { width, height } }], {
+        compress: 1,
+        format: ImageManipulator.SaveFormat.PNG,
+    });
+    return result.uri;
+}

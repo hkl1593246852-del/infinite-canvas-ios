@@ -35,6 +35,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { deleteCanvasProjects, fetchCurrentUser, listCanvasProjects, saveCanvasProject } from "../lib/api";
 import { fetchPrompts, type PromptItem } from "../lib/api-extra";
+import { exportCanvasZip, importCanvasZip } from "../lib/canvas-zip";
+import type { CanvasProject as CanvasProjectLike } from "../lib/types";
 import { useHaptics } from "../lib/haptics";
 import { useAppStore } from "../lib/store";
 import { font, gap, makeStyles, radius, useColors, useIsDark } from "../lib/theme";
@@ -172,7 +174,14 @@ export default function HomeScreen() {
                     connections: [],
                     chatSessions: [],
                     activeChatId: null,
-                    agentConfig: null,
+                    agentConfig: {
+                        textApiMode: "chat",
+                        autoGenerateMedia: false,
+                        imageQuality: "high",
+                        imageSize: "1024x1024",
+                        videoQuality: "720p",
+                        videoSize: "16:9",
+                    },
                     autoTitlePending: false,
                     backgroundMode: "dots",
                     showImageInfo: false,
@@ -207,18 +216,12 @@ export default function HomeScreen() {
         }
     }, [create, prompt, router, submitting]);
 
+    // 与官方一致：导出为 zip（projects.json + projects/<id>/files/*）
     const exportProject = useCallback(
         async (project: Project) => {
             try {
-                const path = `${FileSystem.cacheDirectory}${(project.title || "canvas").replace(/[^\w\u4e00-\u9fa5-]/g, "_")}.json`;
-                await FileSystem.writeAsStringAsync(path, JSON.stringify(project, null, 2), {
-                    encoding: FileSystem.EncodingType.UTF8,
-                });
-                if (await Sharing.isAvailableAsync()) {
-                    await Sharing.shareAsync(path, { mimeType: "application/json", dialogTitle: "导出画布" });
-                } else {
-                    Alert.alert("已导出", path);
-                }
+                const path = await exportCanvasZip([project as unknown as CanvasProjectLike], project.title || "无限画布");
+                if (!(await Sharing.isAvailableAsync())) Alert.alert("已导出", path);
                 h.success();
             } catch (e) {
                 Alert.alert("导出失败", e instanceof Error ? e.message : "未知错误");
@@ -227,6 +230,18 @@ export default function HomeScreen() {
         [h],
     );
 
+    const exportSelected = useCallback(async () => {
+        const picked = projects.filter((p) => selected.includes(p.id));
+        if (!picked.length) return;
+        try {
+            const path = await exportCanvasZip(picked as unknown as CanvasProjectLike[], `无限画布-${picked.length}个项目`);
+            if (!(await Sharing.isAvailableAsync())) Alert.alert("已导出", path);
+            h.success();
+        } catch (e) {
+            Alert.alert("导出失败", e instanceof Error ? e.message : "未知错误");
+        }
+    }, [h, projects, selected]);
+
     const importProject = useCallback(async () => {
         if (!token) {
             Alert.alert("先登录", "导入画布需要登录账号。");
@@ -234,9 +249,22 @@ export default function HomeScreen() {
         }
         setImporting(true);
         try {
-            const res = await DocumentPicker.getDocumentAsync({ type: "application/json", copyToCacheDirectory: true });
+            const res = await DocumentPicker.getDocumentAsync({ type: ["application/zip", "application/json"], copyToCacheDirectory: true });
             if (res.canceled || !res.assets?.[0]?.uri) return;
-            const raw = await FileSystem.readAsStringAsync(res.assets[0].uri);
+            const uri = res.assets[0].uri;
+            if (uri.toLowerCase().endsWith(".zip") || String(res.assets[0].mimeType ?? "").includes("zip")) {
+                const imported = await importCanvasZip(uri);
+                let written = 0;
+                for (const project of imported.slice(0, 20)) {
+                    await saveCanvasProject(serverUrl, token, project as never);
+                    written += 1;
+                }
+                await load(true);
+                h.success();
+                Alert.alert("导入完成", written ? `写入 ${written} 张画布` : "压缩包里没有画布");
+                return;
+            }
+            const raw = await FileSystem.readAsStringAsync(uri);
             const parsed = JSON.parse(raw) as unknown;
             const candidates: unknown[] = Array.isArray(parsed)
                 ? parsed
@@ -564,6 +592,9 @@ export default function HomeScreen() {
                     </Pressable>
                     <Pressable onPress={() => setSelected([])} hitSlop={6}>
                         <Text style={styles.selectionAction}>取消</Text>
+                    </Pressable>
+                    <Pressable onPress={() => void exportSelected()} hitSlop={6}>
+                        <Text style={styles.selectionAction}>导出选中</Text>
                     </Pressable>
                     <Pressable
                         onPress={() =>

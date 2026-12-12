@@ -77,11 +77,11 @@ export function NodeTypeSheet({
 }: {
     visible: boolean;
     onClose: () => void;
-    onPick: (kind: "video" | "image" | "audio" | "text" | "panorama" | "compose" | "upload") => void;
+    onPick: (kind: "video" | "image" | "audio" | "text" | "panorama" | "compose" | "upload" | "upload-video" | "upload-audio") => void;
 }) {
     const styles = useStyles();
     const c = useColors();
-    const kinds: { key: "video" | "image" | "audio" | "text" | "panorama" | "compose" | "upload"; label: string; glyph: string }[] = [
+    const kinds: { key: "video" | "image" | "audio" | "text" | "panorama" | "compose" | "upload" | "upload-video" | "upload-audio"; label: string; glyph: string }[] = [
         { key: "video", label: "视频", glyph: "▶" },
         { key: "image", label: "图片", glyph: "◨" },
         { key: "audio", label: "音频", glyph: "♪" },
@@ -89,6 +89,8 @@ export function NodeTypeSheet({
         { key: "panorama", label: "全景", glyph: "◍" },
         { key: "compose", label: "视频合成", glyph: "✂" },
         { key: "upload", label: "上传素材", glyph: "↑" },
+        { key: "upload-video", label: "上传视频", glyph: "⤒" },
+        { key: "upload-audio", label: "上传音频", glyph: "♫" },
     ];
     return (
         <BottomSheet visible={visible} onClose={onClose} title="添加节点">

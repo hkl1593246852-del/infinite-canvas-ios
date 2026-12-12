@@ -4,6 +4,7 @@ import {
     ActivityIndicator,
     Alert,
     KeyboardAvoidingView,
+    Linking,
     Platform,
     Pressable,
     ScrollView,
@@ -16,6 +17,7 @@ import {
 
 import { apiRequest, login } from "../lib/api";
 import { DEFAULT_FIT_BASE_URL, useAppStore } from "../lib/store";
+import { APP_VERSION } from "../lib/version";
 import { radius, makeStyles, useColors, gap, font } from "../lib/theme";
 
 export default function SettingsScreen() {
@@ -116,6 +118,19 @@ export default function SettingsScreen() {
             behavior={Platform.OS === "ios" ? "padding" : undefined}
         >
             <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+                <View style={styles.brand}>
+                    <View style={styles.brandLogo}>
+                        <Text style={styles.brandLogoText}>∞</Text>
+                    </View>
+                    <View style={{ flex: 1 }}>
+                        <Text style={styles.brandTitle}>无限画布</Text>
+                        <Text style={styles.brandMeta}>GouGouAPI · iOS 客户端 v{APP_VERSION}</Text>
+                    </View>
+                    <Pressable onPress={() => void Linking.openURL("https://github.com/tigerowo/infinite-canvas")} hitSlop={8}>
+                        <Text style={styles.brandLink}>GitHub</Text>
+                    </Pressable>
+                </View>
+
                 <Text style={styles.sectionTitle}>画布服务器</Text>
                 <View style={styles.section}>
                     <TextInput
@@ -353,6 +368,19 @@ export default function SettingsScreen() {
 
 const useStyles = makeStyles((c) => ({
     content: { padding: 16, paddingBottom: 48, gap: 8 },
+    brand: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 8 },
+    brandLogo: {
+        width: 48,
+        height: 48,
+        borderRadius: 14,
+        backgroundColor: c.accent,
+        alignItems: "center",
+        justifyContent: "center",
+    },
+    brandLogoText: { color: c.accentText, fontSize: 26, fontWeight: "700" },
+    brandTitle: { color: c.text, fontSize: 17, fontWeight: "700" },
+    brandMeta: { color: c.textFaint, fontSize: 11, marginTop: 2 },
+    brandLink: { color: c.accent, fontSize: 13, fontWeight: "600" },
     sectionTitle: {
         color: c.textDim,
         fontSize: 12,

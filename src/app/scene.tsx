@@ -200,7 +200,10 @@ export default function SceneScreen() {
                 model: "gpt-image-1",
                 size: "1024x1024",
                 n: 1,
+                // 已加载的 2:1 全景图作为参考图，机位截图沿用同一场景
+                imageUris: applied && /^(https?:|file:)/.test(applied) ? [applied] : undefined,
             });
+            if (!items.length) throw new Error("接口没返回图片");
             const item = items[0];
             const uri = item?.b64_json ? `data:image/png;base64,${item.b64_json}` : item?.url;
             if (!uri) throw new Error("接口没返回图片");
@@ -210,7 +213,7 @@ export default function SceneScreen() {
         } finally {
             setBusy(false);
         }
-    }, [camPrompt, fitBaseUrl, fitKey]);
+    }, [applied, camPrompt, fitBaseUrl, fitKey]);
 
     return (
         <ScrollView style={{ backgroundColor: c.bg }} contentContainerStyle={{ padding: 14, paddingBottom: 48, gap: 12 }}>

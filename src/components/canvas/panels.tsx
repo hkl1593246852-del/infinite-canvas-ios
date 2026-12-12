@@ -126,6 +126,8 @@ export function PromptSheet({
     busy,
     credits,
     references,
+    mode,
+    onModeChange,
     model,
     models,
     onModelChange,
@@ -141,6 +143,8 @@ export function PromptSheet({
     busy: boolean;
     credits: number;
     references: { id: string; uri: string | null; label: string }[];
+    mode: "image" | "video" | "audio" | "text" | "panorama";
+    onModeChange: (mode: "image" | "video" | "audio" | "text" | "panorama") => void;
     model: string;
     models: string[];
     onModelChange: (m: string) => void;
@@ -195,6 +199,26 @@ export function PromptSheet({
                     style={styles.promptInput}
                 />
 
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.modeRow}>
+                    {(
+                        [
+                            { key: "image", label: "图片" },
+                            { key: "panorama", label: "全景" },
+                            { key: "video", label: "视频" },
+                            { key: "audio", label: "音频" },
+                            { key: "text", label: "文本" },
+                        ] as { key: "image" | "panorama" | "video" | "audio" | "text"; label: string }[]
+                    ).map((m) => (
+                        <Pressable
+                            key={m.key}
+                            onPress={() => onModeChange(m.key)}
+                            style={[styles.modeChip, mode === m.key ? { backgroundColor: c.accent, borderColor: c.accent } : null]}
+                        >
+                            <Text style={[styles.modeText, mode === m.key ? { color: c.accentText } : null]}>{m.label}</Text>
+                        </Pressable>
+                    ))}
+                </ScrollView>
+
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.optRow}>
                     <Pressable style={styles.opt} onPress={() => {
                         const idx = models.indexOf(model);
@@ -214,9 +238,11 @@ export function PromptSheet({
                     <Pressable style={styles.opt} onPress={() => setDuration(duration === "5s" ? "10s" : "5s")}>
                         <Text style={styles.optText}>{duration}</Text>
                     </Pressable>
-                    <Pressable style={styles.opt} onPress={() => setCount(count === 1 ? 2 : count === 2 ? 4 : 1)}>
-                        <Text style={styles.optText}>{count} 张</Text>
-                    </Pressable>
+                    {mode === "image" || mode === "panorama" ? (
+                        <Pressable style={styles.opt} onPress={() => setCount(count === 1 ? 2 : count === 2 ? 4 : 1)}>
+                            <Text style={styles.optText}>{count} 张</Text>
+                        </Pressable>
+                    ) : null}
                     <Pressable style={styles.opt} onPress={() => notify("参考图用上面的缩略图，点一下会插进提示词")}>                        <Text style={styles.optText}>@</Text>
                     </Pressable>
                     <View style={styles.opt}>
@@ -323,6 +349,16 @@ const useStyles = makeStyles((c) => ({
         borderColor: c.border,
     },
     optRow: { paddingHorizontal: 12, paddingVertical: 10, gap: 8, alignItems: "center" },
+    modeRow: { paddingHorizontal: 12, paddingVertical: 8, gap: 8, alignItems: "center" },
+    modeChip: {
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+        borderRadius: 999,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: c.border,
+        backgroundColor: c.surfaceAlt,
+    },
+    modeText: { color: c.textDim, fontSize: 12, fontWeight: "600" },
     opt: {
         backgroundColor: c.surface,
         borderRadius: 999,

@@ -82,7 +82,7 @@ import {
 } from "../components/director/types";
 import { listCanvasProjects, saveCanvasProject, storageUrl } from "../lib/api";
 import { loadGlbMesh, type GlbMesh } from "../lib/glb";
-import { cropRatioFile } from "../lib/image-ops";
+import { cropRatioFile, resizeToFile } from "../lib/image-ops";
 import { MANNEQUIN_GLB_B64 } from "../lib/mannequin-b64";
 import { controlsKey, POSES, poseNormals, poseVertices, skeletonFromBase64, type Skeleton } from "../lib/skeleton";
 import { useHaptics } from "../lib/haptics";
@@ -885,6 +885,10 @@ const FRAG = `precision mediump float; uniform vec3 u_color; uniform float u_alp
 void main(){ gl_FragColor = vec4(u_color * v_shade, u_alpha); }`;
 
 const STORE_KEY = "infinite-canvas-director-v1";
+/** 官方导出规格 VB/HB = 1280×720，时间轴 ia = 30fps */
+const EXPORT_W = 1280;
+const EXPORT_H = 720;
+const FPS = 30;
 export default function DirectorScreen() {
     const styles = useStyles();
     const c = useColors();
@@ -1077,6 +1081,22 @@ export default function DirectorScreen() {
                 setPanoramas(panos);
                 if (Array.isArray(saved?.objects)) setObjects(saved.objects);
                 if (saved?.scene) setScene({ ...defaultScene(!dark), ...saved.scene });
+                // 重新打开时把已保存的 GLB 模型重新解析回网格，否则道具会渲染成空
+                const uris = Array.from(
+                    new Set(
+                        (Array.isArray(saved?.objects) ? saved!.objects! : [])
+                            .map((o) => (typeof o?.modelUri === "string" ? o.modelUri : ""))
+                            .filter((u): u is string => Boolean(u)),
+                    ),
+                );
+                for (const uri of uris) {
+                    try {
+                        const mesh = await loadGlbMesh(uri, 1.8);
+                        setPropMeshes((prev) => (prev[uri] ? prev : { ...prev, [uri]: mesh }));
+                    } catch {
+                        /* 单个模型失败不影响其它对象 */
+                    }
+                }
             } catch {
                 /* 忽略读取失败 */
             } finally {
@@ -1327,8 +1347,8 @@ export default function DirectorScreen() {
             const groundY = s.groundHeight;
             if (s.showGround) {
                 const groundColor = dark ? [0.14, 0.15, 0.18] : [0.88, 0.89, 0.92];
-                const r0 = -8;
-                const r1 = 8;
+                const r0 = -100;
+                const r1 = 100;
                 const quad = [r0, groundY, r0, r1, groundY, r0, r1, groundY, r1, r0, groundY, r0, r1, groundY, r1, r0, groundY, r1];
                 gl.enable(gl.BLEND);
                 gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -1338,12 +1358,16 @@ export default function DirectorScreen() {
                 gl.disable(gl.BLEND);
             }
             if (s.showGrid) {
+                // 网页端 GridHelper(200, 200)：200×200 范围、1m 一格
                 const lines: number[] = [];
-                for (let i = -6; i <= 6; i++) {
-                    lines.push(i, groundY, -6, i, groundY, 6);
-                    lines.push(-6, groundY, i, 6, groundY, i);
+                for (let i = -100; i <= 100; i += 1) {
+                    if (i === 0) continue;
+                    lines.push(i, groundY, -100, i, groundY, 100);
+                    lines.push(-100, groundY, i, 100, groundY, i);
                 }
                 drawArray(lines, gridColor as [number, number, number], mul(vp, root), gl.LINES);
+                const axisColor = dark ? [0.4, 0.45, 0.55] : [0.6, 0.64, 0.72];
+                drawArray([0, groundY, -100, 0, groundY, 100, -100, groundY, 0, 100, groundY, 0], axisColor as [number, number, number], mul(vp, root), gl.LINES);
             }
 
             /* 角色 */
@@ -2187,6 +2211,26 @@ export default function DirectorScreen() {
         setCaptures((prev) => [{ uri, cameraId: camId, t: time }, ...prev].slice(0, 24));
     }, [activeCam, h, selected?.id, snapshot, time]);
 
+    /** 当前打开导演台的画布（带 id/node 参数时就是那张、那个节点） */
+    const targetProject = useCallback(async () => {
+        if (!token) throw new Error("先登录账号，才能写回画布");
+        const list = await listCanvasProjects(serverUrl, token);
+        const projects = (list ?? []) as { id: string; title?: string; nodes?: unknown[] }[];
+        const target = params.id ? projects.find((p) => p.id === params.id) : projects[0];
+        if (!target) throw new Error(params.id ? "找不到这张画布" : "还没有画布，先回首页建一张");
+        return target;
+    }, [params.id, serverUrl, token]);
+
+    /** 新节点落在导演台节点右侧，与官方 getNextDirectorOutputY 的相对位置一致 */
+    const spotNextToDirector = useCallback(
+        (nodes: { id: string; position?: { x: number; y: number }; width?: number; height?: number }[]) => {
+            const anchor = params.node ? nodes.find((n) => n.id === params.node) : undefined;
+            if (anchor?.position) return { x: anchor.position.x + (anchor.width ?? 220) + 24, y: anchor.position.y };
+            return { x: 32 + (nodes.length % 3) * 178, y: 56 + Math.floor(nodes.length / 3) * 190 };
+        },
+        [params.node],
+    );
+
     const exportSequence = useCallback(async () => {
         if (busy) return;
         const perm = await MediaLibrary.requestPermissionsAsync();
@@ -2196,24 +2240,23 @@ export default function DirectorScreen() {
         }
         setBusy(true);
         h.grab();
-        const frames = 24;
         const backup = time;
         const saved: string[] = [];
         try {
-            for (let i = 0; i < frames; i++) {
-                const t = (i / frames) * durationSec;
+            for (let t = 0; t < durationSec; t += 1 / FPS) {
                 setTime(t);
-                await new Promise((r) => setTimeout(r, 60));
+                await new Promise((r) => setTimeout(r, 40));
                 repaint();
-                await new Promise((r) => setTimeout(r, 60));
-                const uri = await snapshot();
-                if (uri) {
-                    await MediaLibrary.createAssetAsync(uri);
-                    saved.push(uri);
+                await new Promise((r) => setTimeout(r, 40));
+                const shot = await snapshot();
+                if (shot) {
+                    const frame = await resizeToFile(shot, EXPORT_W, EXPORT_H);
+                    await MediaLibrary.createAssetAsync(frame);
+                    saved.push(frame);
                 }
             }
             h.success();
-            Alert.alert("序列帧完成", `${saved.length} 帧已进相册（${frames} 帧 / ${durationSec}s）。`);
+            Alert.alert("帧序列导出完成", `${saved.length} 帧已进相册（${EXPORT_W}×${EXPORT_H} @ ${FPS}fps，共 ${durationSec}s）。`);
         } catch (e) {
             Alert.alert("导出中断", e instanceof Error ? e.message : "未知错误");
         } finally {
@@ -2235,11 +2278,10 @@ export default function DirectorScreen() {
         }
         setBusy(true);
         try {
-            const list = await listCanvasProjects(serverUrl, token);
-            const target = (list ?? [])[0];
-            if (!target) throw new Error("还没有画布，先回首页建一张");
-            const nodes = target.nodes ?? [];
-            const spot = { x: 32 + (nodes.length % 3) * 178, y: 56 + Math.floor(nodes.length / 3) * 190 };
+            const target = await targetProject();
+            const nodes = (target.nodes ?? []) as { id: string; position?: { x: number; y: number }; width?: number; height?: number }[];
+            const spot = spotNextToDirector(nodes);
+            const frame = await resizeToFile(uri, EXPORT_W, EXPORT_H);
             await saveCanvasProject(serverUrl, token, {
                 ...target,
                 nodes: [
@@ -2247,15 +2289,19 @@ export default function DirectorScreen() {
                     {
                         id: `image-${Date.now().toString(36)}`,
                         type: "image",
-                        title: `导演截图 ${nodes.length + 1}`,
+                        title: `导演台截图 ${captures.length + 1}`,
                         position: spot,
-                        width: 150,
-                        height: 168,
+                        width: Math.round(EXPORT_W / 8),
+                        height: Math.round(EXPORT_H / 8),
                         metadata: {
                             status: "success",
-                            references: [uri],
+                            content: frame,
+                            references: [frame],
+                            naturalWidth: EXPORT_W,
+                            naturalHeight: EXPORT_H,
                             source: "director",
                             directorProject: {
+                                version: 1,
                                 time,
                                 objects: objects.length,
                                 cameras: objects.filter((o) => o.kind === "camera").length,
@@ -2267,13 +2313,13 @@ export default function DirectorScreen() {
                 updatedAt: new Date().toISOString(),
             } as never);
             h.success();
-            Alert.alert("已发送", `写进「${target.title || "未命名画布"}」`);
+            Alert.alert("已写回画布", `截图进了「${target.title || "未命名画布"}」`);
         } catch (e) {
             Alert.alert("发送失败", e instanceof Error ? e.message : "未知错误");
         } finally {
             setBusy(false);
         }
-    }, [h, objects, serverUrl, time, token]);
+    }, [captures.length, h, objects, serverUrl, snapshot, spotNextToDirector, targetProject, time, token]);
 
     /* ---------------- 底栏 ---------------- */
     const tool = useCallback(
@@ -2466,6 +2512,7 @@ export default function DirectorScreen() {
                             loop={loop}
                             onToggleLoop={() => setLoop((v) => !v)}
                             onExportVideo={() => void sendToCanvas()}
+                            onExportFrames={() => void exportSequence()}
                             exporting={busy}
                             canExport={Boolean(activeCam)}
                             durationSec={durationSec}

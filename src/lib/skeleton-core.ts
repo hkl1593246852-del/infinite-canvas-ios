@@ -121,56 +121,61 @@ const BASE_ROT: Record<string, number[]> = {
 
 /** 角度上限：mannequin 90°，chibi 58°，child 72° */
 const LIMIT = 90;
+const LIMIT_BY_BODY: Record<string, number> = { chibi: 58, child: 72 };
+
+function poseLimit(bodyType: string) {
+    return LIMIT_BY_BODY[bodyType] ?? LIMIT;
+}
 
 function nr(v: number, lim = LIMIT) {
     return Math.min(lim, Math.max(-lim, v)) * DEG;
 }
 
-function bodyRot(c: Controls, p: string): number[] {
-    return [nr(c[`${p}.yaw`] ?? 0), nr(c[`${p}.roll`] ?? 0), -nr(c[`${p}.pitch`] ?? 0)];
+function bodyRot(c: Controls, p: string, lim = LIMIT): number[] {
+    return [nr(c[`${p}.yaw`] ?? 0, lim), nr(c[`${p}.roll`] ?? 0, lim), -nr(c[`${p}.pitch`] ?? 0, lim)];
 }
-function headRot(c: Controls): number[] {
-    return [nr(c["head.yaw"] ?? 0), nr(c["head.roll"] ?? 0), nr(c["head.pitch"] ?? 0)];
+function headRot(c: Controls, lim = LIMIT): number[] {
+    return [nr(c["head.yaw"] ?? 0, lim), nr(c["head.roll"] ?? 0, lim), nr(c["head.pitch"] ?? 0, lim)];
 }
-function shoulderRot(c: Controls, p: string): number[] {
-    return [nr(c[`${p}.twist`] ?? 0), nr(c[`${p}.spread`] ?? 0), -nr(c[`${p}.pitch`] ?? 0)];
+function shoulderRot(c: Controls, p: string, lim = LIMIT): number[] {
+    return [nr(c[`${p}.twist`] ?? 0, lim), nr(c[`${p}.spread`] ?? 0, lim), -nr(c[`${p}.pitch`] ?? 0, lim)];
 }
-function hipRot(c: Controls, p: string): number[] {
-    return [nr(c[`${p}.twist`] ?? 0), -nr(c[`${p}.spread`] ?? 0), nr(c[`${p}.pitch`] ?? 0)];
+function hipRot(c: Controls, p: string, lim = LIMIT): number[] {
+    return [nr(c[`${p}.twist`] ?? 0, lim), -nr(c[`${p}.spread`] ?? 0, lim), nr(c[`${p}.pitch`] ?? 0, lim)];
 }
-function handRot(c: Controls, p: string): number[] {
-    return [nr(c[`${p}.twist`] ?? 0), nr(c[`${p}.roll`] ?? 0), nr(c[`${p}.pitch`] ?? 0)];
+function handRot(c: Controls, p: string, lim = LIMIT): number[] {
+    return [nr(c[`${p}.twist`] ?? 0, lim), nr(c[`${p}.roll`] ?? 0, lim), nr(c[`${p}.pitch`] ?? 0, lim)];
 }
-function bendRot(c: Controls, key: string): number[] {
-    return [0, 0, -nr(c[key] ?? 0)];
+function bendRot(c: Controls, key: string, lim = LIMIT): number[] {
+    return [0, 0, -nr(c[key] ?? 0, lim)];
 }
 
 export type Controls = Record<string, number>;
 
 /** xU(controls)：控制项 → 骨骼欧拉角 */
-function controlRotations(c: Controls): Record<string, number[]> {
+function controlRotations(c: Controls, lim = LIMIT): Record<string, number[]> {
     return {
-        Bip001_Pelvis_03: bodyRot(c, "body"),
-        Bip001_Spine1_05: bodyRot(c, "torso"),
-        Bip001_Head_055: headRot(c),
-        Bip001_L_UpperArm_08: shoulderRot(c, "leftShoulder"),
-        Bip001_R_UpperArm_032: shoulderRot(c, "rightShoulder"),
-        Bip001_L_Forearm_09: bendRot(c, "leftElbow.bend"),
-        Bip001_R_Forearm_033: bendRot(c, "rightElbow.bend"),
-        Bip001_L_Hand_010: handRot(c, "leftHand"),
-        Bip001_R_Hand_034: handRot(c, "rightHand"),
-        Bip001_L_Thigh_057: hipRot(c, "leftHip"),
-        Bip001_R_Thigh_061: hipRot(c, "rightHip"),
-        Bip001_L_Calf_058: bendRot(c, "leftKnee.bend"),
-        Bip001_R_Calf_062: bendRot(c, "rightKnee.bend"),
-        Bip001_L_Foot_059: handRot(c, "leftFoot"),
-        Bip001_R_Foot_063: handRot(c, "rightFoot"),
+        Bip001_Pelvis_03: bodyRot(c, "body", lim),
+        Bip001_Spine1_05: bodyRot(c, "torso", lim),
+        Bip001_Head_055: headRot(c, lim),
+        Bip001_L_UpperArm_08: shoulderRot(c, "leftShoulder", lim),
+        Bip001_R_UpperArm_032: shoulderRot(c, "rightShoulder", lim),
+        Bip001_L_Forearm_09: bendRot(c, "leftElbow.bend", lim),
+        Bip001_R_Forearm_033: bendRot(c, "rightElbow.bend", lim),
+        Bip001_L_Hand_010: handRot(c, "leftHand", lim),
+        Bip001_R_Hand_034: handRot(c, "rightHand", lim),
+        Bip001_L_Thigh_057: hipRot(c, "leftHip", lim),
+        Bip001_R_Thigh_061: hipRot(c, "rightHip", lim),
+        Bip001_L_Calf_058: bendRot(c, "leftKnee.bend", lim),
+        Bip001_R_Calf_062: bendRot(c, "rightKnee.bend", lim),
+        Bip001_L_Foot_059: handRot(c, "leftFoot", lim),
+        Bip001_R_Foot_063: handRot(c, "rightFoot", lim),
     };
 }
 
 
 /** 体型 → 每根骨的缩放（照抄网页端 vU(bodyType)） */
-export const BODY_TYPES = ["mannequin", "female", "broad", "muscular", "slim", "teen", "child"] as const;
+export const BODY_TYPES = ["mannequin", "female", "broad", "muscular", "slim", "teen", "child", "chibi"] as const;
 export type BodyType = (typeof BODY_TYPES)[number];
 
 const BODY_SCALE: Record<string, Record<string, [number, number, number]>> = {
@@ -246,6 +251,21 @@ const BODY_SCALE: Record<string, Record<string, [number, number, number]>> = {
         Bip001_R_Forearm_033: [1, 0.8, 0.8],
         Bip001_L_Thigh_057: [0.7, 0.9, 0.9],
         Bip001_R_Thigh_061: [0.7, 0.9, 0.9],
+    },
+    /** Q 版：大头、短肢、宽骨盆，与网页端 chibi 体型一致（关节角度上限 58°） */
+    chibi: {
+        Bip001_Head_055: [1.62, 1.62, 1.62],
+        Bip001_Pelvis_03: [1.06, 0.82, 0.96],
+        Bip001_Spine_04: [1.1, 0.72, 0.94],
+        Bip001_Spine1_05: [1.08, 0.7, 0.92],
+        Bip001_L_Clavicle_07: [0.82, 1, 0.92],
+        Bip001_R_Clavicle_031: [0.82, 1, 0.92],
+        Bip001_L_UpperArm_08: [0.72, 0.8, 0.8],
+        Bip001_R_UpperArm_032: [0.72, 0.8, 0.8],
+        Bip001_L_Forearm_09: [0.9, 0.68, 0.68],
+        Bip001_R_Forearm_033: [0.9, 0.68, 0.68],
+        Bip001_L_Thigh_057: [0.66, 0.72, 0.72],
+        Bip001_R_Thigh_061: [0.66, 0.72, 0.72],
     },
 };
 
@@ -914,7 +934,7 @@ export function poseVertices(sk: Skeleton, poseId: string, overrides: Controls =
     if (hit) return hit;
 
     const merged: Controls = { ...(POSE_BY_ID[poseId]?.controls ?? {}), ...overrides };
-    const rotations = controlRotations(merged);
+    const rotations = controlRotations(merged, poseLimit(bodyType));
     const offsetY = (merged["body.offsetY"] ?? 0) * INCH;
 
     // 局部矩阵

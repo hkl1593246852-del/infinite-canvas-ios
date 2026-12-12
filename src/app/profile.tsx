@@ -6,6 +6,7 @@ import { fetchCurrentUser, listCanvasProjects } from "../lib/api";
 import { fetchMyAssets } from "../lib/api-extra";
 import { useHaptics } from "../lib/haptics";
 import { useAppStore } from "../lib/store";
+import { APP_VERSION } from "../lib/version";
 import { font, gap, makeStyles, radius, useColors } from "../lib/theme";
 import { Button, Section } from "../lib/ui";
 
@@ -89,7 +90,7 @@ export default function ProfileScreen() {
             </Section>
 
             <Section title="关于">
-                <Text style={styles.meta}>无限画布 iOS 原生客户端 · 1.0.0</Text>
+                <Text style={styles.meta}>无限画布 iOS 原生客户端 · {APP_VERSION}</Text>
                 <Text style={styles.meta}>基于 tigerowo/infinite-canvas（AGPL-3.0）的接口与数据结构</Text>
                 <Text style={styles.meta}>服务端：Go + Gin + GORM · 客户端：React Native + Expo SDK 57</Text>
                 <Text style={styles.meta}>

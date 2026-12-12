@@ -316,6 +316,7 @@ export function CharacterPanel({
                                     ["slim", "纤细"],
                                     ["teen", "少年"],
                                     ["child", "小孩"],
+                                    ["chibi", "Q 版"],
                                 ].map(([key, label]) => (
                                     <Pressable
                                         key={key}
@@ -453,7 +454,7 @@ export function CharacterPanel({
                         <Step label="统一缩放" value={obj.scale} min={0.3} max={2.5} step={0.01} onChange={(scale) => onPatch({ scale })} />
                         <Text style={styles.hint}>{snapStep > 0.1 ? "网格吸附：位置按 0.5m 对齐" : "自由摆放：位置按 0.05m 微调"}</Text>
                         {obj.kind === "camera" ? (
-                            <Step label="视野" value={obj.fov} min={20} max={110} step={1} digits={0} onChange={(fov) => onPatch({ fov })} />
+                            <Step label="视野" value={obj.fov} min={10} max={120} step={0.1} digits={1} onChange={(fov) => onPatch({ fov })} />
                         ) : null}
                     </Group>
                     <Pressable style={styles.dangerBtn} onPress={onDelete}>
@@ -610,6 +611,7 @@ export function TimelinePanel({
     loop,
     onToggleLoop,
     onExportVideo,
+    onExportFrames,
     exporting,
     canExport = true,
     durationSec,
@@ -634,6 +636,7 @@ export function TimelinePanel({
     loop?: boolean;
     onToggleLoop?: () => void;
     onExportVideo?: () => void;
+    onExportFrames?: () => void;
     exporting?: boolean;
     canExport?: boolean;
     durationSec?: number;
@@ -669,6 +672,13 @@ export function TimelinePanel({
                     style={{ width: 42, color: c.textFaint, fontSize: font.xs, textAlign: "center", padding: 0 }}
                 />
                 <Text style={styles.timelineTime}>s</Text>
+                <Pressable
+                    style={[styles.tlBtn, { backgroundColor: canExport ? c.accent : c.surfaceAlt }]}
+                    onPress={onExportFrames}
+                    disabled={exporting || !canExport}
+                >
+                    <Text style={[styles.tlBtnText, { color: canExport ? c.accentText : c.textFaint }]}>导出帧序列</Text>
+                </Pressable>
                 <Pressable
                     style={[styles.tlBtn, { backgroundColor: canExport ? c.accent : c.surfaceAlt }]}
                     onPress={onExportVideo}

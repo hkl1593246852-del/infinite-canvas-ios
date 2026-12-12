@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import {
@@ -61,17 +61,37 @@ import {
     Upload,
     Video as VideoIcon,
 } from "lucide-react-native";
+import * as DocumentPicker from "expo-document-picker";
+import { VideoView, useVideoPlayer } from "expo-video";
 import Svg, { Circle, Defs, Line, Path, Pattern, Rect } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { fetchCurrentUser, generateImages, listCanvasProjects, saveCanvasProject, storageUrl } from "../../lib/api";
-import { chatCompletion, fetchCatalog, pickImageModels, saveImageAsMyAsset, type Catalog } from "../../lib/api-extra";
+import { fetchCurrentUser, generateAudio, generateImages, listCanvasProjects, saveCanvasProject, storageUrl } from "../../lib/api";
+import {
+    chatCompletion,
+    fetchCatalog,
+    pickAudioModels,
+    pickImageModels,
+    pickTextModels,
+    pickVideoModels,
+    pollVideo,
+    saveImageAsMyAsset,
+    submitVideo,
+    type Catalog,
+} from "../../lib/api-extra";
 import { cropRatio, cropSquare, pickImageDataUrl, rotate90 } from "../../lib/image-ops";
 import { useHaptics } from "../../lib/haptics";
 import { useAppStore } from "../../lib/store";
 import { font, gap, makeStyles, radius, useColors } from "../../lib/theme";
 import { Button, Chip } from "../../lib/ui";
-import { CanvasNodeType, NODE_LABEL, type CanvasConnection, type CanvasNodeData, type CanvasProject } from "../../lib/types";
+import {
+    CanvasNodeType,
+    NODE_LABEL,
+    type CanvasConnection,
+    type CanvasNodeData,
+    type CanvasNodeMetadata,
+    type CanvasProject,
+} from "../../lib/types";
 import { NodeEditorModal } from "../../components/canvas/editor";
 import { NodeListDrawer, PromptSheet } from "../../components/canvas/panels";
 import { CanvasSidePanel } from "../../components/canvas/side-panel";
@@ -93,6 +113,26 @@ const MIN_SIZE = 60;
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 const uid = (p: string) => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 
+/** 生成任务类型，与官方 handleGenerateNode 的 mode 对应 */
+type GenKind = "image" | "video" | "audio" | "text" | "panorama";
+
+/** 官方 nodeSizeFromRatio / image.ts 的尺寸约定：全景固定 2:1 */
+function genSize(kind: GenKind, ratio: string) {
+    if (kind === "panorama") return { size: "1536x768", width: 220, height: 110 };
+    if (ratio === "16:9" || ratio === "4:3") return { size: "1536x1024", width: 220, height: 147 };
+    if (ratio === "9:16" || ratio === "3:4") return { size: "1024x1536", width: 147, height: 220 };
+    return { size: "1024x1024", width: 168, height: 168 };
+}
+
+const KIND_OF_NODE: Record<string, GenKind> = {
+    [CanvasNodeType.Video]: "video",
+    [CanvasNodeType.Audio]: "audio",
+    [CanvasNodeType.Text]: "text",
+    [CanvasNodeType.Panorama]: "panorama",
+    [CanvasNodeType.Image]: "image",
+    [CanvasNodeType.Config]: "image",
+};
+
 function imageUriOf(node: CanvasNodeData, baseUrl: string): string | null {
     const meta = node.metadata ?? {};
     const content = typeof meta.content === "string" ? meta.content : "";
@@ -107,6 +147,30 @@ function imageUriOf(node: CanvasNodeData, baseUrl: string): string | null {
     }
     return null;
 }
+
+/** 视频 / 音频节点的可播放地址：本地 file:// 或 http(s)、data: */
+function mediaUriOf(node: CanvasNodeData, baseUrl: string): string | null {
+    const meta = node.metadata ?? {};
+    const content = typeof meta.content === "string" ? meta.content : "";
+    if (/^(https?:|file:|data:(video|audio)\/)/i.test(content)) return content;
+    const ref = Array.isArray(meta.references) ? meta.references[0] : undefined;
+    if (typeof ref === "string" && /^(https?:|file:|data:(video|audio)\/)/i.test(ref)) return ref;
+    if (typeof meta.storageKey === "string" && meta.storageKey) return storageUrl(baseUrl, meta.storageKey) || null;
+    return null;
+}
+
+/** 视频 / 音频预览：原生播放器，与官方节点内联播放一致 */
+function MediaPreview({ uri }: { uri: string }) {
+    const player = useVideoPlayer(uri, (p) => {
+        p.loop = true;
+        p.play();
+    });
+    return <VideoView style={styles_preview.media} player={player} nativeControls contentFit="contain" />;
+}
+
+const styles_preview = StyleSheet.create({
+    media: { width: "92%", height: "70%" },
+});
 
 function nextSpot(nodes: CanvasNodeData[], near?: { x: number; y: number }) {
     const occupied = new Set(
@@ -205,6 +269,9 @@ export default function CanvasScreen() {
     const [box, setBox] = useState<Box>(null);
     const [stageSize, setStageSize] = useState({ w: 0, h: 0 });
     const [previewUri, setPreviewUri] = useState<string | null>(null);
+    const [previewMedia, setPreviewMedia] = useState<string | null>(null);
+    /** 连线起点：点右侧圆点进入连线态，再点目标节点左侧圆点成边（对应官方 connection handle 拖拽） */
+    const [linkSource, setLinkSource] = useState<string | null>(null);
     const [cameraNode, setCameraNode] = useState<string | null>(null);
     const [sideOpen, setSideOpen] = useState(true);
     const [sideWidth, setSideWidth] = useState(300);
@@ -250,6 +317,8 @@ export default function CanvasScreen() {
     const prefVideoModel = useAppStore((st) => st.modelVideo);
     const prefTextModel = useAppStore((st) => st.modelText);
     const [imageModel, setImageModel] = useState(prefImageModel || "gpt-image-1");
+    const [genMode, setGenMode] = useState<GenKind>("image");
+    const [genModel, setGenModel] = useState(prefImageModel || "gpt-image-1");
     const [promptText, setPromptText] = useState("");
     const [busy, setBusy] = useState(false);
     const [polishing, setPolishing] = useState(false);
@@ -260,9 +329,13 @@ export default function CanvasScreen() {
     const [clipCount, setClipCount] = useState(0);
     const vpRef = useRef(vp);
     useEffect(() => {
+        selectedIdsAtBoxStart.current = selectedIds;
+    }, [selectedIds]);
+    useEffect(() => {
         vpRef.current = vp;
     }, [vp]);
-    const stage = useRef({ startTx: 0, startTy: 0, pinch: 0, box: null as null | { x: number; y: number } });
+    const selectedIdsAtBoxStart = useRef<string[]>([]);
+    const stage = useRef({ startTx: 0, startTy: 0, pinch: 0, box: null as null | { x: number; y: number }, selAtBoxStart: [] as string[] });
     const lastPan = useRef({ dx: 0, dy: 0 });
     // 抓手模式要放行浮动按钮：尺寸用 ref 读，避免手势闭包拿到旧值
     const stageSizeRef = useRef({ w: 0, h: 0 });
@@ -410,6 +483,36 @@ export default function CanvasScreen() {
         const list = pickImageModels(catalog);
         return list.length ? list : [imageModel];
     }, [catalog, imageModel]);
+    /** PromptSheet 的模型清单随生成模式切换，与官方 buildGenerationConfig 按 mode 取模型一致 */
+    const genModels = useMemo(() => {
+        const fallback = genMode === "video" ? prefVideoModel || "veo3" : genMode === "text" ? prefTextModel || "gpt-4o-mini" : genMode === "audio" ? "tts-1" : imageModel;
+        const list =
+            genMode === "video"
+                ? pickVideoModels(catalog)
+                : genMode === "audio"
+                  ? pickAudioModels(catalog)
+                  : genMode === "text"
+                    ? pickTextModels(catalog)
+                    : pickImageModels(catalog);
+        return list.length ? list : [fallback];
+    }, [catalog, genMode, imageModel, prefTextModel, prefVideoModel]);
+
+    const switchGenMode = useCallback(
+        (mode: GenKind) => {
+            setGenMode(mode);
+            const list =
+                mode === "video"
+                    ? pickVideoModels(catalog)
+                    : mode === "audio"
+                      ? pickAudioModels(catalog)
+                      : mode === "text"
+                        ? pickTextModels(catalog)
+                        : pickImageModels(catalog);
+            const fallback = mode === "video" ? prefVideoModel : mode === "text" ? prefTextModel : mode === "audio" ? "" : imageModel;
+            setGenModel(list[0] ?? fallback ?? imageModel);
+        },
+        [catalog, imageModel, prefTextModel, prefVideoModel],
+    );
 
     /* ---------- 画布背景手势：选择模式单指框选，平移模式单指平移，双指始终缩放 ---------- */
     const boxingRef = useRef(false);
@@ -443,6 +546,7 @@ export default function CanvasScreen() {
                     stage.current.pinch = 0;
                     stage.current.box = { x: evt.nativeEvent.locationX, y: evt.nativeEvent.locationY };
                     setPanelNodeId(null);
+                    stage.current.selAtBoxStart = selectedIdsAtBoxStart.current;
                     boxingRef.current = moveMode ? false : true;
                     setBox(null);
                     boxingRef.current = !moveMode;
@@ -502,7 +606,8 @@ export default function CanvasScreen() {
                                     n.position.y + n.height > y1,
                             )
                             .map((n) => n.id);
-                        setSelectedIds(hit);
+                        // 已有选中时框选做并集（网页端按住 Shift 框选的等价行为）
+                        setSelectedIds(stage.current.selAtBoxStart.length ? Array.from(new Set([...stage.current.selAtBoxStart, ...hit])) : hit);
                         setPanelNodeId(null);
                         h.select();
                     } else if (moved < 6) {
@@ -532,11 +637,48 @@ export default function CanvasScreen() {
     /* ---------- 节点操作 ---------- */
     const startDrag = useCallback(
         (nodeId: string) => {
-            setSelectedIds((prev) => (prev.includes(nodeId) ? prev : [nodeId]));
+            // 分组节点拖动时带上组内成员，与官方 group 节点语义一致
+            const target = nodesRef.current.find((n) => n.id === nodeId);
+            const childIds = Array.isArray(target?.metadata?.childIds) ? (target?.metadata?.childIds as string[]) : [];
+            setSelectedIds((prev) => {
+                if (prev.includes(nodeId)) return prev;
+                return childIds.length ? [nodeId, ...childIds] : [nodeId];
+            });
             h.grab();
         },
         [h],
     );
+
+    /** 把当前选中节点合成一个分组节点（官方 CanvasNodeType.Group + metadata.childIds） */
+    const groupSelection = useCallback(() => {
+        const picked = nodes.filter((n) => selectedIds.includes(n.id) && n.type !== CanvasNodeType.Group);
+        if (picked.length < 2) {
+            Alert.alert("至少选两个节点", "先多选，再分组。");
+            return;
+        }
+        const minX = Math.min(...picked.map((n) => n.position.x));
+        const minY = Math.min(...picked.map((n) => n.position.y));
+        const maxX = Math.max(...picked.map((n) => n.position.x + n.width));
+        const maxY = Math.max(...picked.map((n) => n.position.y + n.height));
+        const id = uid("group");
+        patch((p) => ({
+            ...p,
+            nodes: [
+                ...p.nodes,
+                {
+                    id,
+                    type: CanvasNodeType.Group,
+                    title: `分组 ${p.nodes.filter((n) => n.type === CanvasNodeType.Group).length + 1}`,
+                    position: { x: minX, y: minY },
+                    width: maxX - minX,
+                    height: maxY - minY,
+                    metadata: { status: "success", childIds: picked.map((n) => n.id) },
+                },
+            ],
+        }));
+        setSelectedIds([id]);
+        h.success();
+    }, [h, nodes, patch, selectedIds]);
 
     const moveSelection = useCallback(
         (anchorId: string, dx: number, dy: number, positions: Record<string, { x: number; y: number }>) => {
@@ -683,42 +825,79 @@ export default function CanvasScreen() {
         [h, patch, project?.nodes],
     );
 
-    // eslint-disable-next-line react-hooks/preserve-manual-memoization -- 依赖项含撤销栈读写，编译器无法保留既有 memo 结构
-    const uploadAsset = useCallback(async () => {
-        try {
-            const uri = await pickImageDataUrl();
-            if (!uri) return;
-            const spot = nextSpot(project?.nodes ?? []);
-            patch((prev) => ({
-                ...prev,
-                nodes: [
-                    ...prev.nodes,
-                    {
-                        id: uid("image"),
-                        type: CanvasNodeType.Image,
-                        title: "上传素材",
-                        position: spot,
-                        width: 150,
-                        height: 168,
-                        metadata: { status: "success", references: [uri], source: "upload" },
-                    },
-                ],
-            }));
-            h.success();
-        } catch (e) {
-            Alert.alert("上传失败", e instanceof Error ? e.message : "未知错误");
-        }
-    }, [h, patch, project?.nodes]);
+    const uploadAsset = useCallback(
+        async (kind: "image" | "video" | "audio" = "image") => {
+            try {
+                if (kind === "image") {
+                    const uri = await pickImageDataUrl();
+                    if (!uri) return;
+                    const spot = nextSpot(project?.nodes ?? []);
+                    patch((prev) => ({
+                        ...prev,
+                        nodes: [
+                            ...prev.nodes,
+                            {
+                                id: uid("image"),
+                                type: CanvasNodeType.Image,
+                                title: "上传素材",
+                                position: spot,
+                                width: 150,
+                                height: 168,
+                                metadata: { status: "success", references: [uri], source: "upload" },
+                            },
+                        ],
+                    }));
+                    h.success();
+                    return;
+                }
+                // 视频 / 音频走系统文件选择器，与官方上传节点同一条路径
+                const picked = await DocumentPicker.getDocumentAsync({
+                    type: kind === "video" ? "video/*" : "audio/*",
+                    copyToCacheDirectory: true,
+                });
+                if (picked.canceled) return;
+                const file = picked.assets?.[0];
+                if (!file?.uri) return;
+                const size = kind === "video" ? { w: 220, h: 124 } : { w: 220, h: 84 };
+                const spot = nextSpot(project?.nodes ?? []);
+                patch((prev) => ({
+                    ...prev,
+                    nodes: [
+                        ...prev.nodes,
+                        {
+                            id: uid(kind),
+                            type: kind === "video" ? CanvasNodeType.Video : CanvasNodeType.Audio,
+                            title: file.name || (kind === "video" ? "上传视频" : "上传音频"),
+                            position: spot,
+                            width: size.w,
+                            height: size.h,
+                            metadata: {
+                                status: "success",
+                                content: file.uri,
+                                mimeType: file.mimeType ?? (kind === "video" ? "video/mp4" : "audio/mpeg"),
+                                bytes: file.size ?? undefined,
+                                source: "upload",
+                            },
+                        },
+                    ],
+                }));
+                h.success();
+            } catch (e) {
+                Alert.alert("上传失败", e instanceof Error ? e.message : "未知错误");
+            }
+        },
+        [h, patch, project],
+    );
 
     const onPickNodeType = useCallback(
-        (kind: "video" | "image" | "audio" | "text" | "panorama" | "compose" | "upload") => {
+        (kind: "video" | "image" | "audio" | "text" | "panorama" | "compose" | "upload" | "upload-video" | "upload-audio") => {
             if (kind === "compose") {
                 h.warn();
                 Alert.alert("视频合成", "先放两个视频节点并连起来，再对这个节点执行合成。");
                 return;
             }
-            if (kind === "upload") {
-                setPromptOpen(true);
+            if (kind === "upload" || kind === "upload-video" || kind === "upload-audio") {
+                void uploadAsset(kind === "upload-video" ? "video" : kind === "upload-audio" ? "audio" : "image");
                 return;
             }
             addNode(
@@ -733,7 +912,7 @@ export default function CanvasScreen() {
                           : CanvasNodeType.Text,
             );
         },
-        [addNode, h],
+        [addNode, h, uploadAsset],
     );
 
     const centerOf = useCallback(
@@ -742,6 +921,61 @@ export default function CanvasScreen() {
             return n ? { x: n.position.x + n.width / 2, y: n.position.y + n.height / 2 } : null;
         },
         [nodes],
+    );
+
+    const startLink = useCallback(
+        (nodeId: string) => {
+            setLinkSource((prev) => (prev === nodeId ? null : nodeId));
+            h.tap();
+        },
+        [h],
+    );
+
+    const finishLink = useCallback(
+        (nodeId: string) => {
+            if (!linkSource || linkSource === nodeId) {
+                setLinkSource(null);
+                return;
+            }
+            const source = linkSource;
+            patch((p) =>
+                p.connections.some((cc) => cc.fromNodeId === source && cc.toNodeId === nodeId)
+                    ? p
+                    : { ...p, connections: [...p.connections, { id: uid("edge"), fromNodeId: source, toNodeId: nodeId }] },
+            );
+            setLinkSource(null);
+            h.success();
+        },
+        [h, linkSource, patch],
+    );
+
+    const removeConnection = useCallback(
+        (edgeId: string) => {
+            Alert.alert("删除连线", "确定删掉这条连线吗？", [
+                { text: "取消", style: "cancel" },
+                {
+                    text: "删除",
+                    style: "destructive",
+                    onPress: () => patch((p) => ({ ...p, connections: p.connections.filter((cc) => cc.id !== edgeId) })),
+                },
+            ]);
+        },
+        [patch],
+    );
+
+    /** 上游连线顺序即引用顺序：入边源节点的图片作为生成参考 */
+    const incomingRefs = useCallback(
+        (nodeId: string) => {
+            const proj = projectRef.current;
+            if (!proj) return [] as string[];
+            return proj.connections
+                .filter((cc) => cc.toNodeId === nodeId)
+                .map((cc) => proj.nodes.find((n) => n.id === cc.fromNodeId))
+                .filter((n): n is CanvasNodeData => Boolean(n))
+                .map((n) => imageUriOf(n, serverUrl))
+                .filter((u): u is string => Boolean(u) && /^(https?:|file:)/.test(u as string));
+        },
+        [serverUrl],
     );
 
     const arrange = useCallback(() => {
@@ -798,6 +1032,11 @@ export default function CanvasScreen() {
             const current = imageUriOf(node, serverUrl);
             try {
                 if (kind === "preview") {
+                    const media = mediaUriOf(node, serverUrl);
+                    if (media && (node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio)) {
+                        setPreviewMedia(media);
+                        return;
+                    }
                     if (!current) return Alert.alert("这个节点还没有图片", "先出一张图，或点「替换图片」。");
                     setPreviewUri(current);
                     return;
@@ -1017,124 +1256,175 @@ export default function CanvasScreen() {
         setVp({ tx: 16, ty: 16, k: 0.6 });
     }, [h]);
 
-    const generate = useCallback(
-        async (opts: { ratio: string; duration: string; count: number } = { ratio: "自动", duration: "5s", count: 1 }) => {
-            if (!promptText.trim()) {
-                h.warn();
-                Alert.alert("提示词是空的", "写一段画面描述。");
-                return;
-            }
+    /* ---------- 生成任务：文本 / 图片 / 全景 / 视频 / 音频，按官方 handleGenerateNode 的 mode 分派 ---------- */
+    const cancelledTasks = useRef<Set<string>>(new Set());
+
+    const patchNodeMeta = useCallback((nodeId: string, meta: CanvasNodeMetadata) => {
+        setProject((prev) =>
+            prev ? { ...prev, nodes: prev.nodes.map((n) => (n.id === nodeId ? { ...n, metadata: { ...n.metadata, ...meta } } : n)) } : prev,
+        );
+        setDirty(true);
+    }, []);
+
+    const runTask = useCallback(
+        async (nodeId: string, kind: GenKind, text: string, opts: { ratio: string; duration: string; count: number; model: string }) => {
             if (!fitKey) {
                 h.warn();
                 Alert.alert("还没填令牌", "去设置里填 GouGouAPI 令牌。");
                 return;
             }
+            cancelledTasks.current.delete(nodeId);
             setBusy(true);
+            patchNodeMeta(nodeId, {
+                status: "loading",
+                prompt: text,
+                model: opts.model,
+                progress: 0,
+                content: undefined,
+                references: [],
+                errorDetails: undefined,
+            });
             try {
-                const items = await generateImages({
-                    fitBaseUrl,
-                    fitKey,
-                    prompt: promptText.trim(),
-                    model: imageModel,
-                    size:
-                        opts.ratio === "16:9" || opts.ratio === "4:3"
-                            ? "1536x1024"
-                            : opts.ratio === "9:16" || opts.ratio === "3:4"
-                              ? "1024x1536"
-                              : "1024x1024",
-                    n: Math.max(1, Math.min(4, opts.count)),
-                });
-                const uris = items
-                    .map((it) => (it.b64_json ? `data:image/png;base64,${it.b64_json}` : it.url))
-                    .filter((u): u is string => !!u);
-                if (!uris.length) throw new Error("接口没返回图片");
-                patch((p) => {
-                    let list = [...p.nodes];
-                    for (const [i, uri] of uris.entries()) {
-                        const spot = nextSpot(list);
-                        list = [
-                            ...list,
-                            {
-                                id: uid("image"),
-                                type: CanvasNodeType.Image,
-                                title: `${promptText.slice(0, 10) || "图片"}${uris.length > 1 ? ` ${i + 1}` : ""}`,
-                                position: spot,
-                                width: 150,
-                                height: 168,
-                                metadata: { status: "success", prompt: promptText.trim(), references: [uri], model: imageModel },
-                            },
-                        ];
+                if (kind === "text") {
+                    const content = await chatCompletion({
+                        fitBaseUrl,
+                        fitKey,
+                        model: opts.model,
+                        messages: [{ role: "user", content: text }],
+                    });
+                    patchNodeMeta(nodeId, { status: "success", content: content || "", progress: 100 });
+                } else if (kind === "audio") {
+                    const uri = await generateAudio({ fitBaseUrl, fitKey, model: opts.model, input: text });
+                    patchNodeMeta(nodeId, {
+                        status: "success",
+                        content: uri,
+                        references: [uri],
+                        mimeType: "audio/mpeg",
+                        progress: 100,
+                    });
+                } else if (kind === "video") {
+                    const seconds = opts.duration.replace(/[^\d]/g, "") || "5";
+                    const submitted = await submitVideo({
+                        fitBaseUrl,
+                        fitKey,
+                        model: opts.model,
+                        prompt: text,
+                        duration: seconds,
+                        size: opts.ratio === "自动" ? undefined : opts.ratio,
+                    });
+                    const taskId = String(submitted.id ?? "");
+                    if (!taskId) throw new Error("接口没返回任务编号");
+                    patchNodeMeta(nodeId, { videoTaskId: taskId, seconds });
+                    for (let i = 0; i < 150; i += 1) {
+                        await new Promise((r) => setTimeout(r, 4000));
+                        if (cancelledTasks.current.has(nodeId)) {
+                            patchNodeMeta(nodeId, { status: "stopped" });
+                            return;
+                        }
+                        const task = await pollVideo({ fitBaseUrl, fitKey, id: taskId, model: opts.model });
+                        const status = String(task.status ?? "");
+                        if (typeof task.progress === "number") patchNodeMeta(nodeId, { progress: task.progress });
+                        if (status === "completed" || status === "succeeded" || status === "success") {
+                            const url = (task.video_url as string) || (task.url as string) || "";
+                            if (!url) throw new Error("任务完成但没拿到视频地址");
+                            patchNodeMeta(nodeId, { status: "success", content: url, references: [url], progress: 100 });
+                            break;
+                        }
+                        if (status === "failed" || status === "error" || status === "cancelled") {
+                            throw new Error(String(task.error ?? task.message ?? "生成失败"));
+                        }
+                        if (i === 149) throw new Error("轮询超时");
                     }
-                    return { ...p, nodes: list };
-                });
+                } else {
+                    const geo = genSize(kind, opts.ratio);
+                    const items = await generateImages({
+                        fitBaseUrl,
+                        fitKey,
+                        model: opts.model,
+                        prompt: text,
+                        size: geo.size,
+                        n: Math.max(1, Math.min(4, opts.count)),
+                        imageUris: incomingRefs(nodeId),
+                    });
+                    const uris = items
+                        .map((it) => (it.b64_json ? `data:image/png;base64,${it.b64_json}` : it.url))
+                        .filter((u): u is string => !!u);
+                    if (!uris.length) throw new Error("接口没返回图片");
+                    patchNodeMeta(nodeId, { status: "success", references: uris, size: geo.size, progress: 100 });
+                }
                 h.success();
-                setPromptOpen(false);
-                setPromptText("");
             } catch (e) {
+                const msg = e instanceof Error ? e.message : "未知错误";
+                patchNodeMeta(nodeId, { status: "error", errorDetails: msg });
                 h.error();
-                Alert.alert("生成失败", e instanceof Error ? e.message : "未知错误");
+                Alert.alert("生成失败", msg);
             } finally {
                 setBusy(false);
             }
         },
-        [fitBaseUrl, fitKey, h, imageModel, patch, promptText],
+        [fitBaseUrl, fitKey, h, incomingRefs, patchNodeMeta],
+    );
+
+    const generate = useCallback(
+        async (opts: { ratio: string; duration: string; count: number } = { ratio: "自动", duration: "5s", count: 1 }) => {
+            const text = promptText.trim();
+            if (!text) {
+                h.warn();
+                Alert.alert("提示词是空的", "写一段画面或镜头描述。");
+                return;
+            }
+            const kind: GenKind = genMode;
+            const type =
+                kind === "video"
+                    ? CanvasNodeType.Video
+                    : kind === "audio"
+                      ? CanvasNodeType.Audio
+                      : kind === "text"
+                        ? CanvasNodeType.Text
+                        : CanvasNodeType.Image;
+            const geo = genSize(kind, opts.ratio);
+            const model = genModel || imageModel;
+            const nodeId = uid(type);
+            patch((p) => {
+                const spot = nextSpot(p.nodes);
+                return {
+                    ...p,
+                    nodes: [
+                        ...p.nodes,
+                        {
+                            id: nodeId,
+                            type,
+                            title: `${NODE_LABEL[type]} ${p.nodes.filter((n) => n.type === type).length + 1}`,
+                            position: spot,
+                            width: geo.width,
+                            height: geo.height,
+                            metadata: { status: "idle", prompt: text },
+                        },
+                    ],
+                };
+            });
+            setPromptOpen(false);
+            await runTask(nodeId, kind, text, { ...opts, model });
+        },
+        [genMode, genModel, h, imageModel, patch, promptText, runTask],
     );
 
     /** 在选中节点内生成（覆盖该节点），用于底部输入框 */
     const generateIntoNode = useCallback(
         async (nodeId: string) => {
-            const list = project?.nodes ?? [];
-            const node = list.find((n) => n.id === nodeId);
+            const node = (project?.nodes ?? []).find((n) => n.id === nodeId);
             if (!node) return;
-            if (!fitKey) {
-                h.warn();
-                Alert.alert("还没填令牌", "去设置里填 GouGouAPI 令牌。");
-                return;
-            }
             const text = promptText.trim();
             if (!text) {
                 h.warn();
-                Alert.alert("提示词是空的", node.type === CanvasNodeType.Text ? "先写点内容。" : "写一段画面描述。");
+                Alert.alert("提示词是空的", node.type === CanvasNodeType.Text ? "先写点内容。" : "写一段画面或镜头描述。");
                 return;
             }
-            if (node.type === CanvasNodeType.Text) {
-                patch((prev) => ({
-                    ...prev,
-                    nodes: prev.nodes.map((n) => (n.id === nodeId ? { ...n, metadata: { ...n.metadata, content: text } } : n)),
-                }));
-                h.success();
-                return;
-            }
-            setBusy(true);
-            try {
-                const items = await generateImages({
-                    fitBaseUrl,
-                    fitKey,
-                    prompt: text,
-                    model: imageModel,
-                    size: "1024x1024",
-                    n: 1,
-                });
-                const item = items[0];
-                const uri = item && item.b64_json ? "data:image/png;base64," + item.b64_json : item && item.url;
-                if (!uri) throw new Error("接口没返回图片");
-                patch((prev) => ({
-                    ...prev,
-                    nodes: prev.nodes.map((n) =>
-                        n.id === nodeId
-                            ? { ...n, metadata: { ...n.metadata, status: "success", prompt: text, references: [uri], model: imageModel } }
-                            : n,
-                    ),
-                }));
-                h.success();
-            } catch (e) {
-                h.error();
-                Alert.alert("生成失败", e instanceof Error ? e.message : "未知错误");
-            } finally {
-                setBusy(false);
-            }
+            const kind = KIND_OF_NODE[node.type] ?? "image";
+            const model = (node.metadata?.model as string) || genModel || imageModel;
+            await runTask(nodeId, kind, text, { ratio: "自动", duration: "5s", count: 1, model });
         },
-        [busy, fitBaseUrl, fitKey, h, imageModel, patch, project?.nodes, promptText],
+        [genModel, h, imageModel, project?.nodes, promptText, runTask],
     );
     const applyAgentTool = useCallback(
         async (tool: AgentTool) => {
@@ -1298,6 +1588,25 @@ export default function CanvasScreen() {
                         setPanelNodeId(null);
                         setVp((prev) => ({ tx: -n.position.x * prev.k + 120, ty: -n.position.y * prev.k + 220, k: prev.k }));
                     }}
+                    onInsertAsset={(uri, title) => {
+                        const spot = nextSpot(project?.nodes ?? []);
+                        patch((prev) => ({
+                            ...prev,
+                            nodes: [
+                                ...prev.nodes,
+                                {
+                                    id: uid("image"),
+                                    type: CanvasNodeType.Image,
+                                    title: title.slice(0, 20) || "素材",
+                                    position: spot,
+                                    width: 150,
+                                    height: 168,
+                                    metadata: { status: "success", content: uri, references: [uri], source: "library" },
+                                },
+                            ],
+                        }));
+                        h.success();
+                    }}
                     onInsertPrompt={(t) => setPromptText(t)}
                     onClose={() => setSideOpen(false)}
                 />
@@ -1345,14 +1654,13 @@ export default function CanvasScreen() {
                               const y2 = b.y * vp.k + vp.ty;
                               const dx = Math.max(24, Math.abs(x2 - x1) * 0.5);
                               const active = selectedSet.has(cc.fromNodeId) || selectedSet.has(cc.toNodeId);
+                              const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
                               return (
-                                  <Path
-                                      key={cc.id}
-                                      d={`M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`}
-                                      stroke={active ? c.accent : c.edge}
-                                      strokeWidth={active ? 2 : 1.4}
-                                      fill="none"
-                                  />
+                                  <Fragment key={cc.id}>
+                                      {/* 加宽的透明路径给点按留出手指命中区，点一下可删边 */}
+                                      <Path d={d} stroke="transparent" strokeWidth={18} fill="none" onPress={() => removeConnection(cc.id)} />
+                                      <Path d={d} stroke={active ? c.accent : c.edge} strokeWidth={active ? 2 : 1.4} fill="none" />
+                                  </Fragment>
                               );
                           })
                         : null}
@@ -1417,6 +1725,9 @@ export default function CanvasScreen() {
                             onDragEnd={endMove}
                             onResize={(w, hh) => resizeNode(node.id, w, hh)}
                             onResizeEnd={endMove}
+                            linkSource={linkSource}
+                            onLinkStart={startLink}
+                            onLinkEnd={finishLink}
                         />
                     );
                 })}
@@ -1464,6 +1775,7 @@ export default function CanvasScreen() {
                         },
                     ];
                     if (n.type === CanvasNodeType.Text) {
+                        // eslint-disable-next-line react-hooks/refs -- 菜单项 onPress 只在点按时执行
                         items.push({
                             key: "gen",
                             label: "生图",
@@ -1763,6 +2075,7 @@ export default function CanvasScreen() {
                                   </ScrollView>
                                   <Pressable
                                       style={[styles.promptSend, busy && { opacity: 0.5 }]}
+                                      // eslint-disable-next-line react-hooks/refs -- 发送按钮只在点按时调用
                                       onPress={() => void generateIntoNode(n.id)}
                                       disabled={busy}
                                   >
@@ -1909,6 +2222,7 @@ export default function CanvasScreen() {
                     items={[
                         { key: "selectAll", label: selectedIds.length === nodes.length && nodes.length ? "取消全选" : "全选节点", subtitle: `${nodes.length} 个`, onPress: () => { if (nodes.length && selectedIds.length === nodes.length) setSelectedIds([]); else selectAll(); } },
                         { key: "paste", label: "粘贴", subtitle: clipCount ? `剪贴板 ${clipCount} 个` : "空", onPress: paste },
+                        { key: "group", label: "分组选中节点", subtitle: selectedIds.length > 1 ? `${selectedIds.length} 个节点` : "先多选两个以上", onPress: groupSelection },
                         { key: "arrange", label: "整理画布", subtitle: "按网格重排所有节点", onPress: arrange },
                         {
                             key: "bg",
@@ -2021,9 +2335,11 @@ export default function CanvasScreen() {
                 busy={busy}
                 credits={credits}
                 references={references}
-                model={imageModel}
-                models={models}
-                onModelChange={setImageModel}
+                mode={genMode}
+                onModeChange={switchGenMode}
+                model={genModel}
+                models={genModels}
+                onModelChange={setGenModel}
                 prompt={promptText}
                 onPromptChange={setPromptText}
                 onPolish={() => void polish()}
@@ -2034,6 +2350,12 @@ export default function CanvasScreen() {
             <Modal visible={!!previewUri} transparent animationType="fade" onRequestClose={() => setPreviewUri(null)}>
                 <Pressable style={styles.previewBackdrop} onPress={() => setPreviewUri(null)}>
                     {previewUri ? <Image source={{ uri: previewUri }} style={styles.previewImage} resizeMode="contain" /> : null}
+                </Pressable>
+            </Modal>
+
+            <Modal visible={!!previewMedia} transparent animationType="fade" onRequestClose={() => setPreviewMedia(null)}>
+                <Pressable style={styles.previewBackdrop} onPress={() => setPreviewMedia(null)}>
+                    {previewMedia ? <MediaPreview uri={previewMedia} /> : null}
                 </Pressable>
             </Modal>
 
@@ -2110,6 +2432,9 @@ type NodeCardProps = {
     onDragEnd: () => void;
     onResize: (width: number, height: number) => void;
     onResizeEnd: () => void;
+    linkSource: string | null;
+    onLinkStart: (nodeId: string) => void;
+    onLinkEnd: (nodeId: string) => void;
 };
 
 function NodeCard(props: NodeCardProps) {
@@ -2232,8 +2557,14 @@ function NodeCard(props: NodeCardProps) {
                     {node.title || NODE_LABEL[node.type]}
                 </Text>
             </View>
-            <View style={[styles.connDot, styles.connDotLeft]} />
-            <View style={[styles.connDot, styles.connDotRight]} />
+            <Pressable style={[styles.connDot, styles.connDotLeft]} hitSlop={12} onPress={() => props.onLinkEnd(node.id)}>
+                {props.linkSource && props.linkSource !== node.id ? <View style={[styles.connDotRing, { borderColor: c.accent }]} /> : null}
+            </Pressable>
+            <Pressable
+                style={[styles.connDot, styles.connDotRight, props.linkSource === node.id ? { backgroundColor: c.accent } : null]}
+                hitSlop={12}
+                onPress={() => props.onLinkStart(node.id)}
+            />
             {node.metadata?.starred ? <Text style={styles.star}>★</Text> : null}
             {node.metadata?.status === "error" ? <View style={[styles.errorDot, { backgroundColor: c.danger }]} /> : null}
             {selected ? (
@@ -2379,6 +2710,15 @@ const useStyles = makeStyles((c) => ({
     },
     connDotLeft: { left: -5 },
     connDotRight: { right: -5 },
+    connDotRing: {
+        position: "absolute",
+        left: -4,
+        top: -4,
+        width: 15,
+        height: 15,
+        borderRadius: 8,
+        borderWidth: 2,
+    },
     errorDot: { position: "absolute", right: 4, bottom: 4, width: 6, height: 6, borderRadius: 3 },
     resizeHandle: {
         position: "absolute",

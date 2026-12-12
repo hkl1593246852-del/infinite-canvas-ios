@@ -31,6 +31,7 @@ const SIZES = [
     { label: "4:3", value: "1536x1024" },
     { label: "16:9", value: "1536x1024" },
     { label: "9:16", value: "1024x1536" },
+    { label: "2:1", value: "1536x768" },
     { label: "2K", value: "2048x2048" },
 ] as const;
 const QUALITIES = ["auto", "high", "medium", "low"] as const;
@@ -134,6 +135,7 @@ export default function StudioScreen() {
                         n: 1,
                         imageUris: refs.length ? refs : undefined,
                     });
+                    if (!items.length) throw new Error("接口没返回图片");
                     for (const item of items) {
                         const uri = item.b64_json ? `data:image/png;base64,${item.b64_json}` : item.url;
                         if (uri) {

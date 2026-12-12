@@ -14,7 +14,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Image, Pressable, ScrollView, Text, TextInput, View, type GestureResponderEvent } from "react-native";
 
-import { fetchPrompts, type PromptItem } from "../../lib/api-extra";
+import { fetchAssets, fetchPrompts, type AssetLibraryItem, type PromptItem } from "../../lib/api-extra";
 import { useAppStore } from "../../lib/store";
 import { NODE_LABEL, CanvasNodeType, type CanvasNodeData } from "../../lib/types";
 import { font, gap, makeStyles, radius, useColors } from "../../lib/theme";
@@ -48,6 +48,7 @@ export function CanvasSidePanel({
     resolveImage,
     onLocate,
     onInsertPrompt,
+    onInsertAsset,
     onClose,
     width = 300,
     onResize,
@@ -57,6 +58,7 @@ export function CanvasSidePanel({
     resolveImage: (n: CanvasNodeData) => string | null;
     onLocate: (nodeId: string) => void;
     onInsertPrompt?: (text: string) => void;
+    onInsertAsset?: (uri: string, title: string) => void;
     onClose: () => void;
     width?: number;
     onResize?: (delta: number) => void;
@@ -68,6 +70,7 @@ export function CanvasSidePanel({
     const [keyword, setKeyword] = useState("");
     const [filter, setFilter] = useState("all");
     const [prompts, setPrompts] = useState<PromptItem[]>([]);
+    const [libraryItems, setLibraryItems] = useState<AssetLibraryItem[]>([]);
 
     // 拖右边缘调宽度（网页端 PanelResizeHandle 的手机等价物）
     const lastX = useRef(0);
@@ -98,6 +101,13 @@ export function CanvasSidePanel({
             .then((res) => setPrompts((res as { items?: PromptItem[] }).items ?? []))
             .catch(() => setPrompts([]));
     }, [prompts.length, serverUrl, tab]);
+
+    useEffect(() => {
+        if (tab !== "assets" || libraryItems.length) return;
+        fetchAssets(serverUrl, { type: "image", pageSize: 24 })
+            .then((res) => setLibraryItems(res.items ?? []))
+            .catch(() => setLibraryItems([]));
+    }, [libraryItems.length, serverUrl, tab]);
 
     const rows = useMemo(() => {
         const q = keyword.trim().toLowerCase();
@@ -209,7 +219,7 @@ export function CanvasSidePanel({
 
             {tab === "assets" ? (
                 <ScrollView contentContainerStyle={styles.grid}>
-                    {assets.length === 0 ? <Text style={styles.empty}>画布上还没有图片素材</Text> : null}
+                    {assets.length === 0 && libraryItems.length === 0 ? <Text style={styles.empty}>画布上还没有图片素材</Text> : null}
                     {assets.map((n) => {
                         const uri = resolveImage(n);
                         return (
@@ -221,6 +231,14 @@ export function CanvasSidePanel({
                             </Pressable>
                         );
                     })}
+                    {libraryItems.map((item) => (
+                        <Pressable key={item.id} onPress={() => onInsertAsset?.(item.coverUrl || item.url, item.title)} style={styles.gridCell}>
+                            {item.coverUrl || item.url ? <Image source={{ uri: item.coverUrl || item.url }} style={styles.gridImg} /> : null}
+                            <Text style={styles.gridLabel} numberOfLines={1}>
+                                {item.title || "素材"}
+                            </Text>
+                        </Pressable>
+                    ))}
                 </ScrollView>
             ) : null}
 

@@ -59,33 +59,43 @@ export default function LibraryScreen() {
     const [promptCats, setPromptCats] = useState<string[]>([]);
     const [assets, setAssets] = useState<AssetLibraryItem[]>([]);
     const [assetCats, setAssetCats] = useState<string[]>([]);
+    const [assetTags, setAssetTags] = useState<string[]>([]);
     const [mine, setMine] = useState<MyAsset[]>([]);
     const [detail, setDetail] = useState<PromptItem | AssetLibraryItem | null>(null);
+    const [tag, setTag] = useState("");
+    const [page, setPage] = useState(1);
+    const [hasMore, setHasMore] = useState(false);
+
+    const PAGE_SIZE = 24;
 
     const load = useCallback(async () => {
         setLoading(true);
         setError(null);
         try {
             if (tab === "prompts") {
-                const res = await fetchPrompts(serverUrl, { keyword, category: category || undefined, pageSize: 40 });
-                setPrompts(res.items ?? []);
+                const res = await fetchPrompts(serverUrl, { keyword, category: category || undefined, tag: tag ? [tag] : undefined, page: page, pageSize: PAGE_SIZE });
+                setPrompts((prev) => (page === 1 ? res.items ?? [] : [...prev, ...(res.items ?? [])]));
                 setPromptTags(res.tags ?? []);
                 setPromptCats(res.categories ?? []);
+                setHasMore((res.items ?? []).length >= PAGE_SIZE);
             } else if (tab === "library") {
-                const res = await fetchAssets(serverUrl, { keyword, category: category || undefined, pageSize: 40 });
-                setAssets(res.items ?? []);
+                const res = await fetchAssets(serverUrl, { keyword, category: category || undefined, tag: tag ? [tag] : undefined, page: page, pageSize: PAGE_SIZE });
+                setAssets((prev) => (page === 1 ? res.items ?? [] : [...prev, ...(res.items ?? [])]));
                 setAssetCats(res.categories ?? []);
+                setAssetTags(res.tags ?? []);
+                setHasMore((res.items ?? []).length >= PAGE_SIZE);
             } else {
                 if (!token) throw new Error("我的素材需要登录");
                 const res = await fetchMyAssets(serverUrl, token);
                 setMine((res.assets ?? []).map(normalizeMyAsset));
+                setHasMore(false);
             }
         } catch (e) {
             setError(e instanceof Error ? e.message : "加载失败");
         } finally {
             setLoading(false);
         }
-    }, [category, keyword, serverUrl, tab, token]);
+    }, [category, keyword, page, serverUrl, tab, tag, token]);
 
     useEffect(() => {
         const timer = setTimeout(() => void load(), 0);
@@ -93,6 +103,7 @@ export default function LibraryScreen() {
     }, [load]);
 
     const cats = tab === "prompts" ? promptCats : tab === "library" ? assetCats : [];
+    const tags = tab === "prompts" ? promptTags : tab === "library" ? assetTags : [];
 
     const appendToCanvas = useCallback(
         async (
@@ -302,9 +313,18 @@ export default function LibraryScreen() {
 
             {cats.length ? (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.catRow}>
-                    <Chip label="全部" active={!category} onPress={() => setCategory("")} />
+                    <Chip label="全部" active={!category} onPress={() => { setCategory(""); setPage(1); }} />
                     {cats.map((c) => (
-                        <Chip key={c} label={c} active={category === c} onPress={() => setCategory(c)} />
+                        <Chip key={c} label={c} active={category === c} onPress={() => { setCategory(c); setPage(1); }} />
+                    ))}
+                </ScrollView>
+            ) : null}
+
+            {tags.length ? (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.catRow}>
+                    <Chip label="全部标签" active={!tag} onPress={() => { setTag(""); setPage(1); }} />
+                    {tags.slice(0, 40).map((t) => (
+                        <Chip key={t} label={t} active={tag === t} onPress={() => { setTag(tag === t ? "" : t); setPage(1); }} />
                     ))}
                 </ScrollView>
             ) : null}
@@ -319,7 +339,18 @@ export default function LibraryScreen() {
                 data={data as (PromptItem | AssetLibraryItem | MyAsset)[]}
                 keyExtractor={(item, index) => `${(item as { id?: string }).id ?? index}`}
                 contentContainerStyle={{ padding: 14, paddingBottom: 40, gap: 10 }}
-                refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} tintColor={c.textDim} />}
+                refreshControl={<RefreshControl refreshing={loading} onRefresh={() => { setPage(1); void load(); }} tintColor={c.textDim} />}
+                onEndReachedThreshold={0.4}
+                onEndReached={() => {
+                    if (hasMore && !loading) setPage((p) => p + 1);
+                }}
+                ListFooterComponent={
+                    hasMore ? (
+                        <Pressable style={{ paddingVertical: 18, alignItems: "center" }} onPress={() => setPage((p) => p + 1)}>
+                            <Text style={{ color: c.textDim, fontSize: 13 }}>{loading ? "加载中…" : "加载更多"}</Text>
+                        </Pressable>
+                    ) : null
+                }
                 ListEmptyComponent={loading ? <Loading text="加载中…" /> : <Empty title="这里还是空的" text={tab === "mine" ? "网页端收藏的素材会出现在这里。" : "后台同步提示词 / 素材后这里就有内容。"} />}
                 renderItem={({ item }) => {
                     const anyItem = item as PromptItem & AssetLibraryItem & MyAsset;

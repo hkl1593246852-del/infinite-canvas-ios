@@ -179,3 +179,61 @@ export async function generateImages(req: ImageGenRequest): Promise<ImageGenItem
     const json = JSON.parse(text) as { data?: ImageGenItem[] };
     return json.data ?? [];
 }
+
+export type AudioGenRequest = {
+    fitBaseUrl: string;
+    fitKey: string;
+    model: string;
+    input: string;
+    voice?: string;
+    format?: "mp3" | "wav" | "opus" | "aac" | "flac";
+};
+
+const AUDIO_MIME: Record<string, string> = {
+    mp3: "audio/mpeg",
+    wav: "audio/wav",
+    opus: "audio/ogg",
+    aac: "audio/aac",
+    flac: "audio/flac",
+};
+
+const B64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+function bytesToBase64(bytes: Uint8Array): string {
+    let out = "";
+    for (let i = 0; i < bytes.length; i += 3) {
+        const b0 = bytes[i];
+        const b1 = bytes[i + 1];
+        const b2 = bytes[i + 2];
+        out += B64_CHARS[b0 >> 2];
+        out += B64_CHARS[((b0 & 3) << 4) | ((b1 ?? 0) >> 4)];
+        out += i + 1 < bytes.length ? B64_CHARS[((b1 & 15) << 2) | ((b2 ?? 0) >> 6)] : "=";
+        out += i + 2 < bytes.length ? B64_CHARS[b2 & 63] : "=";
+    }
+    return out;
+}
+
+/** 音频生成：官方 audio.ts 的默认分支，OpenAI 兼容 POST /v1/audio/speech，返回可直接播放的 data URL */
+export async function generateAudio(req: AudioGenRequest): Promise<string> {
+    const base = normalizeBase(req.fitBaseUrl);
+    const format = req.format ?? "mp3";
+    const res = await fetch(`${base}/v1/audio/speech`, {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${req.fitKey}`,
+        },
+        body: JSON.stringify({
+            model: req.model,
+            input: req.input,
+            voice: req.voice ?? "alloy",
+            response_format: format,
+        }),
+    });
+    if (!res.ok) {
+        const text = await res.text();
+        throw new ApiError(text.slice(0, 240) || `HTTP ${res.status}`, res.status);
+    }
+    const buffer = await res.arrayBuffer();
+    return `data:${AUDIO_MIME[format] ?? "audio/mpeg"};base64,${bytesToBase64(new Uint8Array(buffer))}`;
+}
