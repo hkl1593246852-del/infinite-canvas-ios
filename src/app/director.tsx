@@ -193,6 +193,29 @@ export default function DirectorScreen() {
     const [activeCam, setActiveCam] = useState<string | null>(() => "cam_default");
     const [panel, setPanel] = useState<"none" | "scene" | "props" | "tree">("none");
     const [leftOpen, setLeftOpen] = useState(true);
+    const [leftW, setLeftW] = useState<number | null>(null);
+    const leftLive = useRef({ w: 0 });
+    const leftDrag = useRef(
+        PanResponder.create({
+            onStartShouldSetPanResponder: () => true,
+            onMoveShouldSetPanResponder: () => true,
+            onPanResponderGrant: () => {
+                leftLive.current.w = leftW ?? Math.min(268, Math.round(viewSize.current.w * 0.72));
+            },
+            onPanResponderMove: (_, g) => {
+                const next = Math.max(0, Math.min(viewSize.current.w * 0.9, leftLive.current.w + g.dx));
+                setLeftW(next);
+                if (next < 70) setLeftOpen(false);
+            },
+            onPanResponderRelease: (_, g) => {
+                const final = leftLive.current.w + g.dx;
+                if (final < 120) {
+                    setLeftOpen(false);
+                    setLeftW(null);
+                }
+            },
+        }),
+    ).current;
     const [rightOpen, setRightOpen] = useState(false);
     const [query, setQuery] = useState("");
     const [captures, setCaptures] = useState<{ uri: string; cameraId: string; t: number }[]>([]);
@@ -1049,24 +1072,7 @@ export default function DirectorScreen() {
                         </View>
                     ) : null}
 
-                    <View style={[styles.pill, timelineOpen ? { bottom: 196 } : null]}>
-                        {pill.map((t) => {
-                            const Icon = t.icon;
-                            return (
-                                <Pressable
-                                    key={t.key}
-                                    onPress={() => {
-                                        h.tap();
-                                        t.on();
-                                    }}
-                                    style={styles.pillBtn}
-                                    hitSlop={4}
-                                >
-                                    <Icon size={17} color={c.text} strokeWidth={1.9} />
-                                </Pressable>
-                            );
-                        })}
-                    </View>
+
                 </View>
 
                 {timelineOpen ? (
@@ -1092,7 +1098,7 @@ export default function DirectorScreen() {
                 ) : null}
 
                 {leftOpen ? (
-                    <View style={[styles.leftPanel, { width: Math.min(268, Math.round(viewSize.current.w * 0.72)) }]}>
+                    <View style={[styles.leftPanel, { width: leftW ?? Math.min(268, Math.round(viewSize.current.w * 0.72)) }]}>
                         <View style={styles.searchBox}>
                             <Search size={14} color={c.textFaint} strokeWidth={2} />
                             <TextInput
@@ -1102,6 +1108,9 @@ export default function DirectorScreen() {
                                 placeholderTextColor={c.textFaint}
                                 style={styles.searchInput}
                             />
+                        </View>
+                        <View style={styles.leftGrip} {...leftDrag.panHandlers}>
+                            <View style={styles.leftGripBar} />
                         </View>
                         <ScrollView contentContainerStyle={{ paddingBottom: 96 }}>
                             {(["character", "camera"] as const).map((kind) => {
@@ -1182,6 +1191,29 @@ export default function DirectorScreen() {
                         )}
                     </View>
                 ) : null}
+                <View style={[styles.pill, timelineOpen ? { bottom: 196 } : null]}>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.pillRow}>
+                        {pill.map((t) => {
+                            const Icon = t.icon;
+                            return (
+                                <Pressable
+                                    key={t.key}
+                                    onPress={() => {
+                                        h.tap();
+                                        t.on();
+                                    }}
+                                    style={styles.pillBtn}
+                                    hitSlop={4}
+                                >
+                                    <Icon size={17} color={c.text} strokeWidth={1.9} />
+                                    <Text style={styles.pillLabel} numberOfLines={1}>
+                                        {t.label}
+                                    </Text>
+                                </Pressable>
+                            );
+                        })}
+                    </ScrollView>
+                </View>
             </View>
         </View>
     );
@@ -1254,6 +1286,19 @@ const useStyles = makeStyles((c) => ({
         paddingBottom: 6,
         zIndex: 10,
     },
+    leftGrip: {
+        position: "absolute",
+        right: -6,
+        top: 0,
+        bottom: 0,
+        width: 16,
+        alignItems: "center",
+        justifyContent: "center",
+        zIndex: 30,
+    },
+    leftGripBar: { width: 3, height: 56, borderRadius: 2, backgroundColor: c.border },
+    pillRow: { flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: 6 },
+    pillLabel: { color: c.textDim, fontSize: 9, marginTop: 1 },
     pill: {
         position: "absolute",
         alignSelf: "center",
@@ -1264,8 +1309,8 @@ const useStyles = makeStyles((c) => ({
         alignItems: "center",
         gap: 2,
         paddingHorizontal: 8,
-        height: 46,
-        borderRadius: radius.pill,
+        height: 52,
+        borderRadius: radius.lg,
         backgroundColor: c.surface,
         borderWidth: 1,
         borderColor: c.border,
@@ -1275,7 +1320,7 @@ const useStyles = makeStyles((c) => ({
         shadowOffset: { width: 0, height: 8 },
         elevation: 8,
     },
-    pillBtn: { width: 34, height: 34, alignItems: "center", justifyContent: "center" },
+    pillBtn: { width: 46, height: 44, alignItems: "center", justifyContent: "center", gap: 1 },
     timelineStrip: {
         position: "absolute",
         left: 0,

@@ -201,7 +201,7 @@ export default function SettingsScreen() {
                     )}
                 </View>
 
-                <Text style={styles.sectionTitle}>GouGouAPI（出图直连）</Text>
+                <Text style={styles.sectionTitle}>模型接口（图片 / 视频 / 文本，OpenAI 兼容）</Text>
                 <View style={styles.section}>
                     <TextInput
                         style={styles.input}
@@ -224,7 +224,9 @@ export default function SettingsScreen() {
                         placeholderTextColor={c.textFaint}
                     />
                     <Text style={styles.hint}>
-                        令牌只存在这台手机上，出图请求由手机直接发往 GouGouAPI，画布服务器不经手。
+                        地址填任意 OpenAI 兼容中转都行：GouGouAPI、one-api、new-api、你自己的网关（带不带 /v1 都可以）。
+                        令牌只存在这台手机上，生图 / 视频 / Agent 的请求由手机直接发往这个地址，画布服务器不经手。
+                        图片、视频、文本三种模型共用这一套地址和 Key。
                     </Text>
                 </View>
 
@@ -237,11 +239,11 @@ export default function SettingsScreen() {
                 </Pressable>
 
 
-                <Text style={styles.sectionTitle}>自定义渠道（可选）</Text>
+                <Text style={styles.sectionTitle}>模型名（可选，图片 / 视频 / 文本混写）</Text>
                 <View style={styles.section}>
                     <Text style={styles.hint}>
-                        上面「GouGouAPI 地址」可以填任意 OpenAI 兼容地址（例如你的自建网关 https://your-gateway/v1）；令牌填该渠道的 Key。
-                        服务器没有下发模型目录时，用下面这行手动补模型名，逗号分隔。
+                        服务器下发模型目录时，下面的输入框不用填；没下发时在这里手动补模型名，逗号分隔。
+                        这些名字会同时出现在生图工作台、视频创作台、画布节点和 Agent 的模型列表里。
                     </Text>
                     <TextInput
                         style={styles.input}
@@ -249,7 +251,7 @@ export default function SettingsScreen() {
                         onChangeText={setModelsText}
                         autoCapitalize="none"
                         autoCorrect={false}
-                        placeholder="例如：gpt-image-1, seedream-3, kling-v2"
+                        placeholder="例如：gpt-image-1, seedream-3, kling-v2, gpt-4o-mini"
                         placeholderTextColor={c.textFaint}
                     />
                     <Pressable
