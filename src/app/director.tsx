@@ -176,6 +176,71 @@ function project(mvp: M4, p: number[], width: number, height: number): { x: numb
     return { x: (x / w / 2 + 0.5) * width, y: (1 - (y / w / 2 + 0.5)) * height, ok: true };
 }
 
+
+/** 几何体三角形汤：立方体 / 球 / 圆柱 / 环 / 圆锥 / 棱锥 */
+function primitiveVerts(kind: string): number[] | null {
+    const out: number[] = [];
+    const r = 0.5;
+    if (kind === "cube") {
+        const p = [
+            [-r, 0, -r], [r, 0, -r], [r, 0, r], [-r, 0, r],
+            [-r, 1, -r], [r, 1, -r], [r, 1, r], [-r, 1, r],
+        ];
+        const f = [[0,1,2],[0,2,3],[4,6,5],[4,7,6],[0,4,5],[0,5,1],[3,2,6],[3,6,7],[1,5,6],[1,6,2],[0,3,7],[0,7,4]];
+        f.forEach((t) => t.forEach((i) => out.push(p[i][0], p[i][1], p[i][2])));
+        return out;
+    }
+    if (kind === "sphere") {
+        const seg = 16, ring = 10;
+        const at = (u: number, v: number) => {
+            const phi = v * Math.PI, theta = u * Math.PI * 2;
+            return [-Math.cos(theta) * Math.sin(phi) * r, 0.5 + Math.cos(phi) * r, Math.sin(theta) * Math.sin(phi) * r];
+        };
+        for (let y = 0; y < ring; y++) for (let x = 0; x < seg; x++) {
+            const a = at(x/seg, y/ring), b = at((x+1)/seg, y/ring), c = at(x/seg, (y+1)/ring), e = at((x+1)/seg, (y+1)/ring);
+            out.push(...a, ...c, ...b, ...b, ...c, ...e);
+        }
+        return out;
+    }
+    if (kind === "cylinder" || kind === "cone") {
+        const seg = 16;
+        for (let i = 0; i < seg; i++) {
+            const t0 = (i/seg)*Math.PI*2, t1 = ((i+1)/seg)*Math.PI*2;
+            const x0 = Math.cos(t0)*r, z0 = Math.sin(t0)*r, x1 = Math.cos(t1)*r, z1 = Math.sin(t1)*r;
+            if (kind === "cone") {
+                out.push(0, 1, 0, x0, 0, z0, x1, 0, z1);
+            } else {
+                out.push(x0, 0, z0, x1, 0, z1, x1, 1, z1, x0, 0, z0, x1, 1, z1, x0, 1, z0);
+            }
+            out.push(0, kind === "cone" ? 0 : 1, 0, x1, kind === "cone" ? 0 : 1, z1, x0, kind === "cone" ? 0 : 1, z0);
+        }
+        return out;
+    }
+    if (kind === "torus") {
+        const seg = 20, tube = 8, R = 0.42, rr = 0.16;
+        const at = (u: number, v: number) => {
+            const a = u*Math.PI*2, b = v*Math.PI*2;
+            return [(R + rr*Math.cos(b))*Math.cos(a), 0.5 + rr*Math.sin(b), (R + rr*Math.cos(b))*Math.sin(a)];
+        };
+        for (let i = 0; i < seg; i++) for (let j = 0; j < tube; j++) {
+            const a = at(i/seg, j/tube), b = at((i+1)/seg, j/tube), c = at(i/seg, (j+1)/tube), e = at((i+1)/seg, (j+1)/tube);
+            out.push(...a, ...b, ...c, ...b, ...e, ...c);
+        }
+        return out;
+    }
+    if (kind === "pyramid") {
+        const b = [[-r,0,-r],[r,0,-r],[r,0,r],[-r,0,r]];
+        const top = [0,1,0];
+        for (let i = 0; i < 4; i++) {
+            const p0 = b[i], p1 = b[(i+1)%4];
+            out.push(...p0, ...p1, ...top);
+            out.push(...b[0], ...b[2], ...b[1], ...b[0], ...b[3], ...b[2]);
+        }
+        return out;
+    }
+    return null;
+}
+
 const VERT = "attribute vec3 a_pos; uniform mat4 u_mvp; void main(){ gl_Position = u_mvp * vec4(a_pos,1.0); }";
 const SKY_VERT = `attribute vec3 a_pos; attribute vec2 a_uv; uniform mat4 u_mvp; varying vec2 v_uv; void main(){ v_uv = a_uv; gl_Position = u_mvp * vec4(a_pos,1.0); }`;
 const SKY_FRAG = `precision mediump float; varying vec2 v_uv; uniform sampler2D u_tex; void main(){ gl_FragColor = texture2D(u_tex, v_uv); }`;
@@ -263,6 +328,8 @@ export default function DirectorScreen() {
     const [channel, setChannel] = useState<Channel>("x");
     const [toolMode, setToolMode] = useState<"移动" | "旋转" | "缩放">("移动");
     const [aspect, setAspect] = useState("16:9");
+    const [addMenu, setAddMenu] = useState<null | "actor">(null);
+    const [geomOpen, setGeomOpen] = useState(false);
     const insets = useSafeAreaInsets();
     const [tab, setTab] = useState<"props" | "pose" | "capture">("pose");
     const [labels, setLabels] = useState<{ id: string; name: string; x: number; y: number; color: string }[]>([]);
@@ -638,6 +705,11 @@ export default function DirectorScreen() {
                 const model = mul(root, TRS([px, py + lift, pz], [0, ry, 0], sc));
 
                 if (o.kind === "prop") {
+                    if (o.primitive) {
+                        const verts = primitiveVerts(o.primitive);
+                        if (verts) drawArray(verts, charColorOf(o.colorHex), mul(vp, model), gl.TRIANGLES);
+                        return;
+                    }
                     const glb = o.modelUri ? snap.propMeshes[o.modelUri] : null;
                     if (!glb) return;
                     const key2 = "prop:" + o.id;
@@ -1127,6 +1199,42 @@ export default function DirectorScreen() {
         void ensurePanorama(scene.panoramaUri);
     }, [ensurePanorama, scene.panoramaUri]);
 
+    const addActorOfType = useCallback((bodyType: string) => {
+        setAddMenu(null);
+        setGeomOpen(false);
+        setObjects((list) => {
+            const next = { ...makeCharacter(list.filter((o) => o.kind === "character").length), bodyType };
+            setSelectedId(next.id);
+            return [...list, next];
+        });
+        h.tap();
+        repaint();
+    }, [h, repaint]);
+
+    const addCrowdGroup = useCallback(() => {
+        setAddMenu(null);
+        setGeomOpen(false);
+        setObjects((list) => {
+            const next = { ...makeCharacter(list.filter((o) => o.kind === "character").length), crowd: 9, crowdRadius: 2, name: "群众 3×3" };
+            setSelectedId(next.id);
+            return [...list, next];
+        });
+        h.tap();
+        repaint();
+    }, [h, repaint]);
+
+    const addPrimitive = useCallback((prim: string) => {
+        setAddMenu(null);
+        setGeomOpen(false);
+        setObjects((list) => {
+            const next = { ...makeProp(list.filter((o) => o.kind === "prop").length, prim, ""), primitive: prim, modelUri: undefined };
+            setSelectedId(next.id);
+            return [...list, next];
+        });
+        h.tap();
+        repaint();
+    }, [h, repaint]);
+
     const importPanorama = useCallback(async () => {
         try {
             const res = await DocumentPicker.getDocumentAsync({ type: "image/*", copyToCacheDirectory: true });
@@ -1315,7 +1423,7 @@ export default function DirectorScreen() {
         { key: "translate", icon: Move, label: "移动", on: () => setToolMode("移动") },
         { key: "rotate", icon: RotateCcw, label: "旋转", on: () => setToolMode("旋转") },
         { key: "scale", icon: Maximize2, label: "缩放", on: () => setToolMode("缩放") },
-        { key: "addActor", icon: UserPlus, label: "添加角色", on: () => addCharacter() },
+        { key: "addActor", icon: UserPlus, label: "添加角色", on: () => setAddMenu((v) => (v ? null : "actor")) },
         { key: "importPano", icon: ImageIcon, label: "导入全景图", on: () => void importPanorama() },
         { key: "importModel", icon: Box, label: "导入本地模型", on: () => void importModel() },
         { key: "library", icon: Layers, label: "模型库", on: () => Alert.alert("模型库", "手机端暂未内置模型库，用「导入本地模型」加载 .glb。") },
@@ -1522,6 +1630,50 @@ export default function DirectorScreen() {
                         )}
                     </View>
                 ) : null}
+                {addMenu ? (
+                    <View style={styles.addMenuWrap}>
+                        <View style={styles.addMenu}>
+                            {[
+                                ["mannequin", "男性素体"],
+                                ["female", "女性素体"],
+                                ["broad", "宽厚素体"],
+                                ["muscular", "健壮素体"],
+                                ["slim", "纤细素体"],
+                                ["teen", "少年素体"],
+                                ["child", "儿童素体"],
+                                ["chibi", "二头身"],
+                            ].map(([key, label]) => (
+                                <Pressable key={key} style={styles.addMenuItem} onPress={() => addActorOfType(key)}>
+                                    <Text style={styles.addMenuText}>{label}</Text>
+                                </Pressable>
+                            ))}
+                            <Pressable style={styles.addMenuItem} onPress={addCrowdGroup}>
+                                <Text style={styles.addMenuText}>群众（3×3）</Text>
+                            </Pressable>
+                            <Pressable style={styles.addMenuItem} onPress={() => setGeomOpen((v) => !v)}>
+                                <Text style={styles.addMenuText}>几何模型</Text>
+                                <Text style={styles.addMenuChev}>›</Text>
+                            </Pressable>
+                        </View>
+                        {geomOpen ? (
+                            <View style={styles.addMenu}>
+                                {[
+                                    ["cube", "立方体"],
+                                    ["sphere", "球体"],
+                                    ["cylinder", "圆柱体"],
+                                    ["torus", "环状体"],
+                                    ["cone", "圆锥"],
+                                    ["pyramid", "棱锥"],
+                                ].map(([key, label]) => (
+                                    <Pressable key={key} style={styles.addMenuItem} onPress={() => addPrimitive(key)}>
+                                        <Text style={styles.addMenuText}>{label}</Text>
+                                    </Pressable>
+                                ))}
+                            </View>
+                        ) : null}
+                    </View>
+                ) : null}
+
                 <View style={[styles.pill, timelineOpen ? { bottom: 196 } : null]}>
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.pillRow}>
                         {pill.map((t) => {
@@ -1630,6 +1782,23 @@ const useStyles = makeStyles((c) => ({
     leftGripBar: { width: 3, height: 56, borderRadius: 2, backgroundColor: c.border },
     pillRow: { flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: 6 },
     pillLabel: { color: c.textDim, fontSize: 9, marginTop: 1 },
+    addMenuWrap: { position: "absolute", left: 12, bottom: 78, flexDirection: "row", alignItems: "flex-end", gap: 8, zIndex: 40 },
+    addMenu: {
+        minWidth: 132,
+        backgroundColor: c.surface,
+        borderRadius: radius.md,
+        borderWidth: 1,
+        borderColor: c.border,
+        paddingVertical: 4,
+        shadowColor: "#000",
+        shadowOpacity: 0.18,
+        shadowRadius: 14,
+        shadowOffset: { width: 0, height: 8 },
+        elevation: 12,
+    },
+    addMenuItem: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingVertical: 9 },
+    addMenuText: { color: c.text, fontSize: font.sm },
+    addMenuChev: { color: c.textFaint, fontSize: font.md },
     pill: {
         position: "absolute",
         alignSelf: "center",

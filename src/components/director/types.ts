@@ -116,6 +116,8 @@ export type DObject = {
     bodyType: string;
     /** 导入的模型 URI（glb/gltf），有值时不画人偶 */
     modelUri?: string;
+    /** 几何体：cube / sphere / cylinder / torus / cone / pyramid */
+    primitive?: string;
     fov: number;
     /** 摄像机注视目标（objectId）；空 = 手动坐标 */
     targetId?: string;
