@@ -1,7 +1,21 @@
 import { useMemo, useState } from "react";
-import { FlatList, Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { FlatList, Image, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ChevronDown, Library, Maximize2, Settings2 } from "lucide-react-native";
 
+import { fetchPrompts, type PromptItem } from "../../lib/api-extra";
+import {
+    activeAspectOf,
+    alignDimension,
+    ASPECT_OPTIONS,
+    imageFormatLabel,
+    imageQualityLabel,
+    imageSizeLabel,
+    OUTPUT_FORMATS,
+    QUALITY_OPTIONS,
+    readSizeDimensions,
+} from "../../lib/image-settings";
+import { useAppStore } from "../../lib/store";
 import { NODE_LABEL, type CanvasNodeData } from "../../lib/types";
 import { radius, makeStyles, useColors, gap, font } from "../../lib/theme";
 
@@ -116,7 +130,7 @@ export function NodeListDrawer({
     );
 }
 
-const SIZES = ["自动", "1:1", "16:9", "9:16", "3:4", "4:3"];
+
 
 /** 图七：提示词面板 */
 export function PromptSheet({
@@ -139,7 +153,7 @@ export function PromptSheet({
 }: {
     visible: boolean;
     onClose: () => void;
-    onSubmit: (opts: { ratio: string; duration: string; count: number }) => void;
+    onSubmit: (opts: { ratio: string; duration: string; count: number; quality: string; size: string; format: string }) => void;
     busy: boolean;
     credits: number;
     references: { id: string; uri: string | null; label: string }[];
@@ -157,11 +171,41 @@ export function PromptSheet({
     const styles = useStyles();
     const c = useColors();
     const insets = useSafeAreaInsets();
-    const [ratio, setRatio] = useState("自动");
+    const serverUrl = useAppStore((s) => s.serverUrl);
     const [duration, setDuration] = useState("5s");
+    // 图像设置：与官方 image-settings-panel 同字段（质量 / 尺寸 / 输出格式 / 生成张数）
+    const [quality, setQuality] = useState("auto");
+    const [size, setSize] = useState("auto");
     const [count, setCount] = useState(1);
+    const [format, setFormat] = useState("");
+    const [snap16, setSnap16] = useState(true);
+    const [modelOpen, setModelOpen] = useState(false);
+    const [settingsOpen, setSettingsOpen] = useState(false);
+    const [libraryOpen, setLibraryOpen] = useState(false);
+    const [expanded, setExpanded] = useState(false);
+    const [libraryItems, setLibraryItems] = useState<PromptItem[]>([]);
+
+    const activeAspect = activeAspectOf(size) ?? ASPECT_OPTIONS[0];
+    const dims = readSizeDimensions(size, activeAspect);
+    const showSize = mode !== "panorama";
+    const showSettings = mode === "image" || mode === "panorama";
+
+    const setDimension = (key: "width" | "height", raw: string) => {
+        const value = Math.max(1, Math.floor(Number(raw.replace(/[^\d]/g, "")) || dims[key]));
+        const width = key === "width" ? value : dims.width;
+        const height = key === "height" ? value : dims.height;
+        setSize(`${alignDimension(width, snap16)}x${alignDimension(height, snap16)}`);
+    };
 
     const insertRef = (label: string) => onPromptChange(`${prompt}${prompt && !prompt.endsWith(" ") ? " " : ""}@${label} `);
+
+    const openLibrary = () => {
+        setLibraryOpen(true);
+        if (libraryItems.length) return;
+        fetchPrompts(serverUrl, { pageSize: 40 })
+            .then((res) => setLibraryItems((res as { items?: PromptItem[] }).items ?? []))
+            .catch(() => setLibraryItems([]));
+    };
 
     return (
         <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
@@ -219,44 +263,257 @@ export function PromptSheet({
                     ))}
                 </ScrollView>
 
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.optRow}>
-                    <Pressable style={styles.opt} onPress={() => {
-                        const idx = models.indexOf(model);
-                        const next = models[(idx + 1) % Math.max(1, models.length)] ?? model;
-                        onModelChange(next);
-                    }}>
-                        <Text style={styles.optText} numberOfLines={1}>
-                            {model || "模型"}
-                        </Text>
-                    </Pressable>
-                    <Pressable style={styles.opt} onPress={() => {
-                        const idx = SIZES.indexOf(ratio);
-                        setRatio(SIZES[(idx + 1) % SIZES.length]);
-                    }}>
-                        <Text style={styles.optText}>{ratio}</Text>
-                    </Pressable>
-                    <Pressable style={styles.opt} onPress={() => setDuration(duration === "5s" ? "10s" : "5s")}>
-                        <Text style={styles.optText}>{duration}</Text>
-                    </Pressable>
-                    {mode === "image" || mode === "panorama" ? (
-                        <Pressable style={styles.opt} onPress={() => setCount(count === 1 ? 2 : count === 2 ? 4 : 1)}>
-                            <Text style={styles.optText}>{count} 张</Text>
+                <View style={styles.footerRow}>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.footerLeft} keyboardShouldPersistTaps="handled">
+                        <Pressable style={styles.iconSquare} hitSlop={8} onPress={() => setExpanded(true)}>
+                            <Maximize2 size={15} color={c.text} strokeWidth={2} />
                         </Pressable>
-                    ) : null}
-                    <Pressable style={styles.opt} onPress={() => notify("参考图用上面的缩略图，点一下会插进提示词")}>                        <Text style={styles.optText}>@</Text>
-                    </Pressable>
-                    <View style={styles.opt}>
-                        <Text style={styles.optText}>⚡{Math.round(credits)}</Text>
+                        <Pressable style={styles.iconSquare} hitSlop={8} onPress={openLibrary}>
+                            <Library size={15} color={c.text} strokeWidth={2} />
+                        </Pressable>
+                        <Pressable style={styles.modelChip} onPress={() => setModelOpen(true)}>
+                            <Text style={styles.optText} numberOfLines={1}>
+                                {model || "选择模型"}
+                            </Text>
+                            <ChevronDown size={13} color={c.textDim} strokeWidth={2} />
+                        </Pressable>
+                        {showSettings ? (
+                            <Pressable style={styles.settingsChip} onPress={() => setSettingsOpen(true)}>
+                                <Settings2 size={13} color={c.text} strokeWidth={2} />
+                                <Text style={styles.settingsText} numberOfLines={1}>
+                                    {imageQualityLabel(quality)}
+                                    {showSize ? ` · ${imageSizeLabel(size)}` : ""}
+                                    {count > 0 ? ` · ${count} 张` : ""}
+                                </Text>
+                            </Pressable>
+                        ) : mode === "video" ? (
+                            <Pressable style={styles.settingsChip} onPress={() => setDuration(duration === "5s" ? "10s" : "5s")}>
+                                <Text style={styles.settingsText}>{duration}</Text>
+                            </Pressable>
+                        ) : null}
+                    </ScrollView>
+                    <View style={styles.footerRight}>
+                        <Text style={styles.creditsText}>⚡{Math.round(credits)}</Text>
+                        <Pressable
+                            style={[styles.sendBtn, busy && { opacity: 0.6 }]}
+                            onPress={() => onSubmit({ ratio: "自动", duration, count, quality, size, format })}
+                            disabled={busy}
+                        >
+                            <Text style={styles.sendText}>{busy ? "…" : "↑"}</Text>
+                        </Pressable>
                     </View>
-                    <Pressable style={[styles.sendBtn, busy && { opacity: 0.6 }]} onPress={() => onSubmit({ ratio, duration, count })} disabled={busy}>
-                        <Text style={styles.sendText}>{busy ? "…" : "↑"}</Text>
-                    </Pressable>
-                </ScrollView>
+                </View>
 
                 <Pressable style={styles.voiceBar} onPress={() => notify("语音输入需要系统听写，长按键盘上的麦克风即可")}>
                     <Text style={styles.voiceText}>🎙 长按说话</Text>
                 </Pressable>
             </View>
+
+            {/* 模型下拉 */}
+            <Modal visible={modelOpen} transparent animationType="fade" onRequestClose={() => setModelOpen(false)}>
+                <Pressable style={styles.backdrop} onPress={() => setModelOpen(false)} />
+                <View style={[styles.pickerSheet, { paddingBottom: insets.bottom + 12 }]}>
+                    <Text style={styles.pickerTitle}>选择模型</Text>
+                    <ScrollView style={{ maxHeight: 380 }}>
+                        {models.length === 0 ? <Text style={styles.pickerEmpty}>没有可选模型，先去设置里填令牌</Text> : null}
+                        {models.map((m) => (
+                            <Pressable
+                                key={m}
+                                style={styles.pickerRow}
+                                onPress={() => {
+                                    onModelChange(m);
+                                    setModelOpen(false);
+                                }}
+                            >
+                                <Text style={[styles.pickerRowText, m === model ? { color: c.accent } : null]} numberOfLines={1}>
+                                    {m}
+                                </Text>
+                                {m === model ? <Text style={{ color: c.accent }}>✓</Text> : null}
+                            </Pressable>
+                        ))}
+                    </ScrollView>
+                </View>
+            </Modal>
+
+            {/* 图像设置：质量 / 尺寸 / 宽高比 / 输出格式 / 张数 */}
+            <Modal visible={settingsOpen} animationType="slide" onRequestClose={() => setSettingsOpen(false)}>
+                <View style={[styles.settingsRoot, { paddingTop: insets.top + 6, paddingBottom: insets.bottom + 8 }]}>
+                    <View style={styles.settingsHead}>
+                        <Text style={styles.settingsTitle}>图像设置</Text>
+                        <Pressable onPress={() => setSettingsOpen(false)} hitSlop={10} style={styles.roundBtn}>
+                            <Text style={styles.roundBtnText}>×</Text>
+                        </Pressable>
+                    </View>
+                    <ScrollView contentContainerStyle={styles.settingsBody} keyboardShouldPersistTaps="handled">
+                        <Text style={styles.groupLabel}>质量</Text>
+                        <View style={styles.pillGrid}>
+                            {QUALITY_OPTIONS.map((q) => (
+                                <Pressable
+                                    key={q.value}
+                                    onPress={() => setQuality(q.value)}
+                                    style={[styles.pill, quality === q.value ? { borderColor: c.accent, backgroundColor: c.accentSoft } : null]}
+                                >
+                                    <Text style={[styles.pillText, quality === q.value ? { color: c.accent } : null]}>{q.label}</Text>
+                                </Pressable>
+                            ))}
+                        </View>
+
+                        {showSize ? (
+                            <>
+                                <View style={styles.groupHead}>
+                                    <Text style={styles.groupLabel}>尺寸</Text>
+                                    <Pressable style={styles.snapRow} onPress={() => setSnap16((v) => !v)}>
+                                        <Text style={styles.snapLabel}>16倍数对齐</Text>
+                                        <Switch value={snap16} onValueChange={setSnap16} trackColor={{ true: c.accent, false: c.border }} thumbColor="#fff" style={{ transform: [{ scale: 0.8 }] }} />
+                                    </Pressable>
+                                </View>
+                                <View style={styles.dimRow}>
+                                    <View style={styles.dimBox}>
+                                        <Text style={styles.dimPrefix}>W</Text>
+                                        <TextInput
+                                            key={`w-${dims.width}`}
+                                            defaultValue={String(dims.width)}
+                                            keyboardType="number-pad"
+                                            onEndEditing={(e) => setDimension("width", e.nativeEvent.text)}
+                                            style={styles.dimInput}
+                                            editable={size !== "auto"}
+                                            placeholderTextColor={c.textFaint}
+                                        />
+                                    </View>
+                                    <Text style={styles.dimArrow}>↔</Text>
+                                    <View style={styles.dimBox}>
+                                        <Text style={styles.dimPrefix}>H</Text>
+                                        <TextInput
+                                            key={`h-${dims.height}`}
+                                            defaultValue={String(dims.height)}
+                                            keyboardType="number-pad"
+                                            onEndEditing={(e) => setDimension("height", e.nativeEvent.text)}
+                                            style={styles.dimInput}
+                                            editable={size !== "auto"}
+                                            placeholderTextColor={c.textFaint}
+                                        />
+                                    </View>
+                                </View>
+
+                                <Text style={styles.groupLabel}>宽高比</Text>
+                                <View style={styles.aspectGrid}>
+                                    {ASPECT_OPTIONS.map((item) => {
+                                        const value = item.size || item.value;
+                                        const on = value === size || item.value === size;
+                                        const ratio = item.width / Math.max(1, item.height);
+                                        const boxW = item.icon === "auto" ? 0 : ratio >= 1 ? 24 : Math.max(10, 24 * ratio);
+                                        const boxH = item.icon === "auto" ? 0 : ratio >= 1 ? Math.max(10, 24 / ratio) : 24;
+                                        return (
+                                            <Pressable
+                                                key={item.value}
+                                                onPress={() => setSize(item.size || item.value)}
+                                                style={[styles.aspectCell, on ? { borderColor: c.accent } : null]}
+                                            >
+                                                {item.icon === "auto" ? (
+                                                    <Text style={styles.aspectAuto}>auto</Text>
+                                                ) : (
+                                                    <View style={{ height: 26, justifyContent: "center" }}>
+                                                        <View style={{ width: boxW, height: boxH, borderWidth: 2, borderColor: on ? c.accent : c.text }} />
+                                                    </View>
+                                                )}
+                                                <Text style={[styles.aspectLabel, on ? { color: c.accent } : null]}>{item.label}</Text>
+                                            </Pressable>
+                                        );
+                                    })}
+                                </View>
+                            </>
+                        ) : null}
+
+                        <Text style={styles.groupLabel}>输出格式</Text>
+                        <View style={styles.pillGrid}>
+                            {OUTPUT_FORMATS.map((f) => (
+                                <Pressable
+                                    key={f || "default"}
+                                    onPress={() => setFormat(f)}
+                                    style={[styles.pill, format === f ? { borderColor: c.accent, backgroundColor: c.accentSoft } : null]}
+                                >
+                                    <Text style={[styles.pillText, format === f ? { color: c.accent } : null]}>{f ? imageFormatLabel(f) : "默认"}</Text>
+                                </Pressable>
+                            ))}
+                        </View>
+
+                        <Text style={styles.groupLabel}>生成张数</Text>
+                        <View style={styles.pillGrid}>
+                            {[1, 2, 3, 4].map((n) => (
+                                <Pressable
+                                    key={n}
+                                    onPress={() => setCount(n)}
+                                    style={[styles.pill, count === n ? { borderColor: c.accent, backgroundColor: c.accentSoft } : null]}
+                                >
+                                    <Text style={[styles.pillText, count === n ? { color: c.accent } : null]}>{n} 张</Text>
+                                </Pressable>
+                            ))}
+                            <View style={[styles.pill, { flexBasis: "48%" }]}>
+                                <TextInput
+                                    key={`count-${count}`}
+                                    defaultValue={String(count)}
+                                    keyboardType="number-pad"
+                                    onEndEditing={(e) => {
+                                        const n = Math.floor(Number(e.nativeEvent.text.replace(/[^\d]/g, "")) || 1);
+                                        setCount(Math.max(1, Math.min(10, n)));
+                                    }}
+                                    style={[styles.pillText, { minWidth: 40, textAlign: "center", padding: 0 }]}
+                                />
+                            </View>
+                        </View>
+
+                        <Pressable style={styles.settingsDone} onPress={() => setSettingsOpen(false)}>
+                            <Text style={styles.settingsDoneText}>完成</Text>
+                        </Pressable>
+                    </ScrollView>
+                </View>
+            </Modal>
+
+            {/* 提示词库 */}
+            <Modal visible={libraryOpen} transparent animationType="fade" onRequestClose={() => setLibraryOpen(false)}>
+                <Pressable style={styles.backdrop} onPress={() => setLibraryOpen(false)} />
+                <View style={[styles.pickerSheet, { paddingBottom: insets.bottom + 12 }]}>
+                    <Text style={styles.pickerTitle}>提示词库</Text>
+                    <ScrollView style={{ maxHeight: 420 }}>
+                        {libraryItems.length === 0 ? <Text style={styles.pickerEmpty}>提示词库是空的</Text> : null}
+                        {libraryItems.map((p) => (
+                            <Pressable
+                                key={p.id}
+                                style={styles.pickerRow}
+                                onPress={() => {
+                                    onPromptChange(`${prompt}${prompt && !prompt.endsWith(" ") ? " " : ""}${p.prompt}`);
+                                    setLibraryOpen(false);
+                                }}
+                            >
+                                <Text style={styles.pickerRowText} numberOfLines={2}>
+                                    {p.title || p.prompt.slice(0, 30)}
+                                </Text>
+                            </Pressable>
+                        ))}
+                    </ScrollView>
+                </View>
+            </Modal>
+
+            {/* 放大编辑 */}
+            <Modal visible={expanded} animationType="slide" onRequestClose={() => setExpanded(false)}>
+                <View style={[styles.settingsRoot, { paddingTop: insets.top + 6, paddingBottom: insets.bottom + 8 }]}>
+                    <View style={styles.settingsHead}>
+                        <Text style={styles.settingsTitle}>编辑提示词</Text>
+                        <Pressable onPress={() => setExpanded(false)} hitSlop={10} style={styles.roundBtn}>
+                            <Text style={styles.roundBtnText}>×</Text>
+                        </Pressable>
+                    </View>
+                    <TextInput
+                        value={prompt}
+                        onChangeText={onPromptChange}
+                        multiline
+                        autoFocus
+                        placeholder="描述你要的画面或镜头"
+                        placeholderTextColor={c.textFaint}
+                        style={styles.expandedInput}
+                    />
+                </View>
+            </Modal>
         </Modal>
     );
 }
@@ -380,4 +637,122 @@ const useStyles = makeStyles((c) => ({
     sendText: { color: c.accentText, fontSize: 17, fontWeight: "800" },
     voiceBar: { marginHorizontal: 14, paddingVertical: 10, alignItems: "center", backgroundColor: c.surface, borderRadius: 999 },
     voiceText: { color: c.textDim, fontSize: 12 },
+    footerRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingTop: 8 },
+    footerLeft: { alignItems: "center", gap: 8, paddingRight: 8 },
+    footerRight: { flexDirection: "row", alignItems: "center", gap: 8 },
+    iconSquare: {
+        width: 34,
+        height: 34,
+        borderRadius: 10,
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: c.surfaceAlt,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: c.border,
+    },
+    modelChip: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        height: 34,
+        maxWidth: 172,
+        paddingHorizontal: 12,
+        borderRadius: 999,
+        backgroundColor: c.surface,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: c.border,
+    },
+    settingsChip: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        height: 34,
+        maxWidth: 190,
+        paddingHorizontal: 12,
+        borderRadius: 999,
+        backgroundColor: c.surface,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: c.border,
+    },
+    settingsText: { color: c.text, fontSize: 12, fontWeight: "600" },
+    creditsText: { color: c.textDim, fontSize: 12, fontVariant: ["tabular-nums"] },
+    backdrop: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: c.overlay },
+    pickerSheet: {
+        position: "absolute",
+        left: 0,
+        right: 0,
+        bottom: 0,
+        backgroundColor: c.surface,
+        borderTopLeftRadius: radius.lg,
+        borderTopRightRadius: radius.lg,
+        paddingTop: 14,
+        paddingHorizontal: 14,
+        borderTopWidth: StyleSheet.hairlineWidth,
+        borderColor: c.border,
+    },
+    pickerTitle: { color: c.text, fontSize: 16, fontWeight: "700", marginBottom: 8 },
+    pickerEmpty: { color: c.textFaint, fontSize: 12, paddingVertical: 16, textAlign: "center" },
+    pickerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10, paddingVertical: 11, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.borderSoft },
+    pickerRowText: { color: c.text, fontSize: 13, flex: 1 },
+    settingsRoot: { flex: 1, backgroundColor: c.bg },
+    settingsHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 14, paddingBottom: 8 },
+    settingsTitle: { color: c.text, fontSize: 18, fontWeight: "700" },
+    settingsBody: { paddingHorizontal: 14, paddingBottom: 40, gap: 10 },
+    groupHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+    pillGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+    pill: {
+        minWidth: 78,
+        height: 38,
+        paddingHorizontal: 14,
+        borderRadius: 999,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: c.border,
+        alignItems: "center",
+        justifyContent: "center",
+    },
+    pillText: { color: c.text, fontSize: 13, fontWeight: "600" },
+    snapRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+    snapLabel: { color: c.textDim, fontSize: 11 },
+    dimRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+    dimBox: {
+        flex: 1,
+        height: 40,
+        flexDirection: "row",
+        alignItems: "center",
+        borderRadius: 12,
+        backgroundColor: c.surfaceAlt,
+        paddingHorizontal: 10,
+        gap: 6,
+    },
+    dimPrefix: { color: c.textDim, fontSize: 12, width: 14 },
+    dimInput: { flex: 1, color: c.text, fontSize: 14, padding: 0 },
+    dimArrow: { color: c.textDim, fontSize: 16 },
+    aspectGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+    aspectCell: {
+        width: "23%",
+        height: 72,
+        borderRadius: 12,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: c.border,
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 6,
+    },
+    aspectAuto: { color: c.textDim, fontSize: 12, height: 26, textAlignVertical: "center" },
+    aspectLabel: { color: c.text, fontSize: 12 },
+    settingsDone: { marginTop: 8, height: 46, borderRadius: 999, backgroundColor: c.accent, alignItems: "center", justifyContent: "center" },
+    settingsDoneText: { color: c.accentText, fontSize: 15, fontWeight: "700" },
+    expandedInput: {
+        flex: 1,
+        margin: 14,
+        padding: 14,
+        borderRadius: radius.lg,
+        backgroundColor: c.surface,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: c.border,
+        color: c.text,
+        fontSize: 15,
+        lineHeight: 22,
+        textAlignVertical: "top",
+    },
 }));

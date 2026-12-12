@@ -124,6 +124,8 @@ export type ImageGenRequest = {
     quality?: string;
     /** 参考图（本地 uri 或 data URL），有值时走 /v1/images/edits */
     imageUris?: string[];
+    /** 输出格式：png/jpeg/webp/gif/svg，官方 imageOutputFormat */
+    format?: string;
 };
 
 export type ImageGenItem = {
@@ -144,6 +146,7 @@ export async function generateImages(req: ImageGenRequest): Promise<ImageGenItem
         form.append("n", String(req.n ?? 1));
         form.append("size", req.size ?? "1024x1024");
         if (req.quality) form.append("quality", req.quality);
+        if (req.format) form.append("output_format", req.format);
         refs.forEach((uri, i) => {
             const name = `ref-${i}.png`;
             form.append("image", { uri, name, type: "image/png" } as unknown as Blob);
@@ -171,6 +174,7 @@ export async function generateImages(req: ImageGenRequest): Promise<ImageGenItem
             n: req.n ?? 1,
             size: req.size ?? "1024x1024",
             ...(req.quality ? { quality: req.quality } : {}),
+            ...(req.format ? { output_format: req.format } : {}),
             response_format: "b64_json",
         }),
     });

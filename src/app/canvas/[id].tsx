@@ -80,6 +80,7 @@ import {
     type Catalog,
 } from "../../lib/api-extra";
 import { cropRatio, cropSquare, pickImageDataUrl, rotate90 } from "../../lib/image-ops";
+import { resolveRequestSize } from "../../lib/image-settings";
 import { useHaptics } from "../../lib/haptics";
 import { useAppStore } from "../../lib/store";
 import { font, gap, makeStyles, radius, useColors } from "../../lib/theme";
@@ -1302,7 +1303,7 @@ export default function CanvasScreen() {
     }, []);
 
     const runTask = useCallback(
-        async (nodeId: string, kind: GenKind, text: string, opts: { ratio: string; duration: string; count: number; model: string }) => {
+        async (nodeId: string, kind: GenKind, text: string, opts: { ratio: string; duration: string; count: number; model: string; quality?: string; size?: string; format?: string }) => {
             if (!fitKey) {
                 h.warn();
                 Alert.alert("还没填令牌", "去设置里填 GouGouAPI 令牌。");
@@ -1372,12 +1373,16 @@ export default function CanvasScreen() {
                     }
                 } else {
                     const geo = genSize(kind, opts.ratio);
+                    // 官方 image-settings 的 size 优先（auto 时退回比例算出的尺寸）
+                    const sizeValue = opts.size && opts.size !== "auto" ? resolveRequestSize(opts.size) : geo.size;
                     const items = await generateImages({
                         fitBaseUrl,
                         fitKey,
                         model: opts.model,
                         prompt: text,
-                        size: geo.size,
+                        size: sizeValue,
+                        quality: opts.quality && opts.quality !== "auto" ? opts.quality : undefined,
+                        format: opts.format || undefined,
                         n: Math.max(1, Math.min(4, opts.count)),
                         imageUris: incomingRefs(nodeId),
                     });
@@ -1401,7 +1406,7 @@ export default function CanvasScreen() {
     );
 
     const generate = useCallback(
-        async (opts: { ratio: string; duration: string; count: number } = { ratio: "自动", duration: "5s", count: 1 }) => {
+        async (opts: { ratio: string; duration: string; count: number; quality?: string; size?: string; format?: string } = { ratio: "自动", duration: "5s", count: 1 }) => {
             const text = promptText.trim();
             if (!text) {
                 h.warn();
