@@ -559,6 +559,14 @@ export function TimelinePanel({
     onRemoveKey,
     onEase,
     onHandles,
+    playing,
+    onTogglePlay,
+    loop,
+    onToggleLoop,
+    onExportVideo,
+    exporting,
+    durationSec,
+    onDurationChange,
 }: {
     objects: DObject[];
     selectedId: string | null;
@@ -572,6 +580,14 @@ export function TimelinePanel({
     onRemoveKey: () => void;
     onEase: (ease: Ease) => void;
     onHandles: (h1: [number, number], h2: [number, number]) => void;
+    playing?: boolean;
+    onTogglePlay?: () => void;
+    loop?: boolean;
+    onToggleLoop?: () => void;
+    onExportVideo?: () => void;
+    exporting?: boolean;
+    durationSec?: number;
+    onDurationChange?: (v: number) => void;
 }) {
     const styles = useStyles();
     const c = useColors();
@@ -582,9 +598,14 @@ export function TimelinePanel({
     return (
         <View style={styles.timeline}>
             <View style={styles.timelineHead}>
-                <Text style={styles.timelineTitle}>时间轴</Text>
+                <Pressable style={styles.tlBtn} onPress={onTogglePlay}>
+                    <Text style={styles.tlBtnText}>{playing ? "暂停" : "播放"}</Text>
+                </Pressable>
+                <Pressable style={[styles.tlBtn, loop ? { backgroundColor: c.accentSoft } : null]} onPress={onToggleLoop}>
+                    <Text style={styles.tlBtnText}>循环</Text>
+                </Pressable>
                 <Text style={styles.timelineTime}>
-                    {time.toFixed(2)} / {duration}s
+                    {time.toFixed(2)} / {(durationSec ?? duration).toFixed(2)}s
                 </Text>
                 <Pressable style={styles.tlBtn} onPress={onAddKey}>
                     <Text style={styles.tlBtnText}>打帧</Text>
@@ -592,7 +613,11 @@ export function TimelinePanel({
                 <Pressable style={styles.tlBtn} onPress={onRemoveKey}>
                     <Text style={styles.tlBtnText}>删帧</Text>
                 </Pressable>
+                <Pressable style={[styles.tlBtn, { backgroundColor: c.accent }]} onPress={onExportVideo} disabled={exporting}>
+                    <Text style={[styles.tlBtnText, { color: c.accentText }]}>{exporting ? "正在导出…" : "导出视频到画布"}</Text>
+                </Pressable>
             </View>
+            <Text style={styles.hint}>场景轨道</Text>
 
             <View
                 style={styles.ruler}

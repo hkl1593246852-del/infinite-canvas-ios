@@ -301,6 +301,9 @@ export default function DirectorScreen() {
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [time, setTime] = useState(0);
     const [playing, setPlaying] = useState(false);
+    const [loop, setLoop] = useState(true);
+    const loopRef2 = useRef(true);
+    loopRef2.current = loop;
     const [mode, setMode] = useState<"director" | "camera">("director");
     const [activeCam, setActiveCam] = useState<string | null>(() => "cam_default");
     const [panel, setPanel] = useState<"none" | "scene" | "props" | "tree">("none");
@@ -338,7 +341,8 @@ export default function DirectorScreen() {
     const [propMeshes, setPropMeshes] = useState<Record<string, GlbMesh>>({});
     const [channel, setChannel] = useState<Channel>("x");
     const [toolMode, setToolMode] = useState<"移动" | "旋转" | "缩放">("移动");
-    const [aspect, setAspect] = useState("16:9");
+    const [aspect, setAspect] = useState("自动");
+    const [ratioOpen, setRatioOpen] = useState(false);
     const [addMenu, setAddMenu] = useState<null | "actor">(null);
     const [geomOpen, setGeomOpen] = useState(false);
     const insets = useSafeAreaInsets();
@@ -496,7 +500,8 @@ export default function DirectorScreen() {
             last = now;
             setTime((t) => {
                 const next = t + dt;
-                return next >= DURATION ? 0 : next;
+                if (next >= DURATION) return loopRef2.current ? 0 : DURATION;
+                return next;
             });
             repaint();
             loopRef.current = requestAnimationFrame(tick);
@@ -646,7 +651,22 @@ export default function DirectorScreen() {
             const vp = mul(proj, view);
             // 画幅：按 aspect 在 GL 表面里取一块居中矩形
             const curAspect = stateRef.current.aspect;
-            const ar = curAspect === "16:9" ? 16 / 9 : curAspect === "9:16" ? 9 / 16 : curAspect === "1:1" ? 1 : 4 / 3;
+            const ar =
+                curAspect === "1:1"
+                    ? 1
+                    : curAspect === "2:1"
+                      ? 2
+                      : curAspect === "3:4"
+                        ? 3 / 4
+                        : curAspect === "4:3"
+                          ? 4 / 3
+                          : curAspect === "16:9"
+                            ? 16 / 9
+                            : curAspect === "21:9"
+                              ? 21 / 9
+                              : curAspect === "9:16"
+                                ? 9 / 16
+                                : w / hh;
             let vw = w;
             let vh = hh;
             if (w / hh > ar) vw = Math.round(hh * ar);
@@ -831,6 +851,53 @@ export default function DirectorScreen() {
                     }
                 }
             });
+
+            /* 变换手柄：照网页端 three.js TransformControls */
+            const selObj = snap.objects.find((o) => o.id === snap.selectedId);
+            if (selObj && snap.mode === "director") {
+                const gm = mul(vp, mul(root, TRS(selObj.pos, [0, selObj.ry, 0], selObj.scale)));
+                const axisCols: [number, number, number][] = [
+                    [0.94, 0.33, 0.33],
+                    [0.13, 0.77, 0.37],
+                    [0.23, 0.51, 0.96],
+                ];
+                gl.disable(gl.DEPTH_TEST);
+                if (snap.toolMode === "旋转") {
+                    for (let a = 0; a < 3; a++) {
+                        const ring: number[] = [];
+                        const R = 0.62;
+                        for (let i = 0; i < 48; i++) {
+                            const t0 = (i / 48) * Math.PI * 2;
+                            const t1 = ((i + 1) / 48) * Math.PI * 2;
+                            const p0 = [Math.cos(t0) * R, Math.sin(t0) * R, 0];
+                            const p1 = [Math.cos(t1) * R, Math.sin(t1) * R, 0];
+                            const rot = (p: number[]) =>
+                                a === 0 ? [p[0], p[1], p[2]] : a === 1 ? [0, p[0], p[1]] : [p[0], 0, p[1]];
+                            const q0 = rot(p0);
+                            const q1 = rot(p1);
+                            ring.push(q0[0], q0[1], q0[2], q1[0], q1[1], q1[2]);
+                        }
+                        drawArray(ring, axisCols[a], gm, gl.LINES);
+                    }
+                } else {
+                    const L = snap.toolMode === "缩放" ? 0.5 : 0.75;
+                    const axes: number[][] = [
+                        [L, 0, 0],
+                        [0, L, 0],
+                        [0, 0, L],
+                    ];
+                    axes.forEach((v, a) => {
+                        const lines = [0, 0, 0, v[0], v[1], v[2]];
+                        // 端点小十字 / 小方块
+                        const s = 0.05;
+                        if (a === 0) lines.push(v[0], -s, -s, v[0], s, s, v[0], -s, s, v[0], s, -s);
+                        if (a === 1) lines.push(-s, v[1], -s, s, v[1], s, -s, v[1], s, s, v[1], -s);
+                        if (a === 2) lines.push(-s, s, v[2], s, -s, v[2], -s, -s, v[2], s, s, v[2]);
+                        drawArray(lines, axisCols[a], gm, gl.LINES);
+                    });
+                }
+                gl.enable(gl.DEPTH_TEST);
+            }
 
             /* 选中环 */
             const sel = snap.objects.find((o) => o.id === snap.selectedId);
@@ -1470,7 +1537,7 @@ export default function DirectorScreen() {
         { key: "importModel", icon: Box, label: "导入本地模型", on: () => void importModel() },
         { key: "library", icon: Package, label: "模型库", on: () => Alert.alert("模型库", "手机端暂未内置模型库，用「导入本地模型」加载 .glb。") },
         { key: "addCamera", icon: CameraIcon, label: "添加机位", on: () => addCamera() },
-        { key: "aspect", icon: Square, label: "选择画幅比例", on: () => { setAspect((a) => { const next = a === "16:9" ? "9:16" : a === "9:16" ? "1:1" : a === "1:1" ? "4:3" : "16:9"; stateRef.current = { ...stateRef.current, aspect: next }; repaint(); return next; }); } },
+        { key: "aspect", icon: Square, label: "选择画幅比例", on: () => setRatioOpen((v) => !v) },
         { key: "shotCurrent", icon: Aperture, label: "当前视角截图", on: () => void saveShot() },
         { key: "shotFour", icon: Grid2x2, label: "四方位截图", on: () => void multiShot(4) },
         { key: "shotTwelve", icon: Grid3x3, label: "十二方位截图", on: () => void multiShot(12) },
@@ -1575,6 +1642,13 @@ export default function DirectorScreen() {
                             onRemoveKey={removeKey}
                             onEase={setEase}
                             onHandles={setHandles}
+                            playing={playing}
+                            onTogglePlay={() => setPlaying((v) => !v)}
+                            loop={loop}
+                            onToggleLoop={() => setLoop((v) => !v)}
+                            onExportVideo={() => void sendToCanvas()}
+                            exporting={busy}
+                            durationSec={DURATION}
                         />
                     </View>
                 ) : null}
@@ -1674,6 +1748,29 @@ export default function DirectorScreen() {
                         )}
                     </View>
                 ) : null}
+                {ratioOpen ? (
+                    <View style={styles.ratioWrap}>
+                        <Text style={styles.ratioTitle}>比例</Text>
+                        <View style={styles.ratioGrid}>
+                            {["自动", "1:1", "2:1", "3:4", "4:3", "16:9", "21:9", "9:16"].map((r) => (
+                                <Pressable
+                                    key={r}
+                                    onPress={() => {
+                                        setAspect(r);
+                                        stateRef.current = { ...stateRef.current, aspect: r };
+                                        setRatioOpen(false);
+                                        repaint();
+                                    }}
+                                    style={[styles.ratioCell, aspect === r ? { borderColor: c.accent, backgroundColor: c.accentSoft } : null]}
+                                >
+                                    <View style={[styles.ratioBox, aspect === r ? { backgroundColor: c.accent } : null]} />
+                                    <Text style={[styles.ratioText, aspect === r ? { color: c.accent } : null]}>{r}</Text>
+                                </Pressable>
+                            ))}
+                        </View>
+                    </View>
+                ) : null}
+
                 {addMenu ? (
                     <View style={styles.addMenuWrap}>
                         <View style={styles.addMenu}>
@@ -1826,6 +1923,25 @@ const useStyles = makeStyles((c) => ({
     leftGripBar: { width: 3, height: 56, borderRadius: 2, backgroundColor: c.border },
     pillRow: { flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: 6 },
     pillLabel: { color: c.textDim, fontSize: 9, marginTop: 1 },
+    ratioWrap: {
+        position: "absolute",
+        alignSelf: "center",
+        bottom: 78,
+        width: 268,
+        backgroundColor: c.surface,
+        borderRadius: radius.md,
+        borderWidth: 1,
+        borderColor: c.border,
+        padding: 10,
+        gap: 8,
+        zIndex: 40,
+        elevation: 12,
+    },
+    ratioTitle: { color: c.textDim, fontSize: font.xs },
+    ratioGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+    ratioCell: { width: 58, alignItems: "center", gap: 4, paddingVertical: 8, borderRadius: radius.sm, borderWidth: 1, borderColor: c.border },
+    ratioBox: { width: 26, height: 18, borderRadius: 4, borderWidth: 1, borderColor: c.border },
+    ratioText: { color: c.textDim, fontSize: 10 },
     addMenuWrap: { position: "absolute", left: 12, bottom: 78, flexDirection: "row", alignItems: "flex-end", gap: 8, zIndex: 40 },
     addMenu: {
         minWidth: 132,
