@@ -248,6 +248,7 @@ type DirectorViewState = {
     activeCam: string | null;
     objects: DObject[];
     orbit: { yaw: number; pitch: number; dist: number; target: number[] };
+    time: number;
 };
 type DirectorCameraView = {
     eye: Vec3;
@@ -393,13 +394,24 @@ function directorCameraView(state: DirectorViewState, width: number, height: num
     let fov = 52;
     const camera = state.mode === "camera" ? state.objects.find((object) => object.id === state.activeCam && object.kind === "camera") : null;
     if (camera) {
-        const yaw = (camera.ry * Math.PI) / 180;
-        const pitch = ((camera.pitch ?? 0) * Math.PI) / 180;
-        eye = [camera.pos[0], camera.pos[1], camera.pos[2]];
+        // 机位视角按时间轴采样自身轨道（x/y/z/ry/pitch），这样播放与导出时镜头会动
+        const camX = sampleChannel(camera.tracks?.x, state.time, camera.pos[0]);
+        const camY = sampleChannel(camera.tracks?.y, state.time, camera.pos[1]);
+        const camZ = sampleChannel(camera.tracks?.z, state.time, camera.pos[2]);
+        const camRy = sampleChannel(camera.tracks?.ry, state.time, camera.ry);
+        const camPitch = sampleChannel(camera.tracks?.rx, state.time, camera.pitch ?? 0);
+        const yaw = (camRy * Math.PI) / 180;
+        const pitch = (camPitch * Math.PI) / 180;
+        eye = [camX, camY, camZ];
         const followed = camera.targetId ? state.objects.find((object) => object.id === camera.targetId) : null;
-        target = followed
-            ? [followed.pos[0], followed.pos[1] + 1, followed.pos[2]]
-            : [eye[0] - Math.sin(yaw) * Math.cos(pitch) * 8, 1.05 - Math.sin(pitch) * 8, eye[2] - Math.cos(yaw) * Math.cos(pitch) * 8];
+        if (followed) {
+            const fx = sampleChannel(followed.tracks?.x, state.time, followed.pos[0]);
+            const fy = sampleChannel(followed.tracks?.y, state.time, followed.pos[1]);
+            const fz = sampleChannel(followed.tracks?.z, state.time, followed.pos[2]);
+            target = [fx, fy + 1, fz];
+        } else {
+            target = [eye[0] - Math.sin(yaw) * Math.cos(pitch) * 8, 1.05 - Math.sin(pitch) * 8, eye[2] - Math.cos(yaw) * Math.cos(pitch) * 8];
+        }
         fov = camera.fov;
     } else {
         const orbit = state.orbit;
