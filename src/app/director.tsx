@@ -960,7 +960,7 @@ export default function DirectorScreen() {
 
     const pill = [
         { key: "select", icon: MousePointer2, label: "选择", on: () => { setMode("director"); } },
-        { key: "tree", icon: LayoutList, label: "场景", on: () => setLeftOpen((v) => !v) },
+        { key: "tree", icon: LayoutList, label: "场景", on: () => { setLeftOpen((v) => !v); setRightOpen(false); } },
         { key: "add", icon: UserPlus, label: "加角色", on: () => addCharacter() },
         { key: "camera", icon: CameraIcon, label: "加机位", on: () => addCamera() },
         { key: "shot", icon: ImageIcon, label: "截图", on: () => void saveShot() },
@@ -972,7 +972,7 @@ export default function DirectorScreen() {
         { key: "label", icon: Tag, label: "标签", on: () => { setScene((s) => ({ ...s, showLabels: !s.showLabels })); repaint(); } },
         { key: "expand", icon: Maximize2, label: "复位", on: () => { setOrbit({ yaw: 0.62, pitch: 0.28, dist: 6.4, target: [0, 0.95, 0] }); repaint(); } },
         { key: "timeline", icon: Clock, label: "时间轴", on: () => setTimelineOpen((v) => !v) },
-        { key: "props", icon: SlidersHorizontal, label: "属性", on: () => setRightOpen((v) => !v) },
+        { key: "props", icon: SlidersHorizontal, label: "属性", on: () => { setRightOpen((v) => !v); setLeftOpen(false); } },
     ] as { key: string; icon: typeof Play; label: string; on: () => void }[];
 
     return (
@@ -1020,7 +1020,7 @@ export default function DirectorScreen() {
                         </View>
                     ))}
 
-                    <View pointerEvents="none" style={styles.axis}>
+                    <View pointerEvents="none" style={[styles.axis, leftOpen ? { right: 18 } : null]}>
                         <View style={[styles.axisDot, { backgroundColor: "#22c55e", left: 30, top: 2 }]} />
                         <View style={[styles.axisDot, { backgroundColor: "#ef4444", left: 58, top: 14 }]} />
                         <View style={[styles.axisDot, { backgroundColor: "#3b82f6", left: 30, top: 26 }]} />
@@ -1092,7 +1092,7 @@ export default function DirectorScreen() {
                 ) : null}
 
                 {leftOpen ? (
-                    <View style={[styles.leftPanel, { width: Math.min(280, Math.round(viewSize.current.w * 0.78)) }]}>
+                    <View style={[styles.leftPanel, { width: Math.min(268, Math.round(viewSize.current.w * 0.72)) }]}>
                         <View style={styles.searchBox}>
                             <Search size={14} color={c.textFaint} strokeWidth={2} />
                             <TextInput
@@ -1103,7 +1103,7 @@ export default function DirectorScreen() {
                                 style={styles.searchInput}
                             />
                         </View>
-                        <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
+                        <ScrollView contentContainerStyle={{ paddingBottom: 96 }}>
                             {(["character", "camera"] as const).map((kind) => {
                                 const list = objects.filter((o) => o.kind === kind && (!query.trim() || o.name.includes(query.trim())));
                                 return (
@@ -1152,7 +1152,7 @@ export default function DirectorScreen() {
                 ) : null}
 
                 {rightOpen ? (
-                    <View style={[styles.rightPanel, { width: Math.min(320, Math.round(viewSize.current.w * 0.86)) }]}>
+                    <View style={[styles.rightPanel, { width: Math.min(300, Math.round(viewSize.current.w * 0.82)) }]}>
                         {selected && selected.kind === "camera" ? (
                             <CharacterPanel
                                 obj={selected}
@@ -1258,6 +1258,8 @@ const useStyles = makeStyles((c) => ({
         position: "absolute",
         alignSelf: "center",
         bottom: 16,
+        zIndex: 30,
+        maxWidth: "94%",
         flexDirection: "row",
         alignItems: "center",
         gap: 2,
