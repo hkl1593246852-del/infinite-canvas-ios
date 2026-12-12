@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChevronDown, Library, Maximize2, Settings2 } from "lucide-react-native";
 
 import { fetchPrompts, type PromptItem } from "../../lib/api-extra";
+import { ImageSettingsContent } from "./gen-settings";
 import {
     activeAspectOf,
     alignDimension,
@@ -345,123 +346,20 @@ export function PromptSheet({
                         </Pressable>
                     </View>
                     <ScrollView contentContainerStyle={styles.settingsBody} keyboardShouldPersistTaps="handled">
-                        <Text style={styles.groupLabel}>质量</Text>
-                        <View style={styles.pillGrid}>
-                            {QUALITY_OPTIONS.map((q) => (
-                                <Pressable
-                                    key={q.value}
-                                    onPress={() => setQuality(q.value)}
-                                    style={[styles.pill, quality === q.value ? { borderColor: c.accent, backgroundColor: c.accentSoft } : null]}
-                                >
-                                    <Text style={[styles.pillText, quality === q.value ? { color: c.accent } : null]}>{q.label}</Text>
-                                </Pressable>
-                            ))}
-                        </View>
-
-                        {showSize ? (
-                            <>
-                                <View style={styles.groupHead}>
-                                    <Text style={styles.groupLabel}>尺寸</Text>
-                                    <Pressable style={styles.snapRow} onPress={() => setSnap16((v) => !v)}>
-                                        <Text style={styles.snapLabel}>16倍数对齐</Text>
-                                        <Switch value={snap16} onValueChange={setSnap16} trackColor={{ true: c.accent, false: c.border }} thumbColor="#fff" style={{ transform: [{ scale: 0.8 }] }} />
-                                    </Pressable>
-                                </View>
-                                <View style={styles.dimRow}>
-                                    <View style={styles.dimBox}>
-                                        <Text style={styles.dimPrefix}>W</Text>
-                                        <TextInput
-                                            key={`w-${dims.width}`}
-                                            defaultValue={String(dims.width)}
-                                            keyboardType="number-pad"
-                                            onEndEditing={(e) => setDimension("width", e.nativeEvent.text)}
-                                            style={styles.dimInput}
-                                            editable={size !== "auto"}
-                                            placeholderTextColor={c.textFaint}
-                                        />
-                                    </View>
-                                    <Text style={styles.dimArrow}>↔</Text>
-                                    <View style={styles.dimBox}>
-                                        <Text style={styles.dimPrefix}>H</Text>
-                                        <TextInput
-                                            key={`h-${dims.height}`}
-                                            defaultValue={String(dims.height)}
-                                            keyboardType="number-pad"
-                                            onEndEditing={(e) => setDimension("height", e.nativeEvent.text)}
-                                            style={styles.dimInput}
-                                            editable={size !== "auto"}
-                                            placeholderTextColor={c.textFaint}
-                                        />
-                                    </View>
-                                </View>
-
-                                <Text style={styles.groupLabel}>宽高比</Text>
-                                <View style={styles.aspectGrid}>
-                                    {ASPECT_OPTIONS.map((item) => {
-                                        const value = item.size || item.value;
-                                        const on = value === size || item.value === size;
-                                        const ratio = item.width / Math.max(1, item.height);
-                                        const boxW = item.icon === "auto" ? 0 : ratio >= 1 ? 24 : Math.max(10, 24 * ratio);
-                                        const boxH = item.icon === "auto" ? 0 : ratio >= 1 ? Math.max(10, 24 / ratio) : 24;
-                                        return (
-                                            <Pressable
-                                                key={item.value}
-                                                onPress={() => setSize(item.size || item.value)}
-                                                style={[styles.aspectCell, on ? { borderColor: c.accent } : null]}
-                                            >
-                                                {item.icon === "auto" ? (
-                                                    <Text style={styles.aspectAuto}>auto</Text>
-                                                ) : (
-                                                    <View style={{ height: 26, justifyContent: "center" }}>
-                                                        <View style={{ width: boxW, height: boxH, borderWidth: 2, borderColor: on ? c.accent : c.text }} />
-                                                    </View>
-                                                )}
-                                                <Text style={[styles.aspectLabel, on ? { color: c.accent } : null]}>{item.label}</Text>
-                                            </Pressable>
-                                        );
-                                    })}
-                                </View>
-                            </>
-                        ) : null}
-
-                        <Text style={styles.groupLabel}>输出格式</Text>
-                        <View style={styles.pillGrid}>
-                            {OUTPUT_FORMATS.map((f) => (
-                                <Pressable
-                                    key={f || "default"}
-                                    onPress={() => setFormat(f)}
-                                    style={[styles.pill, format === f ? { borderColor: c.accent, backgroundColor: c.accentSoft } : null]}
-                                >
-                                    <Text style={[styles.pillText, format === f ? { color: c.accent } : null]}>{f ? imageFormatLabel(f) : "默认"}</Text>
-                                </Pressable>
-                            ))}
-                        </View>
-
-                        <Text style={styles.groupLabel}>生成张数</Text>
-                        <View style={styles.pillGrid}>
-                            {[1, 2, 3, 4].map((n) => (
-                                <Pressable
-                                    key={n}
-                                    onPress={() => setCount(n)}
-                                    style={[styles.pill, count === n ? { borderColor: c.accent, backgroundColor: c.accentSoft } : null]}
-                                >
-                                    <Text style={[styles.pillText, count === n ? { color: c.accent } : null]}>{n} 张</Text>
-                                </Pressable>
-                            ))}
-                            <View style={[styles.pill, { flexBasis: "48%" }]}>
-                                <TextInput
-                                    key={`count-${count}`}
-                                    defaultValue={String(count)}
-                                    keyboardType="number-pad"
-                                    onEndEditing={(e) => {
-                                        const n = Math.floor(Number(e.nativeEvent.text.replace(/[^\d]/g, "")) || 1);
-                                        setCount(Math.max(1, Math.min(10, n)));
-                                    }}
-                                    style={[styles.pillText, { minWidth: 40, textAlign: "center", padding: 0 }]}
-                                />
-                            </View>
-                        </View>
-
+                        <ImageSettingsContent
+                            quality={quality}
+                            size={size}
+                            count={count}
+                            format={format}
+                            snap16={snap16}
+                            showSize={showSize}
+                            showCount
+                            onQuality={setQuality}
+                            onSize={setSize}
+                            onCount={setCount}
+                            onFormat={setFormat}
+                            onSnap16={setSnap16}
+                        />
                         <Pressable style={styles.settingsDone} onPress={() => setSettingsOpen(false)}>
                             <Text style={styles.settingsDoneText}>完成</Text>
                         </Pressable>

@@ -3,25 +3,31 @@ import {
     ArrowLeftRight,
     ArrowUp,
     Bot,
+    Brain,
     Clock,
     Image as ImageIcon,
     Menu,
     PanelRightClose,
+    Plus,
     Settings2,
     Sparkles,
     Trash2,
     Type,
+    Wand2,
+    Wrench,
     X,
     Square,
     Video as VideoIcon,
-    Wand2,
 } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Keyboard, Modal, PanResponder, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { chatCompletion, pickImageModels, pickTextModels, type Catalog, type ChatMessage } from "../../lib/api-extra";
+import { chatCompletion, fetchAgentSkills, pickImageModels, pickTextModels, type AgentSkill, type Catalog, type ChatMessage } from "../../lib/api-extra";
+import { imageQualityLabel, imageSizeLabel } from "../../lib/image-settings";
+import { VideoSettingsContent, ImageSettingsContent } from "./gen-settings";
 import { useHaptics } from "../../lib/haptics";
+import { useAppStore } from "../../lib/store";
 import { font, gap, makeStyles, radius, useColors } from "../../lib/theme";
 
 type NodeCard = { kind: "image" | "text"; title: string };
@@ -71,10 +77,8 @@ function extractTools(text: string): AgentTool[] {
     return out.slice(0, 3);
 }
 
-const IMAGE_SIZES = ["1:1", "16:9", "9:16", "4:3"];
-const VIDEO_SIZES = ["16:9", "9:16", "1:1"];
-const IMAGE_OPTS = ["1:1", "16:9", "9:16", "4:3", "3:4", "横图 1792×1024", "竖图 1024×1792"];
-const VIDEO_OPTS = ["16:9", "9:16", "1:1", "4:3", "5s", "10s"];
+const IMAGE_SIZES = ["auto", "1024x1024", "1536x1024", "1024x1536"];
+const VIDEO_SIZES = ["1280x720", "720x1280", "960x960"];
 const PRESETS = [
     { label: "故事分镜", text: "把这句故事拆成 6 个分镜，每个分镜配一句英文图片提示词：" },
     { label: "产品宣传片", text: "为这个产品写一支 15 秒宣传片的分镜脚本，并给出每个镜头的英文提示词：" },
@@ -108,6 +112,7 @@ export function CanvasAgentPanel({
     const h = useHaptics();
     const insets = useSafeAreaInsets();
     const win = useWindowDimensions();
+    const serverUrl = useAppStore((s) => s.serverUrl);
     const maxW = Math.round(win.width * 0.96);
     const [panelW, setPanelW] = useState(Math.min(420, Math.round(win.width * 0.94)));
     useEffect(() => {
@@ -180,8 +185,19 @@ export function CanvasAgentPanel({
     const [busy, setBusy] = useState(false);
     const [codex, setCodex] = useState(false);
     const [model, setModel] = useState("");
+    const [imageQuality, setImageQuality] = useState("auto");
     const [imageSize, setImageSize] = useState(IMAGE_SIZES[0]);
+    const [videoQuality, setVideoQuality] = useState("720p");
     const [videoSize, setVideoSize] = useState(VIDEO_SIZES[0]);
+    const [reasoning, setReasoning] = useState(false);
+    const [contextOpen, setContextOpen] = useState(false);
+    // Skill 弹层：与官方 canvas-agent-skill-popover 同字段
+    const [skillOpen, setSkillOpen] = useState(false);
+    const [skillTab, setSkillTab] = useState<"system" | "user">("system");
+    const [skillQuery, setSkillQuery] = useState("");
+    const [skillList, setSkillList] = useState<AgentSkill[]>([]);
+    // 官方：面板窄到 440px 以下时参数 chip 只留图标
+    const compact = panelW < 440;
     const scrollRef = useRef<ScrollView>(null);
 
     const models = useMemo(() => {
@@ -191,6 +207,27 @@ export function CanvasAgentPanel({
     }, [catalog, model]);
 
     const imageModels = useMemo(() => pickImageModels(catalog), [catalog]);
+
+    // Skill 列表：与官方 useAgentSkillStore.loadSkills 同源（GET /api/agent-skills）
+    useEffect(() => {
+        if (!skillOpen || skillList.length) return;
+        fetchAgentSkills(serverUrl)
+            .then((list) => setSkillList(Array.isArray(list) ? list : []))
+            .catch(() => setSkillList([]));
+    }, [serverUrl, skillList.length, skillOpen]);
+
+    const filteredSkills = useMemo(() => {
+        const q = skillQuery.trim().toLowerCase();
+        return skillList
+            .filter((sk) => (sk.source === "user" ? "user" : "system") === skillTab)
+            .filter((sk) => !q || `${sk.name} ${sk.description}`.toLowerCase().includes(q));
+    }, [skillList, skillQuery, skillTab]);
+
+    /** 上下文占用估算：官方用 token 计数，这里按字符数/2 粗估，量级一致 */
+    const contextTokens = useMemo(
+        () => Math.round(msgs.reduce((n, m) => n + m.text.length, 0) / 2) + (input.length ? Math.round(input.length / 2) : 0),
+        [input.length, msgs],
+    );
 
     const send = useCallback(async () => {
         const text = input.trim();
@@ -266,13 +303,27 @@ export function CanvasAgentPanel({
                 </View>
                 <View style={styles.headRight}>
                     <Pressable style={styles.iconBtn} hitSlop={6} onPress={() => setHistoryOpen(true)}>
-                        <Clock size={16} color={c.textDim} strokeWidth={2} />
+                        <Clock size={16} color={c.text} strokeWidth={2} />
+                    </Pressable>
+                    <Pressable
+                        style={[styles.iconBtn, msgs.length === 0 ? { opacity: 0.35 } : null]}
+                        hitSlop={6}
+                        disabled={msgs.length === 0}
+                        onPress={() => {
+                            h.tap();
+                            sessionId.current = uid();
+                            setMsgs([]);
+                            setRefs([]);
+                            setSkills([]);
+                        }}
+                    >
+                        <Plus size={16} color={c.text} strokeWidth={2} />
                     </Pressable>
                     <Pressable style={styles.iconBtn} hitSlop={6} onPress={() => setPicker("model")}>
-                        <Settings2 size={16} color={c.textDim} strokeWidth={2} />
+                        <Settings2 size={16} color={c.text} strokeWidth={2} />
                     </Pressable>
                     <Pressable style={styles.iconBtn} hitSlop={6} onPress={onClose}>
-                        <PanelRightClose size={16} color={c.textDim} strokeWidth={2} />
+                        <PanelRightClose size={16} color={c.text} strokeWidth={2} />
                     </Pressable>
                 </View>
             </View>
@@ -370,43 +421,51 @@ export function CanvasAgentPanel({
                     />
                     <View style={styles.composerRow}>
                         <View style={styles.composerLeft}>
-                            <Pressable
-                                style={styles.iconBtn}
-                                hitSlop={6}
-                                onPress={() => setRefPicker(true)}
-                            >
+                            {/* 官方顺序：Menu(上传/素材) → Skill → 图像设置 → 视频设置 */}
+                            <Pressable style={styles.iconBtn} hitSlop={6} onPress={() => setRefPicker(true)}>
                                 <Menu size={16} color={c.text} strokeWidth={2} />
                             </Pressable>
+                            <Pressable style={styles.iconBtn} hitSlop={6} onPress={() => setSkillOpen(true)}>
+                                <Wrench size={16} color={skills.length ? c.accent : c.text} strokeWidth={2} />
+                            </Pressable>
                             <Pressable
-                                style={styles.iconBtn}
-                                hitSlop={6}
-                                onPress={() =>
-                                    Alert.alert("快捷提示", undefined, [
-                                        ...PRESETS.map((p) => ({
-                                            text: p.label,
-                                            onPress: () => {
-                                                setInput(p.text);
-                                                setSkills((prev) => (prev.includes(p.label) ? prev : [...prev, p.label]));
-                                            },
-                                        })),
-                                        { text: "取消", style: "cancel" as const },
-                                    ])
-                                }
+                                style={[styles.paramChip, compact && styles.paramChipCompact, { borderColor: c.accent }]}
+                                onPress={() => setPicker("image")}
                             >
-                                <Wand2 size={16} color={c.text} strokeWidth={2} />
+                                <ImageIcon size={14} color={c.text} strokeWidth={2} />
+                                {compact ? null : (
+                                    <Text style={styles.paramText} numberOfLines={1}>
+                                        {imageQualityLabel(imageQuality)} · {imageSizeLabel(imageSize)}
+                                    </Text>
+                                )}
                             </Pressable>
-                            <Pressable style={styles.paramChip} onPress={() => setPicker("image")}>
-                                <ImageIcon size={13} color={c.textDim} strokeWidth={2} />
-                                <Text style={styles.paramText}>{imageSize}</Text>
-                            </Pressable>
-                            <Pressable style={styles.paramChip} onPress={() => setPicker("video")}>
-                                <VideoIcon size={13} color={c.textDim} strokeWidth={2} />
-                                <Text style={styles.paramText}>{videoSize}</Text>
+                            <Pressable
+                                style={[styles.paramChip, compact && styles.paramChipCompact]}
+                                onPress={() => setPicker("video")}
+                            >
+                                <VideoIcon size={14} color={c.text} strokeWidth={2} />
+                                {compact ? null : (
+                                    <Text style={styles.paramText} numberOfLines={1}>
+                                        {videoQuality} · {videoSize}
+                                    </Text>
+                                )}
                             </Pressable>
                         </View>
                         <View style={styles.composerRight}>
-                            <Pressable style={styles.iconBtn} hitSlop={6} onPress={() => setPicker("model")}>
-                                <Settings2 size={16} color={c.textDim} strokeWidth={2} />
+                            <Pressable
+                                style={[styles.iconBtn, reasoning ? { backgroundColor: c.accentSoft } : null]}
+                                hitSlop={6}
+                                onPress={() => {
+                                    h.select();
+                                    setReasoning((v) => !v);
+                                }}
+                            >
+                                <Brain size={16} color={reasoning ? c.accent : c.text} strokeWidth={2} />
+                            </Pressable>
+                            <Pressable style={styles.iconBtn} hitSlop={6} onPress={() => setContextOpen(true)}>
+                                <View style={[styles.contextRing, { borderColor: c.border }]}>
+                                    <View style={[styles.contextRingFill, { borderColor: c.text }]} />
+                                </View>
                             </Pressable>
                             <Pressable
                                 style={[styles.sendBtn, (busy || !input.trim()) && { opacity: 0.45 }]}
@@ -523,23 +582,20 @@ export function CanvasAgentPanel({
                 </Pressable>
             </Modal>
 
-            <Modal visible={picker !== null} transparent animationType="fade" onRequestClose={() => setPicker(null)}>
+            {/* 文本模型选择（官方 ModelPicker） */}
+            <Modal visible={picker === "model"} transparent animationType="fade" onRequestClose={() => setPicker(null)}>
                 <Pressable style={styles.sheetBackdrop} onPress={() => setPicker(null)}>
                     <View style={styles.sheet}>
-                        <Text style={styles.sheetTitle}>
-                            {picker === "model" ? "文本模型" : picker === "image" ? "图片参数" : "视频参数"}
-                        </Text>
+                        <Text style={styles.sheetTitle}>文本模型</Text>
                         <ScrollView style={{ maxHeight: 360 }}>
-                            {(picker === "model" ? models.list : picker === "image" ? IMAGE_OPTS : VIDEO_OPTS).map((v) => {
-                                const on = picker === "model" ? models.chosen === v : picker === "image" ? imageSize === v : videoSize === v;
+                            {models.list.map((v) => {
+                                const on = models.chosen === v;
                                 return (
                                     <Pressable
                                         key={v}
                                         style={styles.sheetRow}
                                         onPress={() => {
-                                            if (picker === "model") setModel(v);
-                                            else if (picker === "image") setImageSize(v);
-                                            else setVideoSize(v);
+                                            setModel(v);
                                             h.select();
                                             setPicker(null);
                                         }}
@@ -550,6 +606,135 @@ export function CanvasAgentPanel({
                                 );
                             })}
                         </ScrollView>
+                    </View>
+                </Pressable>
+            </Modal>
+
+            {/* 图像设置（官方 CanvasImageSettingsPopover，showCount=false） */}
+            <Modal visible={picker === "image"} animationType="slide" onRequestClose={() => setPicker(null)}>
+                <View style={[styles.settingsRoot, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 8 }]}>
+                    <View style={styles.settingsHead}>
+                        <Text style={styles.settingsTitle}>图像设置</Text>
+                        <Pressable onPress={() => setPicker(null)} hitSlop={10} style={styles.iconBtn}>
+                            <X size={18} color={c.text} strokeWidth={2} />
+                        </Pressable>
+                    </View>
+                    <ScrollView contentContainerStyle={styles.settingsBody} keyboardShouldPersistTaps="handled">
+                        <ImageSettingsContent
+                            quality={imageQuality}
+                            size={imageSize}
+                            count={1}
+                            format=""
+                            snap16
+                            showCount={false}
+                            onQuality={setImageQuality}
+                            onSize={setImageSize}
+                            onCount={() => undefined}
+                            onFormat={() => undefined}
+                            onSnap16={() => undefined}
+                        />
+                    </ScrollView>
+                </View>
+            </Modal>
+
+            {/* 视频设置（官方 CanvasVideoSettingsPopover，visualOnly） */}
+            <Modal visible={picker === "video"} animationType="slide" onRequestClose={() => setPicker(null)}>
+                <View style={[styles.settingsRoot, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 8 }]}>
+                    <View style={styles.settingsHead}>
+                        <Text style={styles.settingsTitle}>视频设置</Text>
+                        <Pressable onPress={() => setPicker(null)} hitSlop={10} style={styles.iconBtn}>
+                            <X size={18} color={c.text} strokeWidth={2} />
+                        </Pressable>
+                    </View>
+                    <ScrollView contentContainerStyle={styles.settingsBody} keyboardShouldPersistTaps="handled">
+                        <VideoSettingsContent quality={videoQuality} size={videoSize} onQuality={setVideoQuality} onSize={setVideoSize} />
+                    </ScrollView>
+                </View>
+            </Modal>
+
+            {/* Skill 弹层（官方 canvas-agent-skill-popover） */}
+            <Modal visible={skillOpen} animationType="slide" onRequestClose={() => setSkillOpen(false)}>
+                <View style={[styles.settingsRoot, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 8 }]}>
+                    <View style={styles.settingsHead}>
+                        <Text style={styles.settingsTitle}>Skill</Text>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                            {skillTab === "user" ? (
+                                <Pressable
+                                    style={styles.importBtn}
+                                    onPress={() => Alert.alert("导入 Skill", "导入 Markdown 或文本创建 Skill：把文件内容粘到「新建 Skill」里保存。")}
+                                >
+                                    <Text style={styles.importText}>导入</Text>
+                                </Pressable>
+                            ) : null}
+                            <Pressable onPress={() => setSkillOpen(false)} hitSlop={10} style={styles.iconBtn}>
+                                <X size={18} color={c.text} strokeWidth={2} />
+                            </Pressable>
+                        </View>
+                    </View>
+                    <View style={styles.skillTabs}>
+                        {(["system", "user"] as const).map((t) => (
+                            <Pressable key={t} onPress={() => setSkillTab(t)} style={[styles.skillTab, skillTab === t ? { backgroundColor: c.accentSoft } : null]}>
+                                <Text style={[styles.skillTabText, skillTab === t ? { color: c.accent, fontWeight: "700" } : null]}>
+                                    {t === "system" ? "通用" : "我的"}
+                                </Text>
+                            </Pressable>
+                        ))}
+                        <TextInput
+                            value={skillQuery}
+                            onChangeText={setSkillQuery}
+                            placeholder="搜索 Skill"
+                            placeholderTextColor={c.textFaint}
+                            style={styles.skillSearch}
+                        />
+                    </View>
+                    <ScrollView contentContainerStyle={styles.settingsBody}>
+                        {filteredSkills.length === 0 ? (
+                            <View style={styles.skillEmpty}>
+                                <Text style={styles.skillEmptyText}>
+                                    {skillTab === "system" ? "服务器还没下发通用 Skill" : "导入 Markdown 或文本创建 Skill"}
+                                </Text>
+                            </View>
+                        ) : null}
+                        {filteredSkills.map((sk) => {
+                            const on = skills.includes(sk.name);
+                            return (
+                                <Pressable
+                                    key={sk.id}
+                                    style={[styles.skillRow, on ? { borderColor: c.accent } : null]}
+                                    onPress={() => {
+                                        h.select();
+                                        setSkills((prev) => (prev.includes(sk.name) ? prev.filter((x) => x !== sk.name) : [...prev, sk.name]));
+                                        setSkillOpen(false);
+                                    }}
+                                >
+                                    <View style={styles.skillIcon}>
+                                        <Wrench size={14} color={on ? c.accent : c.textDim} strokeWidth={2} />
+                                    </View>
+                                    <View style={{ flex: 1, minWidth: 0 }}>
+                                        <Text style={[styles.skillName, on ? { color: c.accent } : null]} numberOfLines={1}>
+                                            {sk.name}
+                                        </Text>
+                                        <Text style={styles.skillDesc} numberOfLines={1}>
+                                            {sk.description || "自定义创作工作流"}
+                                        </Text>
+                                    </View>
+                                    {on ? <View style={styles.sheetDot} /> : null}
+                                </Pressable>
+                            );
+                        })}
+                    </ScrollView>
+                </View>
+            </Modal>
+
+            {/* 上下文占用（官方 Popover） */}
+            <Modal visible={contextOpen} transparent animationType="fade" onRequestClose={() => setContextOpen(false)}>
+                <Pressable style={styles.sheetBackdrop} onPress={() => setContextOpen(false)}>
+                    <View style={styles.sheet}>
+                        <Text style={styles.sheetTitle}>当前会话 · 上下文预算占用</Text>
+                        <Text style={styles.contextHero}>{contextTokens} / 8192 Token</Text>
+                        <Text style={styles.sheetRowText}>
+                            剩余 {Math.max(0, 8192 - contextTokens)} · 估算值，不是计费 Token
+                        </Text>
                     </View>
                 </Pressable>
             </Modal>
@@ -699,6 +884,68 @@ const useStyles = makeStyles((c) => ({
         maxWidth: 116,
     },
     paramText: { color: c.textDim, fontSize: font.xs },
+    paramChipCompact: { width: 32, paddingHorizontal: 0, justifyContent: "center" },
+    contextRing: {
+        width: 16,
+        height: 16,
+        borderRadius: 8,
+        borderWidth: 2,
+        alignItems: "center",
+        justifyContent: "center",
+    },
+    contextRingFill: { width: 8, height: 8, borderRadius: 4, borderWidth: 2 },
+    settingsRoot: { flex: 1, backgroundColor: c.bg },
+    settingsHead: {
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        paddingHorizontal: 16,
+        paddingBottom: 10,
+    },
+    settingsTitle: { color: c.text, fontSize: 18, fontWeight: "700" },
+    settingsBody: { paddingHorizontal: 16, paddingBottom: 40, gap: 10 },
+    importBtn: {
+        height: 30,
+        paddingHorizontal: 12,
+        borderRadius: 8,
+        borderWidth: 1,
+        borderColor: c.border,
+        alignItems: "center",
+        justifyContent: "center",
+    },
+    importText: { color: c.text, fontSize: font.xs, fontWeight: "600" },
+    skillTabs: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingBottom: 10 },
+    skillTab: { height: 30, paddingHorizontal: 14, borderRadius: 8, alignItems: "center", justifyContent: "center" },
+    skillTabText: { color: c.textDim, fontSize: font.xs },
+    skillSearch: {
+        flex: 1,
+        height: 30,
+        paddingHorizontal: 10,
+        borderRadius: 8,
+        borderWidth: 1,
+        borderColor: c.border,
+        backgroundColor: c.surface,
+        color: c.text,
+        fontSize: font.xs,
+        padding: 0,
+    },
+    skillEmpty: { alignItems: "center", paddingVertical: 48, gap: 10 },
+    skillEmptyText: { color: c.textFaint, fontSize: font.xs },
+    skillRow: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 10,
+        paddingVertical: 10,
+        paddingHorizontal: 10,
+        borderRadius: radius.md,
+        borderWidth: 1,
+        borderColor: c.borderSoft,
+        backgroundColor: c.surface,
+    },
+    skillIcon: { width: 28, height: 28, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: c.surfaceAlt },
+    skillName: { color: c.text, fontSize: font.sm, fontWeight: "600" },
+    skillDesc: { color: c.textFaint, fontSize: 11, marginTop: 2 },
+    contextHero: { color: c.text, fontSize: 20, fontWeight: "700", marginVertical: 6 },
     sendBtn: {
         width: 40,
         height: 40,

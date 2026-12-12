@@ -45,6 +45,8 @@ import {
     Eraser,
     Globe2,
     Hand,
+    Home,
+    Images,
     Image as ImageIcon,
     Layers,
     Layers3,
@@ -66,7 +68,7 @@ import { VideoView, useVideoPlayer } from "expo-video";
 import Svg, { Circle, Defs, Line, Path, Pattern, Rect } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { fetchCurrentUser, generateAudio, generateImages, listCanvasProjects, saveCanvasProject, storageUrl } from "../../lib/api";
+import { deleteCanvasProjects, fetchCurrentUser, generateAudio, generateImages, listCanvasProjects, saveCanvasProject, storageUrl } from "../../lib/api";
 import {
     chatCompletion,
     fetchCatalog,
@@ -304,6 +306,7 @@ export default function CanvasScreen() {
 
     const [addOpen, setAddOpen] = useState(false);
     const [moreOpen, setMoreOpen] = useState(false);
+    const [menuOpen, setMenuOpen] = useState(false);
     const [titleOpen, setTitleOpen] = useState(false);
     const [ctxMenu, setCtxMenu] = useState<{ nodeId: string; x: number; y: number } | null>(null);
     const [listOpen, setListOpen] = useState(false);
@@ -445,6 +448,77 @@ export default function CanvasScreen() {
         setDirty(true);
         h.soft();
     }, [h]);
+
+    /** 顶栏菜单「新建画布」：建一张空白画布并跳过去（官方 createProject + 进入） */
+    const createNewProject = useCallback(async () => {
+        if (!token) {
+            router.push("/settings");
+            return;
+        }
+        try {
+            const now = new Date().toISOString();
+            const newId = `canvas-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+            await saveCanvasProject(serverUrl, token, {
+                id: newId,
+                title: "无限画布",
+                createdAt: now,
+                updatedAt: now,
+                nodes: [],
+                connections: [],
+                chatSessions: [],
+                activeChatId: null,
+                agentConfig: {
+                    textApiMode: "chat",
+                    autoGenerateMedia: false,
+                    imageQuality: "high",
+                    imageSize: "1024x1024",
+                    videoQuality: "720p",
+                    videoSize: "16:9",
+                },
+                autoTitlePending: false,
+                backgroundMode: "dots",
+                showImageInfo: false,
+                viewport: { x: 0, y: 0, k: 1 },
+                sidePanel: { open: true, width: 280 },
+                agentPanel: { open: false, width: 464 },
+            } as never);
+            h.success();
+            router.replace(`/canvas/${newId}`);
+        } catch (e) {
+            Alert.alert("新建失败", e instanceof Error ? e.message : "未知错误");
+        }
+    }, [h, router, serverUrl, token]);
+
+    /** 顶栏 ≡ 菜单前三组（主页 / 我的画布 / 新建 / 删除），与官方 Dropdown 同序 */
+    const MENU_ROWS_TOP = useMemo(
+        () => [
+            { key: "home", label: "主页", hint: "", icon: Home, danger: false, onPress: () => router.replace("/") },
+            { key: "projects", label: "我的画布", hint: "", icon: Images, danger: false, onPress: () => router.replace("/") },
+            { key: "new", label: "新建画布", hint: "", icon: Plus, danger: false, onPress: () => void createNewProject() },
+            {
+                key: "delete",
+                label: "删除当前画布",
+                hint: "",
+                icon: Trash2,
+                danger: true,
+                onPress: () =>
+                    Alert.alert("删除当前画布", "这会删除当前画布上的所有节点和连线。", [
+                        { text: "取消", style: "cancel" },
+                        {
+                            text: "删除",
+                            style: "destructive",
+                            onPress: () => {
+                                if (!token) return;
+                                void deleteCanvasProjects(serverUrl, token, [id])
+                                    .then(() => router.replace("/"))
+                                    .catch((e) => Alert.alert("删除失败", e instanceof Error ? e.message : "未知错误"));
+                            },
+                        },
+                    ]),
+            },
+        ],
+        [createNewProject, id, router, serverUrl, token],
+    );
 
     const save = useCallback(async () => {
         if (!project || !token || saving) return false;
@@ -1591,7 +1665,7 @@ export default function CanvasScreen() {
                         <PanelLeftOpen size={17} color={c.text} strokeWidth={1.9} />
                     )}
                 </Pressable>
-                <Pressable style={styles.barBtn} onPress={() => { h.tap(); setMoreOpen(true); }} hitSlop={8}>
+                <Pressable style={styles.barBtn} onPress={() => { h.tap(); setMenuOpen(true); }} hitSlop={8}>
                     <Menu size={19} color={c.text} strokeWidth={1.9} />
                 </Pressable>
                 <Pressable style={styles.titleChip} onPress={() => { h.select(); setTitleOpen(true); }}>
@@ -2265,6 +2339,51 @@ export default function CanvasScreen() {
 
             <NodeTypeSheet visible={addOpen} onClose={() => setAddOpen(false)} onPick={onPickNodeType} />
 
+            {/* 顶栏 ≡ 菜单：锚定在按钮下方的下拉卡片，与官方 Dropdown 同序 */}
+            {menuOpen ? (
+                <>
+                    <Pressable style={styles.menuScrim} onPress={() => setMenuOpen(false)} />
+                    <View style={[styles.menuCard, { top: insets.top + 44, left: 44 }]}>
+                        {MENU_ROWS_TOP.map((row) => (
+                            <Pressable
+                                key={row.key}
+                                style={styles.menuRow}
+                                onPress={() => {
+                                    setMenuOpen(false);
+                                    row.onPress();
+                                }}
+                            >
+                                <row.icon size={16} color={row.danger ? c.danger : c.text} strokeWidth={1.9} />
+                                <Text style={[styles.menuLabel, row.danger ? { color: c.danger } : null]}>{row.label}</Text>
+                                {row.hint ? <Text style={styles.menuHint}>{row.hint}</Text> : null}
+                            </Pressable>
+                        ))}
+                        <View style={styles.menuDivider} />
+                        <Pressable
+                            style={styles.menuRow}
+                            onPress={() => {
+                                setMenuOpen(false);
+                                void uploadAsset();
+                            }}
+                        >
+                            <Upload size={16} color={c.text} strokeWidth={1.9} />
+                            <Text style={styles.menuLabel}>导入素材</Text>
+                        </Pressable>
+                        <View style={styles.menuDivider} />
+                        <Pressable style={styles.menuRow} onPress={() => { setMenuOpen(false); undo(); }}>
+                            <Undo2 size={16} color={c.text} strokeWidth={1.9} />
+                            <Text style={styles.menuLabel}>撤销</Text>
+                            <Text style={styles.menuHint}>⌘ Z</Text>
+                        </Pressable>
+                        <Pressable style={styles.menuRow} onPress={() => { setMenuOpen(false); redo(); }}>
+                            <Redo2 size={16} color={c.text} strokeWidth={1.9} />
+                            <Text style={styles.menuLabel}>重做</Text>
+                            <Text style={styles.menuHint}>⌘ ⇧ Z / ⌘ Y</Text>
+                        </Pressable>
+                    </View>
+                </>
+            ) : null}
+
             <BottomSheet visible={moreOpen} onClose={() => setMoreOpen(false)} title="画布操作">
                 <SheetList
                     onClose={() => setMoreOpen(false)}
@@ -2636,6 +2755,26 @@ const useStyles = makeStyles((c) => ({
     center: { flex: 1, alignItems: "center", justifyContent: "center", gap: gap.md, backgroundColor: c.canvasBg },
     title: { color: c.text, fontSize: font.lg, fontWeight: "600" },
     dim: { color: c.textDim, fontSize: font.sm },
+    menuScrim: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 40 },
+    menuCard: {
+        position: "absolute",
+        zIndex: 41,
+        minWidth: 224,
+        paddingVertical: 6,
+        borderRadius: radius.md,
+        backgroundColor: c.surface,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: c.border,
+        shadowColor: "#000",
+        shadowOpacity: 0.14,
+        shadowRadius: 18,
+        shadowOffset: { width: 0, height: 8 },
+        elevation: 10,
+    },
+    menuRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 11 },
+    menuLabel: { color: c.text, fontSize: font.sm, flex: 1 },
+    menuHint: { color: c.textFaint, fontSize: 11 },
+    menuDivider: { height: StyleSheet.hairlineWidth, backgroundColor: c.borderSoft, marginVertical: 4, marginHorizontal: 8 },
     topBar: {
         flexDirection: "row",
         alignItems: "center",
