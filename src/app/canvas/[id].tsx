@@ -226,6 +226,8 @@ export default function CanvasScreen() {
     const [listOpen, setListOpen] = useState(false);
     const [miniMapOpen, setMiniMapOpen] = useState(false);
     const [editorId, setEditorId] = useState<string | null>(null);
+    /** 网页端 dialogNodeId：只有「打开对话框」才显示输入面板 */
+    const [panelNodeId, setPanelNodeId] = useState<string | null>(null);
     const [promptOpen, setPromptOpen] = useState(false);
 
     const [catalog, setCatalog] = useState<Catalog | null>(null);
@@ -404,6 +406,7 @@ export default function CanvasScreen() {
                     stage.current.startTy = vpRef.current.ty;
                     stage.current.pinch = 0;
                     stage.current.box = { x: evt.nativeEvent.locationX, y: evt.nativeEvent.locationY };
+                    setPanelNodeId(null);
                     boxingRef.current = moveMode ? false : true;
                     setBox(null);
                     boxingRef.current = !moveMode;
@@ -464,9 +467,12 @@ export default function CanvasScreen() {
                             )
                             .map((n) => n.id);
                         setSelectedIds(hit);
+                        setPanelNodeId(null);
                         h.select();
-                    } else if (!boxingRef.current && moved < 6) {
+                    } else if (moved < 6) {
+                        // 点空白：取消选中 + 关面板（不管当前是不是框选模式）
                         setSelectedIds([]);
+                        setPanelNodeId(null);
                     }
                     boxingRef.current = false;
                     setBoxArmed(false);
@@ -1251,6 +1257,7 @@ export default function CanvasScreen() {
                         const n = nodes.find((x) => x.id === nodeId);
                         if (!n) return;
                         setSelectedIds([nodeId]);
+                        setPanelNodeId(null);
                         setVp((prev) => ({ tx: -n.position.x * prev.k + 120, ty: -n.position.y * prev.k + 220, k: prev.k }));
                     }}
                     onInsertPrompt={(t) => setPromptText(t)}
@@ -1350,7 +1357,16 @@ export default function CanvasScreen() {
                             scale={vp.k}
                             selection={selectedSet}
                             allPositions={Object.fromEntries(nodes.map((n) => [n.id, n.position]))}
-                            onSelect={() => setSelectedIds([node.id])}
+                            onSelect={() => {
+                                setSelectedIds([node.id]);
+                                setPanelNodeId(
+                                    node.type === CanvasNodeType.Text ||
+                                        node.type === CanvasNodeType.Group ||
+                                        node.type === CanvasNodeType.Director
+                                        ? null
+                                        : node.id,
+                                );
+                            }}
                             onOpen={() => setEditorId(node.id)}
                             onLongPress={(e) => {
                                 setSelectedIds([node.id]);
@@ -1626,11 +1642,16 @@ export default function CanvasScreen() {
 
             </View>
 
-            {selectedIds.length === 1
+            {panelNodeId !== null
                 ? (() => {
-                      const n = nodes.find((x) => x.id === selectedIds[0]);
+                      const n = nodes.find((x) => x.id === panelNodeId);
                       if (!n) return null;
+                      if (n.type === CanvasNodeType.Director || n.type === CanvasNodeType.Group) return null;
                       const isText = n.type === CanvasNodeType.Text;
+                      const isVideo = n.type === CanvasNodeType.Video;
+                      const isAudio = n.type === CanvasNodeType.Audio;
+                      const isPanorama = n.type === CanvasNodeType.Panorama;
+                      const isImage = n.type === CanvasNodeType.Image;
                       const hasContent = Boolean((n.metadata as { content?: string } | undefined)?.content);
                       const refs = ((n.metadata as { references?: string[] } | undefined)?.references ?? []).filter(
                           (uri) => typeof uri === "string" && uri.length > 0,
@@ -1654,7 +1675,21 @@ export default function CanvasScreen() {
                               <TextInput
                                   value={promptText}
                                   onChangeText={setPromptText}
-                                  placeholder={isText ? "输入文本内容" : hasContent ? "请输入你想要把这张图修改成什么" : "描述要生成的图片内容"}
+                                  placeholder={
+                                      isText
+                                          ? "输入文本内容"
+                                          : isVideo
+                                            ? hasContent
+                                                ? "描述要生成的视频内容"
+                                                : "描述要生成的视频内容"
+                                            : isAudio
+                                              ? "描述要生成的音频内容"
+                                              : isPanorama
+                                                ? "描述想生成的全景，或上传/连接图片作为参考"
+                                                : hasContent
+                                                  ? "请输入你想要把这张图修改成什么"
+                                                  : "描述要生成的图片内容"
+                                  }
                                   placeholderTextColor={c.textFaint}
                                   multiline
                                   style={styles.promptInput}
