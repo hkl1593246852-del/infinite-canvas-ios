@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { GLView, type ExpoWebGLRenderingContext } from "expo-gl";
+import * as FileSystem from "expo-file-system/legacy";
 import * as MediaLibrary from "expo-media-library";
 import { router, useLocalSearchParams } from "expo-router";
 import {
@@ -59,7 +60,7 @@ import {
     type ObjKey,
     type SceneSettings,
 } from "../components/director/types";
-import { listCanvasProjects, saveCanvasProject } from "../lib/api";
+import { listCanvasProjects, saveCanvasProject, storageUrl } from "../lib/api";
 import { MANNEQUIN_GLB_B64 } from "../lib/mannequin-b64";
 import { controlsKey, POSES, poseVertices, skeletonFromBase64, type Skeleton } from "../lib/skeleton";
 import { useHaptics } from "../lib/haptics";
@@ -169,6 +170,34 @@ function project(mvp: M4, p: number[], width: number, height: number): { x: numb
 }
 
 const VERT = "attribute vec3 a_pos; uniform mat4 u_mvp; void main(){ gl_Position = u_mvp * vec4(a_pos,1.0); }";
+const SKY_VERT = `attribute vec3 a_pos; attribute vec2 a_uv; uniform mat4 u_mvp; varying vec2 v_uv; void main(){ v_uv = a_uv; gl_Position = u_mvp * vec4(a_pos,1.0); }`;
+const SKY_FRAG = `precision mediump float; varying vec2 v_uv; uniform sampler2D u_tex; void main(){ gl_FragColor = texture2D(u_tex, v_uv); }`;
+
+/** 等距圆柱天球：经度 2π 纬线 π，UV 直接对应全景图 */
+function makeSkySphere(seg: number, rings: number, radius: number) {
+    const pos: number[] = [];
+    const uv: number[] = [];
+    const idx: number[] = [];
+    for (let y = 0; y <= rings; y++) {
+        const v = y / rings;
+        const phi = v * Math.PI;
+        for (let x = 0; x <= seg; x++) {
+            const u = x / seg;
+            const theta = u * Math.PI * 2;
+            pos.push(-Math.cos(theta) * Math.sin(phi) * radius, Math.cos(phi) * radius, Math.sin(theta) * Math.sin(phi) * radius);
+            uv.push(u, v);
+        }
+    }
+    for (let y = 0; y < rings; y++) {
+        for (let x = 0; x < seg; x++) {
+            const a = y * (seg + 1) + x;
+            const b = a + seg + 1;
+            idx.push(a, b, a + 1, b, b + 1, a + 1);
+        }
+    }
+    return { positions: new Float32Array(pos), uvs: new Float32Array(uv), indices: new Uint16Array(idx) };
+}
+
 const FRAG = "precision mediump float; uniform vec3 u_color; void main(){ gl_FragColor = vec4(u_color,1.0); }";
 
 const STORE_KEY = "infinite-canvas-director-v1";
@@ -221,6 +250,8 @@ export default function DirectorScreen() {
     const [query, setQuery] = useState("");
     const [captures, setCaptures] = useState<{ uri: string; cameraId: string; t: number }[]>([]);
     const [timelineOpen, setTimelineOpen] = useState(false);
+    const [panoramas, setPanoramas] = useState<{ id: string; label: string; uri: string }[]>([]);
+    const [panoramaPath, setPanoramaPath] = useState<string | null>(null);
     const [channel, setChannel] = useState<Channel>("x");
     const insets = useSafeAreaInsets();
     const [tab, setTab] = useState<"props" | "pose" | "capture">("pose");
@@ -241,8 +272,8 @@ export default function DirectorScreen() {
     const labelCountRef = useRef(0);
     labelCountRef.current = labels.length;
 
-    const stateRef = useRef({ objects, scene, time, orbit, mode, activeCam, mesh, selectedId });
-    stateRef.current = { objects, scene, time, orbit, mode, activeCam, mesh, selectedId };
+    const stateRef = useRef({ objects, scene, time, orbit, mode, activeCam, mesh, selectedId, panoramaPath });
+    stateRef.current = { objects, scene, time, orbit, mode, activeCam, mesh, selectedId, panoramaPath };
 
     useEffect(() => {
         if (activeCam && objects.some((o) => o.id === activeCam)) return;
@@ -314,6 +345,16 @@ export default function DirectorScreen() {
                 const saved = node?.metadata?.directorProject as
                     | { objects?: DObject[]; scene?: SceneSettings }
                     | undefined;
+                const panos = ((proj?.nodes ?? []) as { id: string; type: string; title?: string; metadata?: Record<string, unknown> }[])
+                    .filter((n) => n.type === "panorama")
+                    .map((n) => {
+                        const key = typeof n.metadata?.storageKey === "string" ? n.metadata.storageKey : "";
+                        const content = typeof n.metadata?.content === "string" ? n.metadata.content : "";
+                        const uri = content && /^(https?:|data:)/.test(content) ? content : key ? storageUrl(serverUrl, key) : "";
+                        return { id: n.id, label: n.title || "全景图", uri };
+                    })
+                    .filter((n) => Boolean(n.uri));
+                setPanoramas(panos);
                 if (saved?.objects?.length) setObjects(saved.objects);
                 if (saved?.scene) setScene({ ...defaultScene(!dark), ...saved.scene });
             } catch {
@@ -394,6 +435,44 @@ export default function DirectorScreen() {
         gl.useProgram(program);
         gl.getExtension("OES_element_index_uint");
 
+        // 全景天球程序
+        const skyProg = gl.createProgram()!;
+        gl.attachShader(skyProg, compile(gl.VERTEX_SHADER, SKY_VERT));
+        gl.attachShader(skyProg, compile(gl.FRAGMENT_SHADER, SKY_FRAG));
+        gl.linkProgram(skyProg);
+        const skyPosAttr = gl.getAttribLocation(skyProg, "a_pos");
+        const skyUvAttr = gl.getAttribLocation(skyProg, "a_uv");
+        const skyMvp = gl.getUniformLocation(skyProg, "u_mvp");
+        const skyTex = gl.getUniformLocation(skyProg, "u_tex");
+        const sphere = makeSkySphere(32, 16, 1);
+        const skyPosBuf = gl.createBuffer()!;
+        gl.bindBuffer(gl.ARRAY_BUFFER, skyPosBuf);
+        gl.bufferData(gl.ARRAY_BUFFER, sphere.positions, gl.STATIC_DRAW);
+        const skyUvBuf = gl.createBuffer()!;
+        gl.bindBuffer(gl.ARRAY_BUFFER, skyUvBuf);
+        gl.bufferData(gl.ARRAY_BUFFER, sphere.uvs, gl.STATIC_DRAW);
+        const skyIdxBuf = gl.createBuffer()!;
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, skyIdxBuf);
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, sphere.indices, gl.STATIC_DRAW);
+        let skyTexture: WebGLTexture | null = null;
+        let skyLoadedPath = "";
+        const ensureSkyTexture = (localUri: string) => {
+            if (skyTexture && skyLoadedPath === localUri) return skyTexture;
+            try {
+                if (!skyTexture) skyTexture = gl.createTexture();
+                gl.bindTexture(gl.TEXTURE_2D, skyTexture);
+                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, { localUri } as unknown as TexImageSource);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+                skyLoadedPath = localUri;
+                return skyTexture;
+            } catch {
+                return null;
+            }
+        };
+
         const aPos = gl.getAttribLocation(program, "a_pos");
         const uMvp = gl.getUniformLocation(program, "u_mvp");
         const uColor = gl.getUniformLocation(program, "u_color");
@@ -440,11 +519,13 @@ export default function DirectorScreen() {
             /* 相机 */
             let view: M4;
             let proj: M4;
+            let eyePos: number[] = [0, 1.5, 5];
             const camObj = snap.objects.find((o) => o.id === snap.activeCam && o.kind === "camera") ?? null;
             if (snap.mode === "camera" && camObj) {
                 const ry = (camObj.ry * Math.PI) / 180;
                 const pt = ((camObj.pitch ?? 0) * Math.PI) / 180;
                 const eye = [camObj.pos[0], camObj.pos[1], camObj.pos[2]];
+                eyePos = eye;
                 const tgt = camObj.targetId ? snap.objects.find((o) => o.id === camObj.targetId) : null;
                 const focusY = 1.05;
                 const target = tgt
@@ -463,6 +544,7 @@ export default function DirectorScreen() {
                     o.target[1] + Math.sin(o.pitch) * o.dist,
                     o.target[2] + Math.cos(o.yaw) * Math.cos(o.pitch) * o.dist,
                 ];
+                eyePos = eye;
                 view = lookAt(eye, o.target);
                 proj = perspective(52, w / hh, 0.05, 200);
             }
@@ -471,6 +553,33 @@ export default function DirectorScreen() {
             /* 场景根 */
             const s = snap.scene;
             const root = TRS(s.position, s.rotation, s.scale);
+
+            /* 全景天球 */
+            if (snap.panoramaPath) {
+                const tex = ensureSkyTexture(snap.panoramaPath);
+                if (tex) {
+                    gl.useProgram(skyProg);
+                    gl.disable(gl.DEPTH_TEST);
+                    gl.activeTexture(gl.TEXTURE0);
+                    gl.bindTexture(gl.TEXTURE_2D, tex);
+                    gl.uniform1i(skyTex, 0);
+                    gl.uniformMatrix4fv(
+                        skyMvp,
+                        false,
+                        mul(vp, TRS([eyePos[0], eyePos[1], eyePos[2]], [0, snap.scene.panoramaYaw, 0], snap.scene.panoramaRadius)),
+                    );
+                    gl.bindBuffer(gl.ARRAY_BUFFER, skyPosBuf);
+                    gl.enableVertexAttribArray(skyPosAttr);
+                    gl.vertexAttribPointer(skyPosAttr, 3, gl.FLOAT, false, 0, 0);
+                    gl.bindBuffer(gl.ARRAY_BUFFER, skyUvBuf);
+                    gl.enableVertexAttribArray(skyUvAttr);
+                    gl.vertexAttribPointer(skyUvAttr, 2, gl.FLOAT, false, 0, 0);
+                    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, skyIdxBuf);
+                    gl.drawElements(gl.TRIANGLES, sphere.indices.length, gl.UNSIGNED_SHORT, 0);
+                    gl.enable(gl.DEPTH_TEST);
+                    gl.useProgram(program);
+                }
+            }
 
             /* 地面网格 */
             const gridColor = dark ? [0.24, 0.25, 0.28] : [0.78, 0.79, 0.82];
@@ -894,6 +1003,30 @@ export default function DirectorScreen() {
         Alert.alert("已保存", "当前画面进了相册。");
     }, [h, snapshot]);
 
+    const ensurePanorama = useCallback(async (uri: string | undefined) => {
+        if (!uri) {
+            setPanoramaPath(null);
+            return;
+        }
+        try {
+            const dir = FileSystem.cacheDirectory ?? "";
+            const path = dir + "pano-" + Math.abs(uri.split("").reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 7)) + ".img";
+            const info = await FileSystem.getInfoAsync(path);
+            if (!info.exists) {
+                const res = await FileSystem.downloadAsync(uri, path);
+                if (res.status !== 200) return;
+            }
+            setPanoramaPath(path);
+            repaint();
+        } catch {
+            /* 下载失败就用天空颜色 */
+        }
+    }, [repaint]);
+
+    useEffect(() => {
+        void ensurePanorama(scene.panoramaUri);
+    }, [ensurePanorama, scene.panoramaUri]);
+
     const captureCamera = useCallback(async () => {
         const camId = activeCam ?? selected?.id ?? "";
         const uri = await snapshot();
@@ -1215,6 +1348,7 @@ export default function DirectorScreen() {
                         ) : (
                             <ScenePanel
                                 scene={scene}
+                                panoramas={panoramas}
                                 onChange={(patch) => {
                                     setScene((s) => ({ ...s, ...patch }));
                                     repaint();

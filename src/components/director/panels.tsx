@@ -104,12 +104,15 @@ export function ScenePanel({
     scene,
     onChange,
     onClose,
+    panoramas = [],
 }: {
     scene: SceneSettings;
     onChange: (patch: Partial<SceneSettings>) => void;
     onClose: () => void;
+    panoramas?: { id: string; label: string; uri: string }[];
 }) {
     const styles = useStyles();
+    const c = useColors();
     return (
         <PanelShell title="3D场景" onClose={onClose}>
             <Group title="变换">
@@ -148,6 +151,30 @@ export function ScenePanel({
             </Group>
 
             <Group title="全景背景">
+                <Text style={styles.hint}>全景图</Text>
+                <View style={styles.poseGrid}>
+                    <Pressable
+                        onPress={() => onChange({ panoramaUri: undefined })}
+                        style={[styles.poseChip, !scene.panoramaUri ? { backgroundColor: c.accent, borderColor: c.accent } : null]}
+                    >
+                        <Text style={[styles.poseText, !scene.panoramaUri ? { color: c.accentText } : null]}>未连接全景图</Text>
+                    </Pressable>
+                    {panoramas.map((pano) => (
+                        <Pressable
+                            key={pano.id}
+                            onPress={() => onChange({ panoramaUri: pano.uri })}
+                            style={[styles.poseChip, scene.panoramaUri === pano.uri ? { backgroundColor: c.accent, borderColor: c.accent } : null]}
+                        >
+                            <Text
+                                style={[styles.poseText, scene.panoramaUri === pano.uri ? { color: c.accentText } : null]}
+                                numberOfLines={1}
+                            >
+                                {pano.label}
+                            </Text>
+                        </Pressable>
+                    ))}
+                </View>
+                {panoramas.length === 0 ? <Text style={styles.hint}>画布上还没有全景图节点</Text> : null}
                 <Text style={styles.hint}>天空颜色</Text>
                 <View style={styles.swatchRow}>
                     {["#e9edf4", "#cfd8e6", "#8fa6c4", "#2a3140", "#12141a", "#1b2432"].map((hex) => (

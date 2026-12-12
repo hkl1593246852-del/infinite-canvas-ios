@@ -130,6 +130,8 @@ export type SceneSettings = {
     skyColor: string;
     panoramaRadius: number;
     panoramaYaw: number;
+    /** 已连接的全景图地址（画布全景图节点 → 存储 URL） */
+    panoramaUri?: string;
     showLabels: boolean;
     snapToGrid: boolean;
     showGround: boolean;
@@ -147,6 +149,7 @@ export function defaultScene(light: boolean): SceneSettings {
         skyColor: light ? "#e9edf4" : "#12141a",
         panoramaRadius: 40,
         panoramaYaw: 0,
+        panoramaUri: undefined,
         showLabels: true,
         snapToGrid: true,
         showGround: true,
