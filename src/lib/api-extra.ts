@@ -58,17 +58,32 @@ export type AssetLibraryItem = {
     updatedAt: string;
 };
 
-export function fetchAssets(
-    baseUrl: string,
-    q: { keyword?: string; type?: string; category?: string; tag?: string[]; page?: number; pageSize?: number } = {},
-) {
-    return apiRequest<PagedResponse<AssetLibraryItem>>(baseUrl, `/api/assets${qs({ ...q, page: q.page ?? 1, pageSize: q.pageSize ?? 20 })}`);
+export type AssetLibraryResponse = {
+    items: AssetLibraryItem[];
+    tags: string[];
+    categories: string[];
+    total: number;
+};
+
+export type AssetLibraryQuery = {
+    keyword?: string;
+    type?: string;
+    category?: string;
+    tag?: string[];
+    page?: number;
+    pageSize?: number;
+};
+
+export function fetchAssets(baseUrl: string, q: AssetLibraryQuery = {}) {
+    return apiRequest<AssetLibraryResponse>(baseUrl, `/api/assets${qs(q)}`);
 }
 
 export type MyAsset = {
     id: string;
     title?: string;
-    type: "text" | "image" | "video" | "audio";
+    kind?: "text" | "image" | "video" | "audio";
+    type?: "text" | "image" | "video" | "audio";
+    data?: { content?: string; dataUrl?: string; url?: string; storageKey?: string; width?: number; height?: number; bytes?: number; mimeType?: string; durationMs?: number };
     content?: string;
     url?: string;
     coverUrl?: string;
@@ -77,6 +92,23 @@ export type MyAsset = {
     category?: string;
     createdAt?: string;
 };
+
+export function normalizeMyAsset(asset: MyAsset): MyAsset {
+    const kind = asset.kind ?? asset.type ?? "text";
+    const content = asset.data?.content ?? asset.content;
+    const url = asset.data?.dataUrl ?? asset.data?.url ?? asset.url;
+    return { ...asset, kind, type: kind, content, url, storageKey: asset.data?.storageKey ?? asset.storageKey, coverUrl: asset.coverUrl || (kind === "image" ? url : undefined) };
+}
+
+export function toStoredMyAsset(asset: MyAsset): MyAsset {
+    const normalized = normalizeMyAsset(asset);
+    const { type: _type, content, url, storageKey, ...stored } = normalized;
+    const kind = stored.kind ?? "text";
+    const data = kind === "text"
+        ? { ...(stored.data ?? {}), content: content ?? "" }
+        : { ...(stored.data ?? {}), ...(kind === "image" ? { dataUrl: url ?? "" } : { url: url ?? "" }), ...(storageKey ? { storageKey } : {}) };
+    return { ...stored, kind, data };
+}
 
 export function fetchMyAssets(baseUrl: string, token: string) {
     return apiRequest<{ assets: MyAsset[] }>(baseUrl, "/api/v1/user-data/assets", { token });
@@ -113,8 +145,25 @@ export type Catalog = {
     fetchedAt?: string;
 };
 
-export function fetchCatalog(baseUrl: string) {
-    return apiRequest<Catalog>(baseUrl, "/api/fit/catalog");
+export async function fetchCatalog(baseUrl: string, apiKey: string): Promise<Catalog> {
+    const response = await fetch(`${norm(baseUrl)}/v1/models`, {
+        headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
+    });
+    const text = await response.text();
+    if (!response.ok) throw new ApiError(text.slice(0, 240) || `HTTP ${response.status}`, response.status);
+    const payload = JSON.parse(text) as { data?: Array<{ id?: string }> };
+    return {
+        pricing: (payload.data ?? [])
+            .map(({ id }) => ({
+                model_name: id ?? "",
+                tags: /video|veo|kling|sora|runway|pika|hailuo|wan/i.test(id ?? "")
+                    ? "视频"
+                    : /image|dall|flux|seedream|qwen-image|gpt-image/i.test(id ?? "")
+                      ? "图片"
+                      : "文本",
+            }))
+            .filter((model) => model.model_name),
+    };
 }
 
 export function pickVideoModels(catalog: Catalog | null): string[] {
@@ -233,12 +282,11 @@ export async function saveImageAsMyAsset(
         {
             id: `asset-${Date.now().toString(36)}`,
             title: item.title.slice(0, 40),
-            type: "image" as const,
-            url: item.url,
+            kind: "image" as const,
+            data: { dataUrl: item.url, width: 0, height: 0, bytes: 0, mimeType: "image/*" },
             coverUrl: item.url,
             tags: item.tags ?? [],
             category: item.category ?? "画布",
-            content: "",
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
         },
@@ -246,7 +294,7 @@ export async function saveImageAsMyAsset(
     ];
     return apiRequest<unknown>(baseUrl, "/api/v1/user-data/assets", {
         method: "POST",
-        body: { data: next },
+        body: { data: { assets: next.map(toStoredMyAsset) } },
         token,
         timeoutMs: 40000,
     });

@@ -121,7 +121,7 @@ export default function AgentScreen() {
     }, [activeId]);
 
     useEffect(() => {
-        fetchCatalog(serverUrl)
+        fetchCatalog(fitBaseUrl, fitKey)
             .then((res) => {
                 setCatalog(res);
                 const t = pickTextModels(res);
@@ -156,7 +156,7 @@ export default function AgentScreen() {
                 setActiveId(list[0].id);
             })
             .catch(() => undefined);
-    }, [serverUrl, token]);
+    }, [fitBaseUrl, fitKey, serverUrl, token]);
 
     const textModels = useMemo(() => {
         const list = pickTextModels(catalog);

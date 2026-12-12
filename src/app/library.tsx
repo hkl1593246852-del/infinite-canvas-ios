@@ -20,6 +20,8 @@ import {
     fetchAssets,
     fetchMyAssets,
     fetchPrompts,
+    normalizeMyAsset,
+    toStoredMyAsset,
     type AssetLibraryItem,
     type MyAsset,
     type PromptItem,
@@ -58,7 +60,7 @@ export default function LibraryScreen() {
     const [assets, setAssets] = useState<AssetLibraryItem[]>([]);
     const [assetCats, setAssetCats] = useState<string[]>([]);
     const [mine, setMine] = useState<MyAsset[]>([]);
-    const [detail, setDetail] = useState<PromptItem | null>(null);
+    const [detail, setDetail] = useState<PromptItem | AssetLibraryItem | null>(null);
 
     const load = useCallback(async () => {
         setLoading(true);
@@ -76,7 +78,7 @@ export default function LibraryScreen() {
             } else {
                 if (!token) throw new Error("我的素材需要登录");
                 const res = await fetchMyAssets(serverUrl, token);
-                setMine(res.assets ?? []);
+                setMine((res.assets ?? []).map(normalizeMyAsset));
             }
         } catch (e) {
             setError(e instanceof Error ? e.message : "加载失败");
@@ -86,7 +88,8 @@ export default function LibraryScreen() {
     }, [category, keyword, serverUrl, tab, token]);
 
     useEffect(() => {
-        void load();
+        const timer = setTimeout(() => void load(), 0);
+        return () => clearTimeout(timer);
     }, [load]);
 
     const cats = tab === "prompts" ? promptCats : tab === "library" ? assetCats : [];
@@ -173,7 +176,7 @@ export default function LibraryScreen() {
             if (!token) throw new Error("先登录");
             await apiRequest(serverUrl, "/api/v1/user-data/assets", {
                 method: "POST",
-                body: { data: next },
+                body: { data: { assets: next.map(toStoredMyAsset) } },
                 token,
                 timeoutMs: 40000,
             });
@@ -221,8 +224,8 @@ export default function LibraryScreen() {
                     {
                         id: `asset-${Date.now().toString(36)}`,
                         title: title.trim(),
-                        type: "text",
-                        content: "",
+                        kind: "text",
+                        data: { content: "" },
                         tags: [],
                         category: "手动",
                         createdAt: now,
@@ -320,9 +323,11 @@ export default function LibraryScreen() {
                 ListEmptyComponent={loading ? <Loading text="加载中…" /> : <Empty title="这里还是空的" text={tab === "mine" ? "网页端收藏的素材会出现在这里。" : "后台同步提示词 / 素材后这里就有内容。"} />}
                 renderItem={({ item }) => {
                     const anyItem = item as PromptItem & AssetLibraryItem & MyAsset;
-                    const cover = anyItem.coverUrl || anyItem.url || "";
-                    const isImage = (anyItem.type === "image" || (!anyItem.type && !!cover)) && !!cover;
-                    const text = anyItem.prompt || anyItem.content || anyItem.description || "";
+                    const mineAsset = tab === "mine" ? item as MyAsset : null;
+                    const cover = anyItem.coverUrl || anyItem.url || mineAsset?.data?.dataUrl || mineAsset?.data?.url || "";
+                    const kind = mineAsset?.kind ?? anyItem.type;
+                    const isImage = kind === "image" && !!cover;
+                    const text = anyItem.prompt || mineAsset?.data?.content || anyItem.content || anyItem.description || "";
                     return (
                         <Pressable
                             style={styles.card}
@@ -337,6 +342,7 @@ export default function LibraryScreen() {
                             }}
                             onPress={() => {
                                 if (anyItem.prompt) setDetail(item as PromptItem);
+                                else if (tab === "library") setDetail(item as AssetLibraryItem);
                                 else if (text) void copy(text, "内容");
                                 else if (cover) void saveToAlbum(cover);
                             }}
@@ -402,12 +408,34 @@ export default function LibraryScreen() {
                     </View>
                     <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
                         {detail?.coverUrl ? <Image source={{ uri: detail.coverUrl }} style={styles.bigCover} resizeMode="cover" /> : null}
-                        <Text style={styles.detailText}>{detail?.prompt}</Text>
+                        {detail && "prompt" in detail ? (
+                            <Text style={styles.detailText}>{detail.prompt}</Text>
+                        ) : detail ? (
+                            <>
+                                <Text style={styles.tag}>{detail.type}　{detail.category}</Text>
+                                {detail.description ? <Text style={styles.detailText}>{detail.description}</Text> : null}
+                                {detail.content ? <Text style={styles.detailText}>{detail.content}</Text> : null}
+                                {detail.url ? <Text selectable style={styles.tag}>{detail.url}</Text> : null}
+                                <View style={styles.cardMetaRow}>
+                                    {detail.tags.map((tag) => <Text key={tag} style={styles.tag}>#{tag}</Text>)}
+                                </View>
+                                <Text style={styles.tag}>创建于 {detail.createdAt}</Text>
+                                <Text style={styles.tag}>更新于 {detail.updatedAt}</Text>
+                            </>
+                        ) : null}
                     </ScrollView>
                     <View style={{ padding: 16, gap: 10 }}>
-                        <Button title="复制提示词" onPress={() => detail && void copy(detail.prompt, "提示词")} />
+                        {detail ? (
+                            <Button
+                                title={"prompt" in detail ? "复制提示词" : "复制内容"}
+                                onPress={() => detail && void copy("prompt" in detail ? detail.prompt : detail.content || detail.description, "内容")}
+                            />
+                        ) : null}
                         {detail?.coverUrl ? (
                             <Button title="封面存相册" variant="ghost" onPress={() => detail && void saveToAlbum(detail.coverUrl)} />
+                        ) : null}
+                        {detail && "prompt" in detail === false && detail.url ? (
+                            <Button title="复制素材地址" variant="ghost" onPress={() => void copy(detail.url, "素材地址")} />
                         ) : null}
                     </View>
                 </View>

@@ -2,11 +2,20 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { Asset } from "expo-asset";
 import { GLView, type ExpoWebGLRenderingContext } from "expo-gl";
 import * as MediaLibrary from "expo-media-library";
-import { Alert, Image, PanResponder, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import {
+    Alert,
+    Image,
+    Pressable,
+    ScrollView,
+    StyleSheet,
+    Text,
+    View,
+    type GestureResponderEvent,
+} from "react-native";
 
 import { generateImages } from "../lib/api";
 import { useAppStore } from "../lib/store";
-import { radius, makeStyles, useColors, gap, font } from "../lib/theme";
+import { radius, makeStyles, useColors } from "../lib/theme";
 import { Button, Chip, Field, Input, Section } from "../lib/ui";
 
 const VERT = `
@@ -144,19 +153,25 @@ export default function SceneScreen() {
         [angle, aperture, distance, height, lens, promptBase],
     );
 
+    const lastTouch = useRef({ x: 0, y: 0 });
+    const onGrant = useCallback((e: GestureResponderEvent) => {
+        lastTouch.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
+    }, []);
+    const onMove = useCallback((e: GestureResponderEvent) => {
+        const dx = e.nativeEvent.pageX - lastTouch.current.x;
+        const dy = e.nativeEvent.pageY - lastTouch.current.y;
+        lastTouch.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
+        const cam = camRef.current;
+        cam.yaw -= dx * 0.005;
+        cam.pitch = Math.max(-1.2, Math.min(1.2, cam.pitch - dy * 0.004));
+    }, []);
     const drag = useMemo(
-        () =>
-            PanResponder.create({
-                onStartShouldSetPanResponder: () => true,
-                onPanResponderMove: (_, g) => {
-                    camRef.current = {
-                        ...camRef.current,
-                        yaw: camRef.current.yaw - g.dx * 0.005,
-                        pitch: Math.max(-1.2, Math.min(1.2, camRef.current.pitch - g.dy * 0.004)),
-                    };
-                },
-            }),
-        [],
+        () => ({
+            onStartShouldSetResponder: () => true,
+            onResponderGrant: onGrant,
+            onResponderMove: onMove,
+        }),
+        [onGrant, onMove],
     );
 
     const snap = useCallback(async () => {
@@ -216,7 +231,7 @@ export default function SceneScreen() {
                     </Field>
                     <Button title="加载并查看" onPress={() => setApplied(panoUrl.trim())} disabled={!panoUrl.trim()} />
                     {applied ? (
-                        <View {...drag.panHandlers} style={{ borderRadius: radius.md, overflow: "hidden" }}>
+                        <View {...drag} style={{ borderRadius: radius.md, overflow: "hidden" }}>
                             <PanoramaViewer url={applied} camRef={camRef} />
                         </View>
                     ) : (

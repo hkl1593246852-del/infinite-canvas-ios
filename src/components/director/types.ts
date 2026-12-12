@@ -2,15 +2,20 @@ import type { Controls } from "../../lib/skeleton";
 
 export type Ease = "linear" | "in" | "out" | "inOut";
 
-/** 时间轴通道：位置 XYZ / 朝向 / 缩放 / 姿势 */
-export type Channel = "x" | "y" | "z" | "ry" | "scale" | "pose";
+/** 时间轴通道：位置 XYZ / 三轴旋转 / 三轴缩放 / 姿势 */
+export type Channel = "x" | "y" | "z" | "rx" | "ry" | "rz" | "scale" | "sx" | "sy" | "sz" | "pose";
 
 export const CHANNELS: { key: Channel; label: string; step: number; min: number; max: number }[] = [
     { key: "x", label: "位置 X", step: 0.05, min: -30, max: 30 },
     { key: "y", label: "位置 Y", step: 0.05, min: -5, max: 20 },
     { key: "z", label: "位置 Z", step: 0.05, min: -30, max: 30 },
-    { key: "ry", label: "朝向", step: 1, min: -180, max: 180 },
+    { key: "rx", label: "旋转 X", step: 1, min: -180, max: 180 },
+    { key: "ry", label: "旋转 Y", step: 1, min: -180, max: 180 },
+    { key: "rz", label: "旋转 Z", step: 1, min: -180, max: 180 },
     { key: "scale", label: "缩放", step: 0.01, min: 0.2, max: 3 },
+    { key: "sx", label: "缩放 X", step: 0.01, min: 0.05, max: 5 },
+    { key: "sy", label: "缩放 Y", step: 0.01, min: 0.05, max: 5 },
+    { key: "sz", label: "缩放 Z", step: 0.01, min: 0.05, max: 5 },
     { key: "pose", label: "姿势", step: 1, min: 0, max: 19 },
 ];
 
@@ -116,6 +121,7 @@ export type DObject = {
     /** 群众阵列人数（0 = 单人）与半径 */
     crowd: number;
     crowdRadius: number;
+    crowdId?: string;
     /** 体型：mannequin / female / broad / muscular / teen / child / chibi */
     bodyType: string;
     /** 导入的模型 URI（glb/gltf），有值时不画人偶 */

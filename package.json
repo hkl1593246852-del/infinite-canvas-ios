@@ -41,6 +41,8 @@
   },
   "devDependencies": {
     "@types/react": "~19.2.4",
+    "eslint": "^9.0.0",
+    "eslint-config-expo": "~57.0.2",
     "typescript": "~6.0.3"
   },
   "scripts": {
@@ -49,7 +51,8 @@
     "android": "expo start --android",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "prebuild:ios": "expo prebuild --platform ios --clean"
+    "prebuild:ios": "expo prebuild --platform ios --clean",
+    "lint": "expo lint"
   },
   "private": true
 }

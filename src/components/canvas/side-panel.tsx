@@ -11,8 +11,8 @@ import {
     Video as VideoIcon,
     X,
 } from "lucide-react-native";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Image, PanResponder, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Image, Pressable, ScrollView, Text, TextInput, View, type GestureResponderEvent } from "react-native";
 
 import { fetchPrompts, type PromptItem } from "../../lib/api-extra";
 import { useAppStore } from "../../lib/store";
@@ -59,7 +59,7 @@ export function CanvasSidePanel({
     onInsertPrompt?: (text: string) => void;
     onClose: () => void;
     width?: number;
-    onResize?: (width: number) => void;
+    onResize?: (delta: number) => void;
 }) {
     const styles = useStyles();
     const c = useColors();
@@ -70,18 +70,27 @@ export function CanvasSidePanel({
     const [prompts, setPrompts] = useState<PromptItem[]>([]);
 
     // 拖右边缘调宽度（网页端 PanelResizeHandle 的手机等价物）
-    const live = useRef({ width, onResize });
-    live.current = { width, onResize };
-    const drag = useRef(
-        PanResponder.create({
-            onStartShouldSetPanResponder: () => true,
-            onMoveShouldSetPanResponder: () => true,
-            onPanResponderMove: (_, g) => {
-                const next = Math.min(420, Math.max(220, live.current.width + g.dx));
-                live.current.onResize?.(next);
-            },
+    const lastX = useRef(0);
+    const onGrant = useCallback((e: GestureResponderEvent) => {
+        lastX.current = e.nativeEvent.pageX;
+    }, []);
+    const onMove = useCallback(
+        (e: GestureResponderEvent) => {
+            const x = e.nativeEvent.pageX;
+            const delta = x - lastX.current;
+            lastX.current = x;
+            if (delta) onResize?.(delta);
+        },
+        [onResize],
+    );
+    const drag = useMemo(
+        () => ({
+            onStartShouldSetResponder: () => true,
+            onResponderGrant: onGrant,
+            onResponderMove: onMove,
         }),
-    ).current;
+        [onGrant, onMove],
+    );
 
     useEffect(() => {
         if (tab !== "prompts" || prompts.length) return;
@@ -134,7 +143,7 @@ export function CanvasSidePanel({
                 </Pressable>
             </View>
 
-            <View style={styles.resizeHandle} {...drag.panHandlers}>
+            <View style={styles.resizeHandle} {...drag}>
                 <View style={styles.resizeBar} />
             </View>
 

@@ -40,6 +40,7 @@ import {
     ArrowUp,
     BookOpen,
     ChevronDown,
+    Copy,
     AlignJustify,
     Eraser,
     Globe2,
@@ -94,9 +95,16 @@ const uid = (p: string) => `${p}-${Date.now().toString(36)}-${Math.random().toSt
 
 function imageUriOf(node: CanvasNodeData, baseUrl: string): string | null {
     const meta = node.metadata ?? {};
+    const content = typeof meta.content === "string" ? meta.content : "";
+    if (/^(https?:|data:image\/)/i.test(content)) return content;
+    const dataUrl = typeof meta.dataUrl === "string" ? meta.dataUrl : "";
+    if (/^(https?:|data:image\/)/i.test(dataUrl)) return dataUrl;
     const ref = Array.isArray(meta.references) ? meta.references[0] : undefined;
-    if (typeof ref === "string" && (ref.startsWith("http") || ref.startsWith("data:"))) return ref;
-    if (typeof meta.storageKey === "string" && meta.storageKey) return storageUrl(baseUrl, meta.storageKey);
+    if (typeof ref === "string" && /^(https?:|data:image\/)/i.test(ref)) return ref;
+    if (typeof meta.storageKey === "string" && meta.storageKey) {
+        const resolved = storageUrl(baseUrl, meta.storageKey);
+        return resolved || null;
+    }
     return null;
 }
 
@@ -181,6 +189,10 @@ export default function CanvasScreen() {
     const isDark = useAppStore((s) => s.theme) === "dark";
 
     const [project, setProject] = useState<CanvasProject | null>(null);
+    const projectRef = useRef<CanvasProject | null>(null);
+    useEffect(() => {
+        projectRef.current = project;
+    }, [project]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [vp, setVp] = useState<Viewport>({ tx: 16, ty: 16, k: 0.6 });
@@ -196,6 +208,9 @@ export default function CanvasScreen() {
     const [cameraNode, setCameraNode] = useState<string | null>(null);
     const [sideOpen, setSideOpen] = useState(true);
     const [sideWidth, setSideWidth] = useState(300);
+    const resizeSide = useCallback((delta: number) => {
+        setSideWidth((w) => Math.min(420, Math.max(220, w + delta)));
+    }, []);
     useEffect(() => {
         AsyncStorage.getItem("infinite-canvas:side-width")
             .then((raw) => {
@@ -242,17 +257,22 @@ export default function CanvasScreen() {
     const undoStack = useRef<Snapshot[]>([]);
     const redoStack = useRef<Snapshot[]>([]);
     const clipboard = useRef<Snapshot | null>(null);
+    const [clipCount, setClipCount] = useState(0);
     const vpRef = useRef(vp);
-    vpRef.current = vp;
+    useEffect(() => {
+        vpRef.current = vp;
+    }, [vp]);
     const stage = useRef({ startTx: 0, startTy: 0, pinch: 0, box: null as null | { x: number; y: number } });
     const lastPan = useRef({ dx: 0, dy: 0 });
     // 抓手模式要放行浮动按钮：尺寸用 ref 读，避免手势闭包拿到旧值
     const stageSizeRef = useRef({ w: 0, h: 0 });
     const miniMapRef = useRef(false);
-    miniMapRef.current = miniMapOpen;
+    useEffect(() => {
+        miniMapRef.current = miniMapOpen;
+    }, [miniMapOpen]);
 
     useEffect(() => {
-        fetchCatalog(serverUrl)
+        fetchCatalog(fitBaseUrl, fitKey)
             .then((res) => {
                 setCatalog(res);
                 const models = pickImageModels(res);
@@ -260,7 +280,7 @@ export default function CanvasScreen() {
                 else if (models.length) setImageModel(models[0]);
             })
             .catch(() => undefined);
-    }, [serverUrl]);
+    }, [fitBaseUrl, fitKey]);
 
     useEffect(() => {
         let alive = true;
@@ -296,14 +316,18 @@ export default function CanvasScreen() {
     }, [navigation]);
 
     useEffect(() => {
-        setToolbarExpanded(isLandscape);
+        const timer = setTimeout(() => setToolbarExpanded(isLandscape), 0);
+        return () => clearTimeout(timer);
     }, [isLandscape]);
     useEffect(() => {
         if (selectedIds.length !== 1) return;
         const sel = (project?.nodes ?? []).find((n) => n.id === selectedIds[0]);
         if (!sel) return;
         const text = String(sel.metadata?.prompt ?? sel.metadata?.content ?? "");
-        if (text) setPromptText(text);
+        const timer = setTimeout(() => {
+            if (text) setPromptText(text);
+        }, 0);
+        return () => clearTimeout(timer);
     }, [selectedIds, project?.nodes]);
 
     const pushHistory = useCallback((p: CanvasProject) => {
@@ -349,15 +373,20 @@ export default function CanvasScreen() {
     }, [h]);
 
     const save = useCallback(async () => {
-        if (!project || !token || saving) return;
+        if (!project || !token || saving) return false;
         setSaving(true);
         try {
-            const payload = { ...project, updatedAt: new Date().toISOString() };
+            const snapshot = project;
+            const payload = { ...snapshot, updatedAt: new Date().toISOString() };
             await saveCanvasProject(serverUrl, token, payload);
-            setProject(payload);
-            setDirty(false);
+            if (projectRef.current === snapshot) {
+                setProject(payload);
+                setDirty(false);
+            }
+            return true;
         } catch (e) {
             Alert.alert("保存失败", e instanceof Error ? e.message : "未知错误");
+            return false;
         } finally {
             setSaving(false);
         }
@@ -373,7 +402,9 @@ export default function CanvasScreen() {
     const connections = project?.connections ?? [];
     const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
     const nodesRef = useRef(nodes);
-    nodesRef.current = nodes;
+    useEffect(() => {
+        nodesRef.current = nodes;
+    }, [nodes]);
     const credits = user?.credits ?? 0;
     const models = useMemo(() => {
         const list = pickImageModels(catalog);
@@ -386,6 +417,7 @@ export default function CanvasScreen() {
 
     const stagePan = useMemo(
         () =>
+            // eslint-disable-next-line react-hooks/refs -- 手势响应器只在触摸事件里读 ref，编译器无法静态确认
             PanResponder.create({
                 // 网页端：移动(抓手)工具用捕获阶段接管，节点也拖不动，只能平移画布
                 onStartShouldSetPanResponderCapture: (evt) => {
@@ -585,6 +617,7 @@ export default function CanvasScreen() {
             nodes: project.nodes.filter((n) => ids.has(n.id)),
             connections: project.connections.filter((cc) => ids.has(cc.fromNodeId) && ids.has(cc.toNodeId)),
         };
+        setClipCount(clipboard.current.nodes.length);
         h.success();
         Alert.alert("已复制", `${selectedIds.length} 个节点，去「更多」里点粘贴。`);
     }, [h, project, selectedIds]);
@@ -650,6 +683,7 @@ export default function CanvasScreen() {
         [h, patch, project?.nodes],
     );
 
+    // eslint-disable-next-line react-hooks/preserve-manual-memoization -- 依赖项含撤销栈读写，编译器无法保留既有 memo 结构
     const uploadAsset = useCallback(async () => {
         try {
             const uri = await pickImageDataUrl();
@@ -1255,7 +1289,7 @@ export default function CanvasScreen() {
                     nodes={nodes}
                     selectedIds={selectedIds}
                     width={sideWidth}
-                    onResize={setSideWidth}
+                    onResize={resizeSide}
                     resolveImage={(n) => imageUriOf(n, serverUrl)}
                     onLocate={(nodeId) => {
                         const n = nodes.find((x) => x.id === nodeId);
@@ -1667,7 +1701,7 @@ export default function CanvasScreen() {
                                   {refs.map((uri, i) => (
                                       <Image
                                           key={n.id + "-ref-" + String(i)}
-                                          source={{ uri: uri.startsWith("http") ? uri : storageUrl(serverUrl, uri) }}
+                                          source={{ uri: /^(https?:|data:)/i.test(uri) ? uri : storageUrl(serverUrl, uri) }}
                                           style={styles.promptRefTile}
                                       />
                                   ))}
@@ -1752,6 +1786,7 @@ export default function CanvasScreen() {
                     style={styles.toolStrip}
                     contentContainerStyle={[styles.toolScroll, { flexGrow: 1, justifyContent: "center" }]}
                 >
+                    {/* eslint-disable-next-line react-hooks/refs -- 工具条按钮都是按下才执行的闭包 */}
                     {([
                     {
                         key: "tool",
@@ -1763,8 +1798,8 @@ export default function CanvasScreen() {
                             setBoxArmed(false);
                         },
                     },
-                    { key: "undo", icon: Undo2, label: "撤销", onPress: () => undo },
-                    { key: "redo", icon: Redo2, label: "重做", onPress: () => redo },
+                    { key: "undo", icon: Undo2, label: "撤销", onPress: undo },
+                    { key: "redo", icon: Redo2, label: "重做", onPress: redo },
                     { key: "d1", divider: true },
                     { key: "text", icon: Type, label: "文本", onPress: () => addNode(CanvasNodeType.Text) },
                     { key: "image", icon: ImageIcon, label: "图片", onPress: () => addNode(CanvasNodeType.Image) },
@@ -1787,6 +1822,7 @@ export default function CanvasScreen() {
                     ...(selectedIds.length
                         ? [
                               { key: "d3", divider: true },
+                              { key: "copy", icon: Copy, label: "复制选中", onPress: () => copySelection() },
                               { key: "delete", icon: Trash2, label: "删除选中", danger: true, onPress: () => deleteSelected() },
                           ]
                         : []),
@@ -1872,7 +1908,7 @@ export default function CanvasScreen() {
                     onClose={() => setMoreOpen(false)}
                     items={[
                         { key: "selectAll", label: selectedIds.length === nodes.length && nodes.length ? "取消全选" : "全选节点", subtitle: `${nodes.length} 个`, onPress: () => { if (nodes.length && selectedIds.length === nodes.length) setSelectedIds([]); else selectAll(); } },
-                        { key: "paste", label: "粘贴", subtitle: clipboard.current ? `剪贴板 ${clipboard.current.nodes.length} 个` : "空", onPress: paste },
+                        { key: "paste", label: "粘贴", subtitle: clipCount ? `剪贴板 ${clipCount} 个` : "空", onPress: paste },
                         { key: "arrange", label: "整理画布", subtitle: "按网格重排所有节点", onPress: arrange },
                         {
                             key: "bg",
@@ -1885,7 +1921,7 @@ export default function CanvasScreen() {
                         { key: "theme", label: "切换深浅色", onPress: () => toggleTheme() },
                         { key: "save", label: dirty ? "保存改动" : "已保存", onPress: () => void save() },
                         { key: "credits", label: "积分", subtitle: String(Math.round(credits)), onPress: () => undefined },
-                        { key: "back", label: "返回画布列表", subtitle: "自动保存后退出", onPress: () => void save().then(() => router.back()) },
+                        { key: "back", label: "返回画布列表", subtitle: "自动保存后退出", onPress: () => void save().then((saved) => { if (saved) router.back(); }) },
                     ]}
                 />
             </BottomSheet>
@@ -1905,7 +1941,7 @@ export default function CanvasScreen() {
                         { key: "list", label: "所有节点", subtitle: `${nodes.length} 个`, onPress: () => setListOpen(true) },
                         { key: "arrange", label: "整理画布", onPress: arrange },
                         { key: "save", label: "保存", onPress: () => void save() },
-                        { key: "back", label: "回画布列表", onPress: () => router.back() },
+                        { key: "back", label: "回画布列表", onPress: () => void save().then((saved) => { if (saved) router.back(); }) },
                     ]}
                 />
             </BottomSheet>
@@ -2082,52 +2118,79 @@ function NodeCard(props: NodeCardProps) {
     const { node, screen, selected, scale, selection, allPositions } = props;
 
     const live = useRef(props);
-    live.current = props;
+    useEffect(() => {
+        live.current = props;
+    }, [props]);
     const start = useRef({ x: 0, y: 0, w: 0, h: 0 });
-
-    const drag = useRef(
-        PanResponder.create({
-            onStartShouldSetPanResponder: () => false,
-            onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) + Math.abs(g.dy) > 3,
-            onPanResponderTerminationRequest: () => false,
-            onPanResponderGrant: () => {
-                const { node: n, selection: sel, allPositions: pos } = live.current;
-                start.current = { x: n.position.x, y: n.position.y, w: 0, h: 0 };
-                live.current.onSelect();
-                live.current.onDragStart();
-                // 多选时记录所有选中节点的起始位置
-                const picked: Record<string, { x: number; y: number }> = {};
-                const ids = sel.size > 1 && sel.has(n.id) ? sel : new Set([n.id]);
-                ids.forEach((nid) => {
-                    const p = pos[nid];
-                    if (p) picked[nid] = { x: p.x, y: p.y };
-                });
-                dragPositions.current = picked;
-            },
-            onPanResponderMove: (_, g) => {
-                live.current.onDragMove(g.dx / live.current.scale, g.dy / live.current.scale, dragPositions.current);
-            },
-            onPanResponderRelease: () => live.current.onDragEnd(),
-            onPanResponderTerminate: () => live.current.onDragEnd(),
-        }),
-    ).current;
-
     const dragPositions = useRef<Record<string, { x: number; y: number }>>({});
+    const touchOrigin = useRef({ x: 0, y: 0 });
 
-    const resize = useRef(
-        PanResponder.create({
-            onStartShouldSetPanResponder: () => true,
-            onMoveShouldSetPanResponder: () => true,
-            onPanResponderGrant: () => {
-                start.current = { ...start.current, x: live.current.node.position.x, y: live.current.node.position.y, w: live.current.node.width, h: live.current.node.height };
-            },
-            onPanResponderMove: (_, g) => {
-                live.current.onResize(start.current.w + g.dx / live.current.scale, start.current.h + g.dy / live.current.scale);
-            },
-            onPanResponderRelease: () => live.current.onResizeEnd(),
-            onPanResponderTerminate: () => live.current.onResizeEnd(),
+    const onTouchStart = useCallback((e: GestureResponderEvent) => {
+        touchOrigin.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
+    }, []);
+    const shouldDrag = useCallback((e: GestureResponderEvent) => {
+        const dx = e.nativeEvent.pageX - touchOrigin.current.x;
+        const dy = e.nativeEvent.pageY - touchOrigin.current.y;
+        return Math.abs(dx) + Math.abs(dy) > 3;
+    }, []);
+    const dragGrant = useCallback(() => {
+        const { node: n, selection: sel, allPositions: pos } = live.current;
+        start.current = { x: n.position.x, y: n.position.y, w: 0, h: 0 };
+        live.current.onSelect();
+        live.current.onDragStart();
+        // 多选时记录所有选中节点的起始位置
+        const picked: Record<string, { x: number; y: number }> = {};
+        const ids = sel.size > 1 && sel.has(n.id) ? sel : new Set([n.id]);
+        ids.forEach((nid) => {
+            const p = pos[nid];
+            if (p) picked[nid] = { x: p.x, y: p.y };
+        });
+        dragPositions.current = picked;
+    }, []);
+    const dragMove = useCallback((e: GestureResponderEvent) => {
+        const dx = e.nativeEvent.pageX - touchOrigin.current.x;
+        const dy = e.nativeEvent.pageY - touchOrigin.current.y;
+        const scaleNow = live.current.scale;
+        live.current.onDragMove(dx / scaleNow, dy / scaleNow, dragPositions.current);
+    }, []);
+    const dragEnd = useCallback(() => live.current.onDragEnd(), []);
+    const drag = useMemo(
+        () => ({
+            onTouchStart,
+            onStartShouldSetResponder: () => false,
+            onMoveShouldSetResponder: shouldDrag,
+            onResponderTerminationRequest: () => false,
+            onResponderGrant: dragGrant,
+            onResponderMove: dragMove,
+            onResponderRelease: dragEnd,
+            onResponderTerminate: dragEnd,
         }),
-    ).current;
+        [dragEnd, dragGrant, dragMove, onTouchStart, shouldDrag],
+    );
+
+    const resizeGrant = useCallback(() => {
+        const n = live.current.node;
+        start.current = { ...start.current, x: n.position.x, y: n.position.y, w: n.width, h: n.height };
+    }, []);
+    const resizeMove = useCallback((e: GestureResponderEvent) => {
+        const dx = e.nativeEvent.pageX - touchOrigin.current.x;
+        const dy = e.nativeEvent.pageY - touchOrigin.current.y;
+        const scaleNow = live.current.scale;
+        live.current.onResize(start.current.w + dx / scaleNow, start.current.h + dy / scaleNow);
+    }, []);
+    const resizeEnd = useCallback(() => live.current.onResizeEnd(), []);
+    const resize = useMemo(
+        () => ({
+            onTouchStart,
+            onStartShouldSetResponder: () => true,
+            onMoveShouldSetResponder: () => true,
+            onResponderGrant: resizeGrant,
+            onResponderMove: resizeMove,
+            onResponderRelease: resizeEnd,
+            onResponderTerminate: resizeEnd,
+        }),
+        [onTouchStart, resizeEnd, resizeGrant, resizeMove],
+    );
 
     return (
         <View
@@ -2136,7 +2199,7 @@ function NodeCard(props: NodeCardProps) {
                 { left: screen.left, top: screen.top, width: screen.width, height: screen.height },
                 selected && { borderColor: c.info, borderWidth: 2 },
             ]}
-            {...drag.panHandlers}
+            {...drag}
         >
             {/* 节点内容按世界坐标排布，再整体 scale，保证文字/图标跟着画布缩放 */}
             <View
@@ -2174,7 +2237,7 @@ function NodeCard(props: NodeCardProps) {
             {node.metadata?.starred ? <Text style={styles.star}>★</Text> : null}
             {node.metadata?.status === "error" ? <View style={[styles.errorDot, { backgroundColor: c.danger }]} /> : null}
             {selected ? (
-                <View style={[styles.resizeHandle, { backgroundColor: c.accent }]} {...resize.panHandlers}>
+                <View style={[styles.resizeHandle, { backgroundColor: c.accent }]} {...resize}>
                     <Text style={styles.resizeGlyph}>⤡</Text>
                 </View>
             ) : null}

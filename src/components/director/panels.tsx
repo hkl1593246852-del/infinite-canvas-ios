@@ -246,7 +246,7 @@ export function CharacterPanel({
     const characters = objects.filter((o) => o.kind === "character");
 
     return (
-        <PanelShell title={obj.kind === "camera" ? "机位" : "角色"} onClose={onClose}>
+        <PanelShell title={obj.kind === "camera" ? "机位" : obj.kind === "prop" ? "物体" : "角色"} onClose={onClose}>
             <View style={styles.tabs}>
                 {(obj.kind === "camera" && onCapture ? (["props", "pose", "capture"] as const) : (["props", "pose"] as const)).map((t) => (
                     <Pressable key={t} onPress={() => onTab(t)} style={[styles.tab, tab === t ? styles.tabOn : null]}>
@@ -605,10 +605,13 @@ export function TimelinePanel({
     onHandles,
     playing,
     onTogglePlay,
+    autoFrame,
+    onToggleAutoFrame,
     loop,
     onToggleLoop,
     onExportVideo,
     exporting,
+    canExport = true,
     durationSec,
     onDurationChange,
 }: {
@@ -626,10 +629,13 @@ export function TimelinePanel({
     onHandles: (h1: [number, number], h2: [number, number]) => void;
     playing?: boolean;
     onTogglePlay?: () => void;
+    autoFrame?: boolean;
+    onToggleAutoFrame?: () => void;
     loop?: boolean;
     onToggleLoop?: () => void;
     onExportVideo?: () => void;
     exporting?: boolean;
+    canExport?: boolean;
     durationSec?: number;
     onDurationChange?: (v: number) => void;
 }) {
@@ -645,20 +651,32 @@ export function TimelinePanel({
                 <Pressable style={styles.tlBtn} onPress={onTogglePlay}>
                     <Text style={styles.tlBtnText}>{playing ? "暂停" : "播放"}</Text>
                 </Pressable>
+                <Pressable style={[styles.tlBtn, autoFrame ? { backgroundColor: c.accentSoft } : null]} onPress={onToggleAutoFrame}>
+                    <Text style={styles.tlBtnText}>自动帧</Text>
+                </Pressable>
                 <Pressable style={[styles.tlBtn, loop ? { backgroundColor: c.accentSoft } : null]} onPress={onToggleLoop}>
-                    <Text style={styles.tlBtnText}>循环</Text>
+                    <Text style={styles.tlBtnText}>循环播放</Text>
                 </Pressable>
-                <Text style={styles.timelineTime}>
-                    {time.toFixed(2)} / {(durationSec ?? duration).toFixed(2)}s
-                </Text>
-                <Pressable style={styles.tlBtn} onPress={onAddKey}>
-                    <Text style={styles.tlBtnText}>打帧</Text>
-                </Pressable>
-                <Pressable style={styles.tlBtn} onPress={onRemoveKey}>
-                    <Text style={styles.tlBtnText}>删帧</Text>
-                </Pressable>
-                <Pressable style={[styles.tlBtn, { backgroundColor: c.accent }]} onPress={onExportVideo} disabled={exporting}>
-                    <Text style={[styles.tlBtnText, { color: c.accentText }]}>{exporting ? "正在导出…" : "导出视频到画布"}</Text>
+                <Text style={styles.timelineTime}>{time.toFixed(2)} /</Text>
+                <TextInput
+                    value={(durationSec ?? duration).toString()}
+                    onChangeText={(text) => {
+                        const value = Number(text);
+                        if (Number.isFinite(value) && value > 0) onDurationChange?.(value);
+                    }}
+                    keyboardType="decimal-pad"
+                    selectTextOnFocus
+                    style={{ width: 42, color: c.textFaint, fontSize: font.xs, textAlign: "center", padding: 0 }}
+                />
+                <Text style={styles.timelineTime}>s</Text>
+                <Pressable
+                    style={[styles.tlBtn, { backgroundColor: canExport ? c.accent : c.surfaceAlt }]}
+                    onPress={onExportVideo}
+                    disabled={exporting || !canExport}
+                >
+                    <Text style={[styles.tlBtnText, { color: canExport ? c.accentText : c.textFaint }]}>
+                        {exporting ? "正在导出…" : "导出视频到画布"}
+                    </Text>
                 </Pressable>
             </View>
             <Text style={styles.hint}>场景轨道</Text>
@@ -705,6 +723,12 @@ export function TimelinePanel({
 
             {selected ? (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.channelRow}>
+                    <Pressable style={styles.channelChip} onPress={onAddKey}>
+                        <Text style={styles.channelText}>打帧</Text>
+                    </Pressable>
+                    <Pressable style={styles.channelChip} onPress={onRemoveKey}>
+                        <Text style={styles.channelText}>删帧</Text>
+                    </Pressable>
                     {CHANNELS.map((ch) => (
                         <Pressable
                             key={ch.key}

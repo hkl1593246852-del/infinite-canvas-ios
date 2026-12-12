@@ -1,5 +1,6 @@
 import * as ImageManipulator from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
+import * as FileSystem from "expo-file-system/legacy";
 import { Image } from "react-native";
 
 /** 从相册选一张，返回 data URL（便于直接写进节点 metadata） */
@@ -53,6 +54,13 @@ export async function rotate90(uri: string): Promise<string> {
 
 /** 按比例裁切（16:9 / 9:16 / 4:3） */
 export async function cropRatio(uri: string, ratio: number): Promise<string> {
+    const cropped = await cropRatioFile(uri, ratio);
+    const base64 = await FileSystem.readAsStringAsync(cropped, { encoding: FileSystem.EncodingType.Base64 });
+    return `data:image/png;base64,${base64}`;
+}
+
+/** 按比例居中裁切，返回本地文件地址（相册/画布节点直接用） */
+export async function cropRatioFile(uri: string, ratio: number): Promise<string> {
     const { w, h } = await getSize(uri);
     let cw = w;
     let ch = Math.round(w / ratio);
@@ -63,7 +71,7 @@ export async function cropRatio(uri: string, ratio: number): Promise<string> {
     const result = await ImageManipulator.manipulateAsync(
         uri,
         [{ crop: { originX: Math.round((w - cw) / 2), originY: Math.round((h - ch) / 2), width: cw, height: ch } }],
-        { compress: 1, format: ImageManipulator.SaveFormat.PNG, base64: true },
+        { compress: 1, format: ImageManipulator.SaveFormat.PNG },
     );
-    return toDataUrl(result.uri, result.base64);
+    return result.uri;
 }

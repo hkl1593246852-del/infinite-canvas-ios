@@ -35,7 +35,6 @@ export default function VideoScreen() {
     const styles = useStyles();
     const c = useColors();
     const h = useHaptics();
-    const serverUrl = useAppStore((s) => s.serverUrl);
     const fitBaseUrl = useAppStore((s) => s.fitBaseUrl);
     const fitKey = useAppStore((s) => s.fitKey);
     const customModels = useAppStore((s) => s.customModels);
@@ -60,6 +59,8 @@ export default function VideoScreen() {
     const append = useCallback((line: string) => {
         setLog((l) => [`${new Date().toLocaleTimeString()} ${line}`, ...l].slice(0, 40));
     }, []);
+
+    const pollRef = useRef<(id: string, modelName: string, tries: number) => Promise<void>>(async () => {});
 
     const poll = useCallback(
         async (id: string, modelName: string, tries: number) => {
@@ -103,14 +104,18 @@ export default function VideoScreen() {
             } catch (e) {
                 append(`轮询出错：${e instanceof Error ? e.message : "未知"}`);
             }
-            timer.current = setTimeout(() => void poll(id, modelName, tries + 1), POLL_MS);
+            timer.current = setTimeout(() => void pollRef.current(id, modelName, tries + 1), POLL_MS);
         },
         [append, fitBaseUrl, fitKey, h],
     );
 
     useEffect(() => {
+        pollRef.current = poll;
+    }, [poll]);
+
+    useEffect(() => {
         stopped.current = false;
-        fetchCatalog(serverUrl)
+        fetchCatalog(fitBaseUrl, fitKey)
             .then((res) => {
                 setCatalog(res);
                 const models = pickVideoModels(res);
@@ -128,7 +133,7 @@ export default function VideoScreen() {
                 setPrompt(pending.prompt);
                 setBusy(true);
                 append(`恢复了上次的任务 ${pending.id}`);
-                void poll(pending.id, pending.model, 0);
+                void pollRef.current(pending.id, pending.model, 0);
             })
             .catch(() => undefined);
 
@@ -136,13 +141,12 @@ export default function VideoScreen() {
             stopped.current = true;
             if (timer.current) clearTimeout(timer.current);
         };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [serverUrl]);
+    }, [append, fitBaseUrl, fitKey]);
 
     const models = useMemo(() => {
-        const list = pickVideoModels(catalog);
-        return list.length ? list : ["(服务器没返回视频模型)"];
-    }, [catalog]);
+        const manual = customModels.split(/[,，\s]+/).map((x) => x.trim()).filter(Boolean);
+        return [...new Set([...pickVideoModels(catalog), ...manual])];
+    }, [catalog, customModels]);
 
     const submit = useCallback(async () => {
         if (!prompt.trim()) {

@@ -29,20 +29,21 @@ export default function ProfileScreen() {
         setLoading(true);
         try {
             const [me, list, mine] = await Promise.all([
-                fetchCurrentUser(serverUrl, token).catch(() => user),
-                listCanvasProjects(serverUrl, token).catch(() => []),
-                fetchMyAssets(serverUrl, token).catch(() => ({ assets: [] })),
+                fetchCurrentUser(serverUrl, token).catch(() => null),
+                listCanvasProjects(serverUrl, token).catch(() => null),
+                fetchMyAssets(serverUrl, token).catch(() => null),
             ]);
             if (me) setUser(me);
-            setCanvases(Array.isArray(list) ? list.length : 0);
-            setAssets(mine.assets?.length ?? 0);
+            if (list) setCanvases(Array.isArray(list) ? list.length : 0);
+            if (mine) setAssets(mine.assets?.length ?? 0);
         } finally {
             setLoading(false);
         }
-    }, [serverUrl, token, user, setUser]);
+    }, [serverUrl, token, setUser]);
 
     useEffect(() => {
-        void reload();
+        const timer = setTimeout(() => void reload(), 0);
+        return () => clearTimeout(timer);
     }, [reload]);
 
     return (
@@ -57,11 +58,11 @@ export default function ProfileScreen() {
 
             <Section title="数据">
                 <View style={styles.statRow}>
-                    <Pressable style={styles.stat} onPress={() => { h.tap(); router.push("/canvas"); }}>
+                    <Pressable style={styles.stat} onPress={() => { h.tap(); router.push("/"); }}>
                         <Text style={styles.statNum}>{canvases}</Text>
                         <Text style={styles.statLabel}>画布</Text>
                     </Pressable>
-                    <Pressable style={styles.stat} onPress={() => { h.tap(); router.push("/library"); }}>
+                    <Pressable style={styles.stat} onPress={() => { h.tap(); router.push("/library?tab=mine"); }}>
                         <Text style={styles.statNum}>{assets}</Text>
                         <Text style={styles.statLabel}>我的素材</Text>
                     </Pressable>

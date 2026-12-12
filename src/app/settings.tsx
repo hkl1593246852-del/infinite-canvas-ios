@@ -57,9 +57,12 @@ export default function SettingsScreen() {
     const setModelText = useAppStore((st) => st.setModelText);
 
     useEffect(() => {
-        setServer(serverUrl);
-        setFitBase(fitBaseUrl);
-        setFitToken(fitKey);
+        const timer = setTimeout(() => {
+            setServer(serverUrl);
+            setFitBase(fitBaseUrl);
+            setFitToken(fitKey);
+        }, 0);
+        return () => clearTimeout(timer);
     }, [serverUrl, fitBaseUrl, fitKey]);
 
     const probe = useCallback(async () => {

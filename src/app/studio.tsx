@@ -43,7 +43,6 @@ export default function StudioScreen() {
     const styles = useStyles();
     const c = useColors();
     const h = useHaptics();
-    const serverUrl = useAppStore((s) => s.serverUrl);
     const fitBaseUrl = useAppStore((s) => s.fitBaseUrl);
     const fitKey = useAppStore((s) => s.fitKey);
     const customModels = useAppStore((s) => s.customModels);
@@ -62,7 +61,7 @@ export default function StudioScreen() {
     const [detail, setDetail] = useState<Result | null>(null);
 
     useEffect(() => {
-        fetchCatalog(serverUrl)
+        fetchCatalog(fitBaseUrl, fitKey)
             .then((res) => {
                 setCatalog(res);
                 const models = pickImageModels(res);
@@ -74,7 +73,7 @@ export default function StudioScreen() {
                 if (raw) setHistory(JSON.parse(raw) as Result[]);
             })
             .catch(() => undefined);
-    }, [serverUrl]);
+    }, [fitBaseUrl, fitKey]);
 
     const persist = useCallback(async (next: Result[]) => {
         setHistory(next);

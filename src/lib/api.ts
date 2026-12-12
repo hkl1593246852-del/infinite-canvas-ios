@@ -87,7 +87,12 @@ export function listCanvasProjects(baseUrl: string, token: string) {
 /** 画布图片/音视频经服务端存储时，前端用这个路径取回二进制。 */
 export function storageUrl(baseUrl: string, storageKey: string) {
     const base = normalizeBase(baseUrl);
-    return `${base}/api/v1/files/${encodeURIComponent(storageKey)}`;
+    const key = storageKey.trim();
+    if (/^https?:\/\//i.test(key)) return key;
+    if (key.startsWith("/")) return `${base}${key}`;
+    if (!key.startsWith("server:")) return "";
+    const id = key.slice("server:".length);
+    return id ? `${base}/api/files/${encodeURIComponent(id)}/content` : "";
 }
 
 /** 新建 / 覆盖保存一张画布（后端只认 id、createdAt、updatedAt，其余原样存 JSON）。 */

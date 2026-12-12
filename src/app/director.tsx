@@ -47,7 +47,15 @@ import {
     Video,
 } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, PanResponder, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import {
+    Alert,
+    Pressable,
+    ScrollView,
+    Text,
+    TextInput,
+    View,
+    type GestureResponderEvent,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { CharacterPanel, ScenePanel, SceneTree, TimelinePanel } from "../components/director/panels";
@@ -74,6 +82,7 @@ import {
 } from "../components/director/types";
 import { listCanvasProjects, saveCanvasProject, storageUrl } from "../lib/api";
 import { loadGlbMesh, type GlbMesh } from "../lib/glb";
+import { cropRatioFile } from "../lib/image-ops";
 import { MANNEQUIN_GLB_B64 } from "../lib/mannequin-b64";
 import { controlsKey, POSES, poseNormals, poseVertices, skeletonFromBase64, type Skeleton } from "../lib/skeleton";
 import { useHaptics } from "../lib/haptics";
@@ -876,8 +885,6 @@ const FRAG = `precision mediump float; uniform vec3 u_color; uniform float u_alp
 void main(){ gl_FragColor = vec4(u_color * v_shade, u_alpha); }`;
 
 const STORE_KEY = "infinite-canvas-director-v1";
-
-
 export default function DirectorScreen() {
     const styles = useStyles();
     const c = useColors();
@@ -886,43 +893,62 @@ export default function DirectorScreen() {
     const serverUrl = useAppStore((s) => s.serverUrl);
     const token = useAppStore((s) => s.token);
     const params = useLocalSearchParams<{ id?: string; node?: string }>();
+    const storeKey = params.id && params.node ? `${STORE_KEY}:${params.id}:${params.node}` : STORE_KEY;
 
-    const [objects, setObjects] = useState<DObject[]>(() => [makeCharacter(0), makeCharacter(1), makeCharacter(2), makeCamera(0)]);
+    const [objects, setObjects] = useState<DObject[]>(() => [makeCharacter(0), makeCamera(0)]);
     const [scene, setScene] = useState<SceneSettings>(() => defaultScene(!dark));
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [time, setTime] = useState(0);
+    const [durationSec, setDurationSec] = useState<number>(DURATION);
     const [playing, setPlaying] = useState(false);
     const [loop, setLoop] = useState(true);
     const loopRef2 = useRef(true);
-    loopRef2.current = loop;
+    const [autoFrame, setAutoFrame] = useState(false);
+    const autoFrameRef = useRef(false);
     const [mode, setMode] = useState<"director" | "camera">("director");
-    const [activeCam, setActiveCam] = useState<string | null>(() => "cam_default");
-    const [panel, setPanel] = useState<"none" | "scene" | "props" | "tree">("none");
+    const [activeCam, setActiveCam] = useState<string | null>(() => objects.find((o) => o.kind === "camera")?.id ?? null);
     const [leftOpen, setLeftOpen] = useState(true);
+    const [viewSize, setViewSize] = useState({ w: 1, h: 1 });
     const [leftW, setLeftW] = useState<number | null>(null);
-    const leftLive = useRef({ w: 0 });
-    const leftDrag = useRef(
-        PanResponder.create({
-            onStartShouldSetPanResponder: () => true,
-            onMoveShouldSetPanResponder: () => true,
-            onPanResponderGrant: () => {
-                leftLive.current.w = leftW ?? Math.min(268, Math.round(viewSize.current.w * 0.72));
-            },
-            onPanResponderMove: (_, g) => {
-                const next = Math.max(0, Math.min(viewSize.current.w * 0.9, leftLive.current.w + g.dx));
-                setLeftW(next);
-            },
-            onPanResponderRelease: (_, g) => {
-                const final = leftLive.current.w + g.dx;
-                if (final < 120) {
-                    setLeftOpen(false);
-                    setLeftW(null);
-                } else {
-                    setLeftW(Math.min(viewSize.current.w * 0.9, final));
-                }
-            },
+    const leftStart = useRef({ pageX: 0, base: 0 });
+    const leftGrant = useCallback(
+        (e: GestureResponderEvent) => {
+            leftStart.current = {
+                pageX: e.nativeEvent.pageX,
+                base: leftW ?? Math.min(268, Math.round(viewSize.w * 0.72)),
+            };
+        },
+        [leftW, viewSize.w],
+    );
+    const leftMove = useCallback(
+        (e: GestureResponderEvent) => {
+            const dx = e.nativeEvent.pageX - leftStart.current.pageX;
+            setLeftW(Math.max(0, Math.min(viewSize.w * 0.9, leftStart.current.base + dx)));
+        },
+        [viewSize.w],
+    );
+    const leftRelease = useCallback(
+        (e: GestureResponderEvent) => {
+            const dx = e.nativeEvent.pageX - leftStart.current.pageX;
+            const final = leftStart.current.base + dx;
+            if (final < 120) {
+                setLeftOpen(false);
+                setLeftW(null);
+            } else {
+                setLeftW(Math.min(viewSize.w * 0.9, final));
+            }
+        },
+        [viewSize.w],
+    );
+    const leftDrag = useMemo(
+        () => ({
+            onStartShouldSetResponder: () => true,
+            onResponderGrant: leftGrant,
+            onResponderMove: leftMove,
+            onResponderRelease: leftRelease,
         }),
-    ).current;
+        [leftGrant, leftMove, leftRelease],
+    );
     const [rightOpen, setRightOpen] = useState(false);
     const [query, setQuery] = useState("");
     const [captures, setCaptures] = useState<{ uri: string; cameraId: string; t: number }[]>([]);
@@ -948,25 +974,28 @@ export default function DirectorScreen() {
 
     const glRef = useRef<ExpoWebGLRenderingContext | null>(null);
     const redrawRef = useRef<() => void>(() => undefined);
-    const viewSize = useRef({ w: 1, h: 1 });
     const loopRef = useRef<number | null>(null);
     const dragRef = useRef<DragState>({ mode: "orbit", lastX: 0, lastY: 0, lastDist: 0, travel: 0, grab: null, transform: null });
     const lastLabelAt = useRef(0);
-    const labelCountRef = useRef(0);
-    labelCountRef.current = labels.length;
+    const labelCountRef = useRef(labels.length);
+    const stateRef = useRef({ objects, scene, time, orbit, mode, activeCam, mesh, selectedId, panoramaPath, propMeshes, toolMode, aspect, viewSize });
 
-    const stateRef = useRef({ objects, scene, time, orbit, mode, activeCam, mesh, selectedId, panoramaPath, propMeshes, toolMode, aspect });
-    stateRef.current = { objects, scene, time, orbit, mode, activeCam, mesh, selectedId, panoramaPath, propMeshes, toolMode, aspect };
+    useEffect(() => {
+        loopRef2.current = loop;
+        autoFrameRef.current = autoFrame;
+        labelCountRef.current = labels.length;
+        stateRef.current = { objects, scene, time, orbit, mode, activeCam, mesh, selectedId, panoramaPath, propMeshes, toolMode, aspect, viewSize };
+    }, [activeCam, aspect, autoFrame, labels.length, loop, mesh, mode, objects, orbit, panoramaPath, propMeshes, scene, selectedId, time, toolMode, viewSize]);
 
     useEffect(() => {
         if (activeCam && objects.some((o) => o.id === activeCam)) return;
         const first = objects.find((o) => o.kind === "camera");
-        if (first) setActiveCam(first.id);
+        if (!first) return;
+        const timer = setTimeout(() => setActiveCam(first.id), 0);
+        return () => clearTimeout(timer);
     }, [activeCam, objects]);
 
     const selected = useMemo(() => objects.find((o) => o.id === selectedId) ?? null, [objects, selectedId]);
-    const selectedRef = useRef<DObject | null>(null);
-    selectedRef.current = selected;
 
     /* ---------------- 载入 GLB ---------------- */
     useEffect(() => {
@@ -991,10 +1020,10 @@ export default function DirectorScreen() {
     useEffect(() => {
         (async () => {
             try {
-                const raw = await AsyncStorage.getItem(STORE_KEY);
+                const raw = await AsyncStorage.getItem(storeKey);
                 if (raw) {
                     const data = JSON.parse(raw) as { objects?: DObject[]; scene?: SceneSettings };
-                    if (Array.isArray(data.objects) && data.objects.length) setObjects(data.objects);
+                    if (Array.isArray(data.objects)) setObjects(data.objects);
                     if (data.scene) setScene({ ...defaultScene(!dark), ...data.scene });
                 }
             } catch {
@@ -1003,15 +1032,15 @@ export default function DirectorScreen() {
                 loadedRef.current = true;
             }
         })();
-    }, [dark]);
+    }, [dark, storeKey]);
 
     useEffect(() => {
         if (!loadedRef.current) return;
         const id = setTimeout(() => {
-            void AsyncStorage.setItem(STORE_KEY, JSON.stringify({ objects, scene }));
+            void AsyncStorage.setItem(storeKey, JSON.stringify({ objects, scene }));
         }, 400);
         return () => clearTimeout(id);
-    }, [objects, scene]);
+    }, [objects, scene, storeKey]);
 
     /* ---------------- 与画布节点同步 ---------------- */
     const syncReady = useRef(false);
@@ -1026,7 +1055,7 @@ export default function DirectorScreen() {
                 const proj = (list ?? []).find((p) => p.id === params.id);
                 const node = proj?.nodes?.find((n) => n.id === params.node);
                 const saved = node?.metadata?.directorProject as
-                    | { objects?: DObject[]; scene?: SceneSettings }
+                    | { version?: number; objects?: DObject[]; scene?: SceneSettings }
                     | undefined;
                 const panos = ((proj?.nodes ?? []) as { id: string; type: string; title?: string; metadata?: Record<string, unknown> }[])
                     .filter((n) => n.type === "panorama")
@@ -1038,7 +1067,7 @@ export default function DirectorScreen() {
                     })
                     .filter((n) => Boolean(n.uri));
                 setPanoramas(panos);
-                if (saved?.objects?.length) setObjects(saved.objects);
+                if (Array.isArray(saved?.objects)) setObjects(saved.objects);
                 if (saved?.scene) setScene({ ...defaultScene(!dark), ...saved.scene });
             } catch {
                 /* 忽略读取失败 */
@@ -1060,7 +1089,7 @@ export default function DirectorScreen() {
                         ...proj,
                         nodes: (proj.nodes ?? []).map((n) =>
                             n.id === params.node
-                                ? { ...n, metadata: { ...n.metadata, directorProject: { objects, scene, captures: captures.length } } }
+                                ? { ...n, metadata: { ...n.metadata, directorProject: { version: 1, objects, scene, captures: captures.length } } }
                                 : n,
                         ),
                         updatedAt: new Date().toISOString(),
@@ -1080,8 +1109,7 @@ export default function DirectorScreen() {
     const selectObject = useCallback((id: string | null) => {
         setSelectedId(id);
         stateRef.current = { ...stateRef.current, selectedId: id };
-        repaint();
-    }, [repaint]);
+    }, []);
 
     useEffect(() => {
         repaint();
@@ -1100,7 +1128,7 @@ export default function DirectorScreen() {
             last = now;
             setTime((t) => {
                 const next = t + dt;
-                if (next >= DURATION) return loopRef2.current ? 0 : DURATION;
+                if (next >= durationSec) return loopRef2.current ? 0 : durationSec;
                 return next;
             });
             repaint();
@@ -1110,7 +1138,7 @@ export default function DirectorScreen() {
         return () => {
             if (loopRef.current) cancelAnimationFrame(loopRef.current);
         };
-    }, [playing, repaint]);
+    }, [durationSec, playing, repaint]);
 
     /* ---------------- GL 初始化 ---------------- */
     const onContextCreate = useCallback((gl: ExpoWebGLRenderingContext) => {
@@ -1333,8 +1361,13 @@ export default function DirectorScreen() {
                         : samplePose(o.poseKeys, snap.time, o.poseId);
                 const poseRotation = o.rotation3 ?? [0, 0, 0];
                 const poseScale = o.scale3 ?? [1, 1, 1];
-                const objectRotation: Vec3 = [poseRotation[0], ry + poseRotation[1], poseRotation[2]];
-                const objectScale: Vec3 = [sc * poseScale[0], sc * poseScale[1], sc * poseScale[2]];
+                const rx = sampleChannel(o.tracks?.rx, snap.time, poseRotation[0]);
+                const rz = sampleChannel(o.tracks?.rz, snap.time, poseRotation[2]);
+                const sx = sampleChannel(o.tracks?.sx, snap.time, poseScale[0]);
+                const sy = sampleChannel(o.tracks?.sy, snap.time, poseScale[1]);
+                const sz = sampleChannel(o.tracks?.sz, snap.time, poseScale[2]);
+                const objectRotation: Vec3 = [rx, ry + poseRotation[1], rz];
+                const objectScale: Vec3 = [sc * sx, sc * sy, sc * sz];
                 const pkey = controlsKey(poseId, o.controls, o.bodyType);
                 const lift = o.kind === "character" && sk ? floorLift(sk, poseId, o.controls, pkey, o.bodyType) : 0;
                 const model = mul(root, TRS([px, py + lift, pz], objectRotation, objectScale));
@@ -1599,7 +1632,7 @@ export default function DirectorScreen() {
                 const now = Date.now();
                 if (now - lastLabelAt.current > 140) {
                     lastLabelAt.current = now;
-                    const vs = viewSize.current;
+                    const vs = snap.viewSize;
                     const next = snap.objects
                         .filter((o) => o.visible)
                         .map((o) => {
@@ -1622,7 +1655,7 @@ export default function DirectorScreen() {
                             );
                             return { id: o.id, name: o.name, x: p.x + frame.x, y: p.y + frame.y, color: o.colorHex, ok: p.ok };
                         })
-                        .filter((x) => x.ok && x.x > -80 && x.x < viewSize.current.w + 80 && x.y > -40 && x.y < viewSize.current.h + 40)
+                        .filter((x) => x.ok && x.x > -80 && x.x < snap.viewSize.w + 80 && x.y > -40 && x.y < snap.viewSize.h + 40)
                         .map(({ id, name, x, y, color }) => ({ id, name, x, y, color }));
                     setLabels(next);
                 }
@@ -1635,17 +1668,44 @@ export default function DirectorScreen() {
         redraw();
     }, [c.accent, dark]);
 
+    /* 点选 */
+    const pick = useCallback((x: number, y: number) => {
+        const snap = stateRef.current;
+        const vs = snap.viewSize;
+        const frame = aspectViewport(vs.w, vs.h, snap.aspect);
+        const lx = x - frame.x;
+        const ly = y - frame.y;
+        const camera = directorCameraView(snap, frame.width, frame.height);
+        const viewProjection = mul(
+            perspective(camera.fov, frame.width / Math.max(1, frame.height), 0.05, 200),
+            lookAtRolled(camera.eye, camera.target, camera.roll),
+        );
+        const root = TRS(snap.scene.position, snap.scene.rotation, snap.scene.scale);
+        const best = { id: "", distance: 52 };
+        snap.objects.forEach((object) => {
+            if (!object.visible) return;
+            const key = sampleKeys(object.keys, snap.time, { t: 0, pos: object.pos, ry: object.ry, scale: object.scale, ease: "linear" });
+            const heightScale = Math.max(...(object.scale3 ?? [1, 1, 1]).map(Math.abs));
+            const center = [key.pos[0], key.pos[1] + (object.kind === "camera" ? 0.85 : 0.95 * key.scale * heightScale), key.pos[2]];
+            const point = project(mul(viewProjection, mul(root, TRS(center, [0, 0, 0], 1))), [0, 0, 0], frame.width, frame.height);
+            if (!point.ok) return;
+            const distance = Math.hypot(point.x - lx, point.y - ly);
+            if (distance < best.distance) {
+                best.id = object.id;
+                best.distance = distance;
+            }
+        });
+        if (best.id) h.select();
+        selectObject(best.id || null);
+    }, [h, selectObject]);
+
     /* ---------------- 手势 ---------------- */
-    const pan = useRef(
-        PanResponder.create({
-            onStartShouldSetPanResponder: () => true,
-            onMoveShouldSetPanResponder: () => true,
-            onPanResponderGrant: (e) => {
+    const panGrant = useCallback((e: GestureResponderEvent) => {
                 const touches = e.nativeEvent.touches;
                 const snap = stateRef.current;
                 const x = e.nativeEvent.locationX;
                 const y = e.nativeEvent.locationY;
-                const size = viewSize.current;
+                const size = snap.viewSize;
                 const transform = touches.length === 1 && snap.mode === "director"
                     ? beginTransformDrag(snap, x, y, size.w, size.h)
                     : null;
@@ -1658,8 +1718,9 @@ export default function DirectorScreen() {
                     lastDist: 0,
                     travel: 0,
                 };
-            },
-            onPanResponderMove: (e) => {
+    }, [repaint]);
+
+    const panMove = useCallback((e: GestureResponderEvent) => {
                 const touches = e.nativeEvent.touches;
                 const d = dragRef.current;
                 if (touches.length > 1) {
@@ -1749,56 +1810,66 @@ export default function DirectorScreen() {
                     pitch: Math.min(1.35, Math.max(-0.25, o.pitch + dy * 0.008)),
                 }));
                 repaint();
-            },
-            onPanResponderRelease: (e) => {
+    }, [repaint]);
+
+    const panRelease = useCallback((e: GestureResponderEvent) => {
                 const d = dragRef.current;
                 if (d.mode !== "transform" && d.travel < 8) pick(e.nativeEvent.locationX, e.nativeEvent.locationY);
                 d.grab = null;
                 d.transform = null;
                 repaint();
-            },
-            onPanResponderTerminate: () => {
+    }, [pick, repaint]);
+
+    const panTerminate = useCallback(() => {
                 dragRef.current.grab = null;
                 dragRef.current.transform = null;
                 repaint();
-            },
-        }),
-    ).current;
+    }, [repaint]);
 
-    /* 点选 */
-    const pick = useCallback((x: number, y: number) => {
-        const snap = stateRef.current;
-        const vs = viewSize.current;
-        const frame = aspectViewport(vs.w, vs.h, snap.aspect);
-        const lx = x - frame.x;
-        const ly = y - frame.y;
-        const camera = directorCameraView(snap, frame.width, frame.height);
-        const viewProjection = mul(
-            perspective(camera.fov, frame.width / Math.max(1, frame.height), 0.05, 200),
-            lookAtRolled(camera.eye, camera.target, camera.roll),
-        );
-        const root = TRS(snap.scene.position, snap.scene.rotation, snap.scene.scale);
-        const best = { id: "", distance: 52 };
-        snap.objects.forEach((object) => {
-            if (!object.visible) return;
-            const key = sampleKeys(object.keys, snap.time, { t: 0, pos: object.pos, ry: object.ry, scale: object.scale, ease: "linear" });
-            const heightScale = Math.max(...(object.scale3 ?? [1, 1, 1]).map(Math.abs));
-            const center = [key.pos[0], key.pos[1] + (object.kind === "camera" ? 0.85 : 0.95 * key.scale * heightScale), key.pos[2]];
-            const point = project(mul(viewProjection, mul(root, TRS(center, [0, 0, 0], 1))), [0, 0, 0], frame.width, frame.height);
-            if (!point.ok) return;
-            const distance = Math.hypot(point.x - lx, point.y - ly);
-            if (distance < best.distance) {
-                best.id = object.id;
-                best.distance = distance;
-            }
-        });
-        if (best.id) h.select();
-        selectObject(best.id || null);
-    }, [h, selectObject]);
+    const pan = useMemo(
+        () => ({
+            onStartShouldSetResponder: () => true,
+            onMoveShouldSetResponder: () => true,
+            onResponderGrant: panGrant,
+            onResponderMove: panMove,
+            onResponderRelease: panRelease,
+            onResponderTerminate: panTerminate,
+        }),
+        [panGrant, panMove, panRelease, panTerminate],
+    );
 
     /* ---------------- 操作 ---------------- */
     const patchObject = useCallback((id: string, patch: Partial<DObject>) => {
-        setObjects((list) => list.map((o) => (o.id === id ? { ...o, ...patch } : o)));
+        const touchesTransform =
+            patch.pos !== undefined ||
+            patch.ry !== undefined ||
+            patch.rotation3 !== undefined ||
+            patch.scale !== undefined ||
+            patch.scale3 !== undefined;
+        setObjects((list) =>
+            list.map((o) => {
+                if (o.id !== id) return o;
+                const next = { ...o, ...patch };
+                if (!autoFrameRef.current || !touchesTransform) return next;
+                const t = stateRef.current.time;
+                const hd = EASE_HANDLES.linear;
+                const tracks = { ...next.tracks };
+                const put = (ch: Channel, v: number) => {
+                    tracks[ch] = pushTrackKey(tracks[ch], { t, v, h1: hd.h1, h2: hd.h2 });
+                };
+                put("x", next.pos[0]);
+                put("y", next.pos[1]);
+                put("z", next.pos[2]);
+                put("rx", next.rotation3?.[0] ?? 0);
+                put("ry", next.ry);
+                put("rz", next.rotation3?.[2] ?? 0);
+                put("scale", next.scale);
+                put("sx", next.scale3?.[0] ?? 1);
+                put("sy", next.scale3?.[1] ?? 1);
+                put("sz", next.scale3?.[2] ?? 1);
+                return { ...next, tracks };
+            }),
+        );
         repaint();
     }, [repaint]);
 
@@ -1823,7 +1894,6 @@ export default function DirectorScreen() {
         h.warn();
         setObjects((list) => list.filter((o) => o.id !== selected.id));
         selectObject(null);
-        setPanel("none");
     }, [h, selected, selectObject]);
 
     const addKey = useCallback(() => {
@@ -1834,6 +1904,8 @@ export default function DirectorScreen() {
             list.map((o) => {
                 if (o.id !== selected.id) return o;
                 const legacy = sampleKeys(o.keys, time, { t: 0, pos: o.pos, ry: o.ry, scale: o.scale, ease: "linear" as Ease });
+                const rot3 = o.rotation3 ?? [0, 0, 0];
+                const scl3 = o.scale3 ?? [1, 1, 1];
                 const v =
                     ch === "x"
                         ? sampleChannel(o.tracks?.x, time, legacy.pos[0])
@@ -1841,11 +1913,21 @@ export default function DirectorScreen() {
                           ? sampleChannel(o.tracks?.y, time, legacy.pos[1])
                           : ch === "z"
                             ? sampleChannel(o.tracks?.z, time, legacy.pos[2])
-                            : ch === "ry"
-                              ? sampleChannel(o.tracks?.ry, time, legacy.ry)
-                              : ch === "scale"
-                                ? sampleChannel(o.tracks?.scale, time, legacy.scale)
-                                : Math.max(0, POSES.findIndex((p) => p.id === samplePose(o.poseKeys, time, o.poseId)));
+                            : ch === "rx"
+                              ? sampleChannel(o.tracks?.rx, time, rot3[0])
+                              : ch === "ry"
+                                ? sampleChannel(o.tracks?.ry, time, legacy.ry)
+                                : ch === "rz"
+                                  ? sampleChannel(o.tracks?.rz, time, rot3[2])
+                                  : ch === "scale"
+                                    ? sampleChannel(o.tracks?.scale, time, legacy.scale)
+                                    : ch === "sx"
+                                      ? sampleChannel(o.tracks?.sx, time, scl3[0])
+                                      : ch === "sy"
+                                        ? sampleChannel(o.tracks?.sy, time, scl3[1])
+                                        : ch === "sz"
+                                          ? sampleChannel(o.tracks?.sz, time, scl3[2])
+                                          : Math.max(0, POSES.findIndex((p) => p.id === samplePose(o.poseKeys, time, o.poseId)));
                 const hd = EASE_HANDLES.linear;
                 return {
                     ...o,
@@ -1917,7 +1999,18 @@ export default function DirectorScreen() {
         const gl = glRef.current;
         if (!gl) return null;
         const shot = await GLView.takeSnapshotAsync(gl, { format: "png", compress: 1 });
-        return typeof shot.uri === "string" ? shot.uri : null;
+        const uri = typeof shot.uri === "string" ? shot.uri : null;
+        if (!uri) return null;
+        const aspect = stateRef.current.aspect;
+        if (aspect === "自动") return uri;
+        const w = gl.drawingBufferWidth || 1;
+        const h = gl.drawingBufferHeight || 1;
+        const frame = aspectViewport(w, h, aspect);
+        try {
+            return await cropRatioFile(uri, frame.width / Math.max(1, frame.height));
+        } catch {
+            return uri;
+        }
     }, []);
 
     const saveShot = useCallback(async () => {
@@ -1957,56 +2050,59 @@ export default function DirectorScreen() {
     }, [repaint]);
 
     useEffect(() => {
-        void ensurePanorama(scene.panoramaUri);
+        const timer = setTimeout(() => void ensurePanorama(scene.panoramaUri), 0);
+        return () => clearTimeout(timer);
     }, [ensurePanorama, scene.panoramaUri]);
 
     const addActorOfType = useCallback((bodyType: string) => {
         setAddMenu(null);
         setGeomOpen(false);
-        setObjects((list) => {
-            const next = { ...makeCharacter(list.filter((o) => o.kind === "character").length), bodyType };
-            setSelectedId(next.id);
-            return [...list, next];
-        });
+        const next = { ...makeCharacter(objects.filter((o) => o.kind === "character").length), bodyType };
+        setObjects((list) => [...list, next]);
+        selectObject(next.id);
         h.tap();
-        repaint();
-    }, [h, repaint]);
+    }, [h, objects, selectObject]);
 
     const addCrowdGroup = useCallback(() => {
         setAddMenu(null);
         setGeomOpen(false);
-        setObjects((list) => {
-            const next = { ...makeCharacter(list.filter((o) => o.kind === "character").length), crowd: 9, crowdRadius: 2, name: "群众 3×3" };
-            setSelectedId(next.id);
-            return [...list, next];
+        const firstIndex = objects.filter((o) => o.kind === "character").length;
+        const crowdId = `crowd-${Date.now().toString(36)}`;
+        const members = Array.from({ length: 9 }, (_, index) => {
+            const row = Math.floor(index / 3) - 1;
+            const column = (index % 3) - 1;
+            const actor = makeCharacter(firstIndex + index);
+            return {
+                ...actor,
+                name: `群众 ${index + 1}`,
+                pos: [column * 1.2, 0, row * 1.2] as [number, number, number],
+                ry: 0,
+                crowd: 0,
+                crowdId,
+            };
         });
+        setObjects((list) => [...list, ...members]);
+        selectObject(members[4].id);
         h.tap();
-        repaint();
-    }, [h, repaint]);
+    }, [h, objects, selectObject]);
 
     const addPrimitive = useCallback((prim: string) => {
         setAddMenu(null);
         setGeomOpen(false);
-        setObjects((list) => {
-            const next = { ...makeProp(list.filter((o) => o.kind === "prop").length, prim, ""), primitive: prim, modelUri: undefined };
-            setSelectedId(next.id);
-            return [...list, next];
-        });
+        const next = { ...makeProp(objects.filter((o) => o.kind === "prop").length, prim, ""), primitive: prim, modelUri: undefined };
+        setObjects((list) => [...list, next]);
+        selectObject(next.id);
         h.tap();
-        repaint();
-    }, [h, repaint]);
+    }, [h, objects, selectObject]);
 
     const addLibraryModel = useCallback((uri: string) => {
         setAddMenu(null);
         const label = objects.find((o) => o.modelUri === uri)?.name ?? "本地模型";
-        setObjects((list) => {
-            const next = makeProp(list.filter((o) => o.kind === "prop").length, label, uri);
-            setSelectedId(next.id);
-            return [...list, next];
-        });
+        const next = makeProp(objects.filter((o) => o.kind === "prop").length, label, uri);
+        setObjects((list) => [...list, next]);
+        selectObject(next.id);
         h.tap();
-        repaint();
-    }, [h, objects, repaint]);
+    }, [h, objects, selectObject]);
 
     const importPanorama = useCallback(async () => {
         try {
@@ -2097,7 +2193,7 @@ export default function DirectorScreen() {
         const saved: string[] = [];
         try {
             for (let i = 0; i < frames; i++) {
-                const t = (i / frames) * DURATION;
+                const t = (i / frames) * durationSec;
                 setTime(t);
                 await new Promise((r) => setTimeout(r, 60));
                 repaint();
@@ -2109,7 +2205,7 @@ export default function DirectorScreen() {
                 }
             }
             h.success();
-            Alert.alert("序列帧完成", `${saved.length} 帧已进相册（${frames} 帧 / ${DURATION}s）。`);
+            Alert.alert("序列帧完成", `${saved.length} 帧已进相册（${frames} 帧 / ${durationSec}s）。`);
         } catch (e) {
             Alert.alert("导出中断", e instanceof Error ? e.message : "未知错误");
         } finally {
@@ -2117,7 +2213,7 @@ export default function DirectorScreen() {
             setBusy(false);
             repaint();
         }
-    }, [busy, h, repaint, snapshot, time]);
+    }, [busy, durationSec, h, repaint, snapshot, time]);
 
     const sendToCanvas = useCallback(async () => {
         if (!token) {
@@ -2198,22 +2294,37 @@ export default function DirectorScreen() {
         stateRef.current = { ...stateRef.current, toolMode: next };
         repaint();
     };
-    const pill = [
-        { key: "translate", icon: Move3d, label: "移动", active: toolMode === "移动", on: () => setTool("移动") },
-        { key: "rotate", icon: Rotate3d, label: "旋转", active: toolMode === "旋转", on: () => setTool("旋转") },
-        { key: "scale", icon: Scale3d, label: "缩放", active: toolMode === "缩放", on: () => setTool("缩放") },
-        { key: "addActor", icon: UserPlus, label: "添加角色", active: addMenu === "actor", on: () => setAddMenu((v) => (v ? null : "actor")) },
-        { key: "importPano", icon: ImagePlus, label: "导入全景图", on: () => void importPanorama() },
-        { key: "importModel", icon: Box, label: "导入本地模型", on: () => void importModel() },
-        { key: "library", icon: Boxes, label: "模型库", active: addMenu === "library", on: () => setAddMenu((v) => (v === "library" ? null : "library")) },
-        { key: "addCamera", icon: Video, label: "添加机位", on: () => addCamera() },
-        { key: "aspect", icon: Ratio, label: "选择画幅比例", active: ratioOpen, on: () => setRatioOpen((v) => !v) },
-        { key: "shotCurrent", icon: CameraIcon, label: "当前视角截图", disabled: !selectedId, on: () => void saveShot() },
-        { key: "shotFour", icon: Grid2x2, label: "四方位截图", disabled: !selectedId, on: () => void multiShot(4) },
-        { key: "shotTwelve", icon: Grid3x3, label: "十二方位截图", disabled: !selectedId, on: () => void multiShot(12) },
-        { key: "fullscreen", icon: Expand, label: "全屏", on: () => { setLeftOpen(false); setRightOpen(false); setTimelineOpen(false); } },
-        { key: "timeline", icon: ListTree, label: "时间轴", active: timelineOpen, on: () => setTimelineOpen((v) => !v) },
-    ] as { key: string; icon: typeof Play; label: string; active?: boolean; disabled?: boolean; on: () => void }[];
+    const pill = useMemo(
+        () =>
+            [
+                { key: "translate", icon: Move3d, label: "移动", active: toolMode === "移动", on: () => setTool("移动") },
+                { key: "rotate", icon: Rotate3d, label: "旋转", active: toolMode === "旋转", on: () => setTool("旋转") },
+                { key: "scale", icon: Scale3d, label: "缩放", active: toolMode === "缩放", on: () => setTool("缩放") },
+                { key: "addActor", icon: UserPlus, label: "添加角色", active: addMenu === "actor", on: () => setAddMenu((v) => (v ? null : "actor")) },
+                { key: "importPano", icon: ImagePlus, label: "导入全景图", on: () => void importPanorama() },
+                { key: "importModel", icon: Box, label: "导入本地模型", on: () => void importModel() },
+                { key: "library", icon: Boxes, label: "模型库", active: addMenu === "library", on: () => setAddMenu((v) => (v === "library" ? null : "library")) },
+                { key: "addCamera", icon: Video, label: "添加机位", on: () => addCamera() },
+                { key: "aspect", icon: Ratio, label: "选择画幅比例", active: ratioOpen, on: () => setRatioOpen((v) => !v) },
+                { key: "shotCurrent", icon: CameraIcon, label: "当前视角截图", disabled: !selectedId, on: () => void saveShot() },
+                { key: "shotFour", icon: Grid2x2, label: "四方位截图", disabled: !selectedId, on: () => void multiShot(4) },
+                { key: "shotTwelve", icon: Grid3x3, label: "十二方位截图", disabled: !selectedId, on: () => void multiShot(12) },
+                { key: "fullscreen", icon: Expand, label: "全屏", on: () => { setLeftOpen(false); setRightOpen(false); setTimelineOpen(false); } },
+                { key: "timeline", icon: ListTree, label: "时间轴", active: timelineOpen, on: () => setTimelineOpen((v) => !v) },
+            ] as { key: string; icon: typeof Play; label: string; active?: boolean; disabled?: boolean; on: () => void }[],
+        [addCamera, addMenu, importModel, importPanorama, multiShot, ratioOpen, saveShot, selectedId, setTool, timelineOpen],
+    );
+
+    const libraryItems = useMemo(
+        () =>
+            Object.keys(propMeshes).map((uri) => ({
+                uri,
+                name: objects.find((o) => o.modelUri === uri)?.name ?? "本地模型",
+                // eslint-disable-next-line react-hooks/refs -- 事件闭包在按下时才执行，编译器无法穿透 WebGL 重绘链路做静态判定
+                onPress: () => addLibraryModel(uri),
+            })),
+        [addLibraryModel, objects, propMeshes],
+    );
 
     return (
         <View style={styles.root}>
@@ -2267,10 +2378,10 @@ export default function DirectorScreen() {
                 <View
                     style={styles.stage}
                     onLayout={(e) => {
-                        viewSize.current = { w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height };
-                        repaint();
+                        const { width, height } = e.nativeEvent.layout;
+                        setViewSize((v) => (v.w === width && v.h === height ? v : { w: width, h: height }));
                     }}
-                    {...pan.panHandlers}
+                    {...pan}
                 >
                     <GLView style={{ flex: 1 }} onContextCreate={onContextCreate} />
 
@@ -2315,7 +2426,7 @@ export default function DirectorScreen() {
 
                     {playing || time > 0 ? (
                         <View pointerEvents="none" style={styles.timelineStrip}>
-                            <View style={[styles.timelineFill, { width: `${(time / DURATION) * 100}%` as `${number}%` }]} />
+                            <View style={[styles.timelineFill, { width: `${(time / durationSec) * 100}%` as `${number}%` }]} />
                         </View>
                     ) : null}
 
@@ -2330,29 +2441,37 @@ export default function DirectorScreen() {
                             channel={channel}
                             onChannel={setChannel}
                             time={time}
-                            duration={DURATION}
+                            duration={durationSec}
                             onSeek={(t) => {
                                 setTime(t);
                                 repaint();
                             }}
-                            onSelect={(id) => setSelectedId(id)}
+                            onSelect={(id) => selectObject(id)}
                             onAddKey={addKey}
                             onRemoveKey={removeKey}
                             onEase={setEase}
                             onHandles={setHandles}
                             playing={playing}
                             onTogglePlay={() => setPlaying((v) => !v)}
+                            autoFrame={autoFrame}
+                            onToggleAutoFrame={() => setAutoFrame((v) => !v)}
                             loop={loop}
                             onToggleLoop={() => setLoop((v) => !v)}
                             onExportVideo={() => void sendToCanvas()}
                             exporting={busy}
-                            durationSec={DURATION}
+                            canExport={Boolean(activeCam)}
+                            durationSec={durationSec}
+                            onDurationChange={(value) => {
+                                const next = Math.max(0.1, Math.min(300, Number.isFinite(value) ? value : durationSec));
+                                setDurationSec(next);
+                                setTime((current) => Math.min(current, next));
+                            }}
                         />
                     </View>
                 ) : null}
 
                 {leftOpen ? (
-                    <View style={[styles.leftPanel, { width: leftW !== null && leftW >= 160 ? leftW : Math.min(268, Math.round(viewSize.current.w * 0.72)) }]}>
+                    <View style={[styles.leftPanel, { width: leftW !== null && leftW >= 160 ? leftW : Math.min(268, Math.round(viewSize.w * 0.72)) }]}>
                         <View style={styles.searchBox}>
                             <Search size={14} color={c.textFaint} strokeWidth={2} />
                             <TextInput
@@ -2363,7 +2482,7 @@ export default function DirectorScreen() {
                                 style={styles.searchInput}
                             />
                         </View>
-                        <View style={styles.leftGrip} {...leftDrag.panHandlers}>
+                        <View style={styles.leftGrip} {...leftDrag}>
                             <View style={styles.leftGripBar} />
                         </View>
                         <ScrollView contentContainerStyle={{ paddingBottom: 96 }}>
@@ -2378,7 +2497,7 @@ export default function DirectorScreen() {
                                                 key={o.id}
                                                 onPress={() => {
                                                     h.select();
-                                                    setSelectedId(o.id);
+                                                    selectObject(o.id);
                                                     if (o.kind === "camera") setActiveCam(o.id);
                                                 }}
                                                 style={[styles.treeRow, selectedId === o.id ? styles.treeRowOn : null]}
@@ -2415,8 +2534,8 @@ export default function DirectorScreen() {
                 ) : null}
 
                 {rightOpen ? (
-                    <View style={[styles.rightPanel, { width: Math.min(300, Math.round(viewSize.current.w * 0.82)) }]}>
-                        {selected && selected.kind === "camera" ? (
+                    <View style={[styles.rightPanel, { width: Math.min(300, Math.round(viewSize.w * 0.82)) }]}>
+                        {selected ? (
                             <CharacterPanel
                                 obj={selected}
                                 tab={tab}
@@ -2429,7 +2548,7 @@ export default function DirectorScreen() {
                                 onCapture={() => void captureCamera()}
                                 objects={objects}
                                 onSwitch={(id) => {
-                                    setSelectedId(id);
+                                    selectObject(id);
                                     setActiveCam(id);
                                 }}
                             />
@@ -2516,13 +2635,13 @@ export default function DirectorScreen() {
                 {addMenu === "library" ? (
                     <View style={styles.addMenuWrap}>
                         <View style={styles.addMenu}>
-                            {Object.keys(propMeshes).length === 0 ? (
+                            {libraryItems.length === 0 ? (
                                 <Text style={styles.groupEmpty}>还没有导入模型，先点「导入本地模型」</Text>
                             ) : (
-                                Object.keys(propMeshes).map((uri) => (
-                                    <Pressable key={uri} style={styles.addMenuItem} onPress={() => addLibraryModel(uri)}>
+                                libraryItems.map((item) => (
+                                    <Pressable key={item.uri} style={styles.addMenuItem} onPress={item.onPress}>
                                         <Text style={styles.addMenuText} numberOfLines={1}>
-                                            {objects.find((o) => o.modelUri === uri)?.name ?? "本地模型"}
+                                            {item.name}
                                         </Text>
                                     </Pressable>
                                 ))
@@ -2533,6 +2652,7 @@ export default function DirectorScreen() {
 
                 <View style={[styles.pill, timelineOpen ? { bottom: 196 } : null]}>
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.pillRow}>
+                        {/* eslint-disable-next-line react-hooks/refs -- 底栏按钮的 onPress 都是按下才执行的闭包，编译器无法静态判定其不触碰重绘引用 */}
                         {pill.map((t) => {
                             const Icon = t.icon;
                             const tint = t.disabled ? c.textFaint : t.active ? c.accent : c.text;
