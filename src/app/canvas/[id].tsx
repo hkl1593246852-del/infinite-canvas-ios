@@ -1383,7 +1383,7 @@ export default function CanvasScreen() {
                         size: sizeValue,
                         quality: opts.quality && opts.quality !== "auto" ? opts.quality : undefined,
                         format: opts.format || undefined,
-                        n: Math.max(1, Math.min(4, opts.count)),
+                        n: Math.max(1, Math.min(10, opts.count)),
                         imageUris: incomingRefs(nodeId),
                     });
                     const uris = items
