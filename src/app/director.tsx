@@ -17,6 +17,7 @@ import {
     Box,
     Camera as CameraIcon,
     ChevronLeft,
+    Clock,
     Diamond,
     Eye,
     EyeOff,
@@ -189,8 +190,10 @@ export default function DirectorScreen() {
     const [leftOpen, setLeftOpen] = useState(true);
     const [rightOpen, setRightOpen] = useState(false);
     const [query, setQuery] = useState("");
+    const [captures, setCaptures] = useState<{ uri: string; cameraId: string; t: number }[]>([]);
+    const [timelineOpen, setTimelineOpen] = useState(false);
     const insets = useSafeAreaInsets();
-    const [tab, setTab] = useState<"props" | "pose">("pose");
+    const [tab, setTab] = useState<"props" | "pose" | "capture">("pose");
     const [labels, setLabels] = useState<{ id: string; name: string; x: number; y: number; color: string }[]>([]);
     const [mesh, setMesh] = useState<Skeleton | null>(null);
     const [busy, setBusy] = useState(false);
@@ -716,6 +719,17 @@ export default function DirectorScreen() {
         Alert.alert("已保存", "当前画面进了相册。");
     }, [h, snapshot]);
 
+    const captureCamera = useCallback(async () => {
+        const camId = activeCam ?? selected?.id ?? "";
+        const uri = await snapshot();
+        if (!uri) {
+            Alert.alert("先等场景渲染", "GL 视图还没就绪。");
+            return;
+        }
+        h.success();
+        setCaptures((prev) => [{ uri, cameraId: camId, t: time }, ...prev].slice(0, 24));
+    }, [activeCam, h, selected?.id, snapshot, time]);
+
     const exportSequence = useCallback(async () => {
         if (busy) return;
         const perm = await MediaLibrary.requestPermissionsAsync();
@@ -838,6 +852,7 @@ export default function DirectorScreen() {
         { key: "grid", icon: Grid2x2, label: "地面", on: () => { setScene((s) => ({ ...s, showGround: !s.showGround })); repaint(); } },
         { key: "label", icon: Tag, label: "标签", on: () => { setScene((s) => ({ ...s, showLabels: !s.showLabels })); repaint(); } },
         { key: "expand", icon: Maximize2, label: "复位", on: () => { setOrbit({ yaw: 0.62, pitch: 0.28, dist: 6.4, target: [0, 0.95, 0] }); repaint(); } },
+        { key: "timeline", icon: Clock, label: "时间轴", on: () => setTimelineOpen((v) => !v) },
         { key: "props", icon: SlidersHorizontal, label: "属性", on: () => setRightOpen((v) => !v) },
     ] as { key: string; icon: typeof Play; label: string; on: () => void }[];
 
@@ -915,7 +930,7 @@ export default function DirectorScreen() {
                         </View>
                     ) : null}
 
-                    <View style={styles.pill}>
+                    <View style={[styles.pill, timelineOpen ? { bottom: 196 } : null]}>
                         {pill.map((t) => {
                             const Icon = t.icon;
                             return (
@@ -934,6 +949,25 @@ export default function DirectorScreen() {
                         })}
                     </View>
                 </View>
+
+                {timelineOpen ? (
+                    <View style={styles.timelinePanel}>
+                        <TimelinePanel
+                            objects={objects}
+                            selectedId={selectedId}
+                            time={time}
+                            duration={DURATION}
+                            onSeek={(t) => {
+                                setTime(t);
+                                repaint();
+                            }}
+                            onSelect={(id) => setSelectedId(id)}
+                            onAddKey={addKey}
+                            onRemoveKey={removeKey}
+                            onEase={setEase}
+                        />
+                    </View>
+                ) : null}
 
                 {leftOpen ? (
                     <View style={[styles.leftPanel, { width: Math.min(280, Math.round(viewSize.current.w * 0.78)) }]}>
@@ -1006,6 +1040,8 @@ export default function DirectorScreen() {
                                 onClose={() => setRightOpen(false)}
                                 onDelete={removeSelected}
                                 snapStep={scene.snapToGrid ? 0.5 : 0.05}
+                                captures={captures.filter((x) => x.cameraId === selected.id).map((x) => ({ uri: x.uri }))}
+                                onCapture={() => void captureCamera()}
                             />
                         ) : (
                             <ScenePanel
@@ -1079,6 +1115,17 @@ const useStyles = makeStyles((c) => ({
         borderLeftColor: c.border,
         zIndex: 20,
         elevation: 20,
+    },
+    timelinePanel: {
+        position: "absolute",
+        left: 0,
+        right: 0,
+        bottom: 0,
+        backgroundColor: c.surface,
+        borderTopWidth: 1,
+        borderTopColor: c.border,
+        paddingBottom: 6,
+        zIndex: 10,
     },
     pill: {
         position: "absolute",

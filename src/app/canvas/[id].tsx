@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import {
     type GestureResponderEvent,
@@ -195,6 +196,20 @@ export default function CanvasScreen() {
     const [cameraNode, setCameraNode] = useState<string | null>(null);
     const [sideOpen, setSideOpen] = useState(true);
     const [sideWidth, setSideWidth] = useState(300);
+    useEffect(() => {
+        AsyncStorage.getItem("infinite-canvas:side-width")
+            .then((raw) => {
+                const n = Number(raw);
+                if (Number.isFinite(n) && n >= 220 && n <= 420) setSideWidth(n);
+            })
+            .catch(() => undefined);
+    }, []);
+    useEffect(() => {
+        const id = setTimeout(() => {
+            void AsyncStorage.setItem("infinite-canvas:side-width", String(Math.round(sideWidth))).catch(() => undefined);
+        }, 400);
+        return () => clearTimeout(id);
+    }, [sideWidth]);
     const { width: winW, height: winH } = useWindowDimensions();
     const isLandscape = winW > winH;
     const [toolbarExpanded, setToolbarExpanded] = useState(false);
@@ -1992,6 +2007,7 @@ export default function CanvasScreen() {
                 onClose={() => setAgentOpen(false)}
                 onUpload={() => void uploadAsset()}
                 onOpenAssets={() => { setAgentOpen(false); setListOpen(true); }}
+                availableRefs={nodes.filter((n) => n.type === CanvasNodeType.Image || n.type === CanvasNodeType.Panorama).map((n) => ({ id: n.id, label: n.title || "图片" }))}
                 catalog={catalog}
                 fitBaseUrl={fitBaseUrl}
                 fitKey={fitKey}

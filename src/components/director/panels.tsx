@@ -1,4 +1,5 @@
 import {
+    Camera as CameraIcon,
     ChevronDown,
     ChevronRight,
     Eye,
@@ -11,7 +12,7 @@ import {
     X,
 } from "lucide-react-native";
 import { useState } from "react";
-import { Pressable, ScrollView, Switch, Text, View } from "react-native";
+import { Image, Pressable, ScrollView, Switch, Text, View } from "react-native";
 
 import { POSE_GROUPS, POSES, type Controls } from "../../lib/skeleton";
 import { font, gap, makeStyles, radius, useColors } from "../../lib/theme";
@@ -185,14 +186,18 @@ export function CharacterPanel({
     onClose,
     onDelete,
     snapStep = 0.05,
+    captures,
+    onCapture,
 }: {
     obj: DObject;
-    tab: "props" | "pose";
-    onTab: (t: "props" | "pose") => void;
+    tab: "props" | "pose" | "capture";
+    onTab: (t: "props" | "pose" | "capture") => void;
     onPatch: (patch: Partial<DObject>) => void;
     onClose: () => void;
     onDelete: () => void;
     snapStep?: number;
+    captures?: { uri: string }[];
+    onCapture?: () => void;
 }) {
     const styles = useStyles();
     const c = useColors();
@@ -203,16 +208,32 @@ export function CharacterPanel({
     return (
         <PanelShell title={obj.kind === "camera" ? "机位" : "角色"} onClose={onClose}>
             <View style={styles.tabs}>
-                {(["props", "pose"] as const).map((t) => (
+                {(obj.kind === "camera" && onCapture ? (["props", "pose", "capture"] as const) : (["props", "pose"] as const)).map((t) => (
                     <Pressable key={t} onPress={() => onTab(t)} style={[styles.tab, tab === t ? styles.tabOn : null]}>
                         <Text style={[styles.tabText, tab === t ? { color: c.accentText } : null]}>
-                            {t === "props" ? "属性" : "姿势"}
+                            {t === "props" ? "属性" : t === "pose" ? "姿势" : "摄像机截图"}
                         </Text>
                     </Pressable>
                 ))}
             </View>
 
-            {tab === "props" ? (
+            {tab === "capture" ? (
+                <Group title="相机截图">
+                    <Pressable style={styles.captureBtn} onPress={onCapture}>
+                        <CameraIcon size={15} color={c.text} strokeWidth={2} />
+                        <Text style={styles.captureBtnText}>当前机位截图</Text>
+                    </Pressable>
+                    {captures && captures.length ? (
+                        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.captureRow}>
+                            {captures.map((cap, i) => (
+                                <Image key={String(i)} source={{ uri: cap.uri }} style={styles.captureThumb} />
+                            ))}
+                        </ScrollView>
+                    ) : (
+                        <Text style={styles.hint}>当前还没有机位截图，可先从当前机位生成一张预览。</Text>
+                    )}
+                </Group>
+            ) : tab === "props" ? (
                 <>
                     <Group title="变换">
                         <Step label="X" value={obj.pos[0]} min={-20} max={20} step={snapStep} onChange={(v) => onPatch({ pos: [v, obj.pos[1], obj.pos[2]] })} />
@@ -509,6 +530,20 @@ const useStyles = makeStyles((c) => ({
     swatchRow: { flexDirection: "row", gap: gap.sm, paddingVertical: 4, flexWrap: "wrap" },
     swatch: { width: 32, height: 32, borderRadius: radius.sm, borderWidth: 1, borderColor: c.border },
     swatchOn: { borderWidth: 2, borderColor: c.accent },
+    captureBtn: {
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 6,
+        paddingVertical: 11,
+        borderRadius: radius.md,
+        backgroundColor: c.surface,
+        borderWidth: 1,
+        borderColor: c.border,
+    },
+    captureBtnText: { color: c.text, fontSize: font.sm, fontWeight: "500" },
+    captureRow: { flexDirection: "row", gap: gap.sm, paddingVertical: 6 },
+    captureThumb: { width: 132, height: 82, borderRadius: radius.sm, backgroundColor: c.surfaceAlt },
     tabs: { flexDirection: "row", backgroundColor: c.surfaceAlt, borderRadius: radius.sm, padding: 3, gap: 3 },
     tab: { flex: 1, paddingVertical: 7, borderRadius: radius.sm - 2, alignItems: "center" },
     tabOn: { backgroundColor: c.accent },

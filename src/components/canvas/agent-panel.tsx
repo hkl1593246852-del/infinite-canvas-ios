@@ -11,6 +11,7 @@ import {
     Sparkles,
     Trash2,
     Type,
+    X,
     Square,
     Video as VideoIcon,
     Wand2,
@@ -24,7 +25,7 @@ import { useHaptics } from "../../lib/haptics";
 import { font, gap, makeStyles, radius, useColors } from "../../lib/theme";
 
 type NodeCard = { kind: "image" | "text"; title: string };
-type Msg = { id: string; role: "user" | "assistant"; text: string; busy?: boolean; cards?: NodeCard[] };
+type Msg = { id: string; role: "user" | "assistant"; text: string; busy?: boolean; cards?: NodeCard[]; refs?: { id: string; label: string }[]; skills?: string[] };
 type ChatSession = { id: string; title: string; updatedAt: string; msgs: Msg[] };
 
 const CHAT_KEY = "infinite-canvas-agent-chats-v1";
@@ -90,6 +91,7 @@ export function CanvasAgentPanel({
     onApply,
     onUpload,
     onOpenAssets,
+    availableRefs = [],
 }: {
     visible: boolean;
     onClose: () => void;
@@ -99,6 +101,7 @@ export function CanvasAgentPanel({
     onApply: (tool: AgentTool) => Promise<void>;
     onUpload?: () => void;
     onOpenAssets?: () => void;
+    availableRefs?: { id: string; label: string }[];
 }) {
     const styles = useStyles();
     const c = useColors();
@@ -107,6 +110,20 @@ export function CanvasAgentPanel({
     const win = useWindowDimensions();
     const maxW = Math.round(win.width * 0.96);
     const [panelW, setPanelW] = useState(Math.min(420, Math.round(win.width * 0.94)));
+    useEffect(() => {
+        AsyncStorage.getItem("infinite-canvas:agent-width")
+            .then((raw) => {
+                const n = Number(raw);
+                if (Number.isFinite(n) && n >= 280) setPanelW(Math.min(n, maxW));
+            })
+            .catch(() => undefined);
+    }, [maxW]);
+    useEffect(() => {
+        const id = setTimeout(() => {
+            void AsyncStorage.setItem("infinite-canvas:agent-width", String(Math.round(panelW))).catch(() => undefined);
+        }, 400);
+        return () => clearTimeout(id);
+    }, [panelW]);
     const liveW = useRef({ w: panelW });
     liveW.current = { w: panelW };
     const resizeDrag = useRef(
@@ -121,6 +138,9 @@ export function CanvasAgentPanel({
     const [kbHeight, setKbHeight] = useState(0);
     const [picker, setPicker] = useState<null | "image" | "video" | "model">(null);
     const [sessions, setSessions] = useState<ChatSession[]>([]);
+    const [refs, setRefs] = useState<{ id: string; label: string }[]>([]);
+    const [skills, setSkills] = useState<string[]>([]);
+    const [refPicker, setRefPicker] = useState(false);
     const [historyOpen, setHistoryOpen] = useState(false);
     const sessionId = useRef(uid());
 
@@ -180,10 +200,11 @@ export function CanvasAgentPanel({
             Alert.alert("还没填令牌", "设置里填上 GouGouAPI 令牌。");
             return;
         }
-        const user: Msg = { id: uid(), role: "user", text };
+        const user: Msg = { id: uid(), role: "user", text, refs: [...refs], skills: [...skills] };
         const pending: Msg = { id: uid(), role: "assistant", text: "", busy: true };
         setMsgs((m) => [...m, user, pending]);
         setInput("");
+        setRefs([]);
         setBusy(true);
 
         const hint = `\n当前画布偏好：图片尺寸 ${imageSize}，视频比例 ${videoSize}。`;
@@ -276,6 +297,24 @@ export function CanvasAgentPanel({
                                 </View>
                             ) : (
                                 <View style={{ gap: 6 }}>
+                                    {m.refs?.length || m.skills?.length ? (
+                                        <View style={styles.msgChips}>
+                                            {(m.refs ?? []).map((r) => (
+                                                <View key={r.id} style={styles.msgChip}>
+                                                    <ImageIcon size={11} color={c.textDim} strokeWidth={2} />
+                                                    <Text style={styles.msgChipText} numberOfLines={1}>
+                                                        {r.label}
+                                                    </Text>
+                                                </View>
+                                            ))}
+                                            {(m.skills ?? []).map((sk) => (
+                                                <View key={sk} style={[styles.msgChip, { borderColor: c.accent }]}>
+                                                    <Sparkles size={11} color={c.accent} strokeWidth={2} />
+                                                    <Text style={[styles.msgChipText, { color: c.accent }]}>{sk}</Text>
+                                                </View>
+                                            ))}
+                                        </View>
+                                    ) : null}
                                     <Text style={styles.bubbleText} selectable>
                                         {m.text}
                                     </Text>
@@ -301,6 +340,26 @@ export function CanvasAgentPanel({
             {/* 输入器：网页端 px-2 pb-2 卡片 */}
             <View style={styles.composerOuter}>
                 <View style={styles.composerCard}>
+                    {refs.length || skills.length ? (
+                        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.composerChips}>
+                            {refs.map((r) => (
+                                <Pressable key={r.id} style={styles.composerChip} onPress={() => setRefs((prev) => prev.filter((x) => x.id !== r.id))}>
+                                    <ImageIcon size={12} color={c.textDim} strokeWidth={2} />
+                                    <Text style={styles.composerChipText} numberOfLines={1}>
+                                        {r.label}
+                                    </Text>
+                                    <X size={11} color={c.textFaint} strokeWidth={2.4} />
+                                </Pressable>
+                            ))}
+                            {skills.map((sk) => (
+                                <Pressable key={sk} style={[styles.composerChip, { borderColor: c.accent }]} onPress={() => setSkills((prev) => prev.filter((x) => x !== sk))}>
+                                    <Sparkles size={12} color={c.accent} strokeWidth={2} />
+                                    <Text style={[styles.composerChipText, { color: c.accent }]}>{sk}</Text>
+                                    <X size={11} color={c.textFaint} strokeWidth={2.4} />
+                                </Pressable>
+                            ))}
+                        </ScrollView>
+                    ) : null}
                     <TextInput
                         value={input}
                         onChangeText={setInput}
@@ -314,13 +373,7 @@ export function CanvasAgentPanel({
                             <Pressable
                                 style={styles.iconBtn}
                                 hitSlop={6}
-                                onPress={() =>
-                                    Alert.alert("添加素材", undefined, [
-                                        { text: "上传文件", onPress: onUpload },
-                                        { text: "我的素材", onPress: onOpenAssets },
-                                        { text: "取消", style: "cancel" },
-                                    ])
-                                }
+                                onPress={() => setRefPicker(true)}
                             >
                                 <Menu size={16} color={c.text} strokeWidth={2} />
                             </Pressable>
@@ -329,7 +382,13 @@ export function CanvasAgentPanel({
                                 hitSlop={6}
                                 onPress={() =>
                                     Alert.alert("快捷提示", undefined, [
-                                        ...PRESETS.map((p) => ({ text: p.label, onPress: () => setInput(p.text) })),
+                                        ...PRESETS.map((p) => ({
+                                            text: p.label,
+                                            onPress: () => {
+                                                setInput(p.text);
+                                                setSkills((prev) => (prev.includes(p.label) ? prev : [...prev, p.label]));
+                                            },
+                                        })),
                                         { text: "取消", style: "cancel" as const },
                                     ])
                                 }
@@ -364,6 +423,50 @@ export function CanvasAgentPanel({
                     </View>
                 </View>
             </View>
+            <Modal visible={refPicker} transparent animationType="fade" onRequestClose={() => setRefPicker(false)}>
+                <Pressable style={styles.sheetBackdrop} onPress={() => setRefPicker(false)}>
+                    <View style={styles.sheet}>
+                        <Text style={styles.sheetTitle}>引用画布节点</Text>
+                        <ScrollView style={{ maxHeight: 380 }}>
+                            <Pressable
+                                style={styles.sheetRow}
+                                onPress={() => {
+                                    setRefPicker(false);
+                                    onUpload?.();
+                                }}
+                            >
+                                <Text style={styles.sheetRowText}>上传文件</Text>
+                            </Pressable>
+                            <Pressable
+                                style={styles.sheetRow}
+                                onPress={() => {
+                                    setRefPicker(false);
+                                    onOpenAssets?.();
+                                }}
+                            >
+                                <Text style={styles.sheetRowText}>我的素材</Text>
+                            </Pressable>
+                            {availableRefs.map((r) => (
+                                <Pressable
+                                    key={r.id}
+                                    style={styles.sheetRow}
+                                    onPress={() => {
+                                        setRefs((prev) => (prev.some((x) => x.id === r.id) ? prev : [...prev, r]));
+                                        setRefPicker(false);
+                                    }}
+                                >
+                                    <Text style={styles.sheetRowText} numberOfLines={1}>
+                                        {r.label}
+                                    </Text>
+                                    {refs.some((x) => x.id === r.id) ? <View style={styles.sheetDot} /> : null}
+                                </Pressable>
+                            ))}
+                            {availableRefs.length === 0 ? <Text style={styles.sheetRowText}>画布上还没有图片节点</Text> : null}
+                        </ScrollView>
+                    </View>
+                </Pressable>
+            </Modal>
+
             <Modal visible={historyOpen} transparent animationType="fade" onRequestClose={() => setHistoryOpen(false)}>
                 <Pressable style={styles.sheetBackdrop} onPress={() => setHistoryOpen(false)}>
                     <View style={styles.sheet}>
@@ -517,6 +620,33 @@ const useStyles = makeStyles((c) => ({
     sheetRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 12 },
     sheetRowText: { color: c.text, fontSize: font.md },
     sheetDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: c.accent },
+    composerChips: { flexDirection: "row", gap: 6, paddingBottom: 8 },
+    composerChip: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 4,
+        maxWidth: 180,
+        paddingHorizontal: 8,
+        paddingVertical: 5,
+        borderRadius: radius.pill,
+        borderWidth: 1,
+        borderColor: c.border,
+        backgroundColor: c.surfaceAlt,
+    },
+    composerChipText: { color: c.text, fontSize: 11 },
+    msgChips: { flexDirection: "row", flexWrap: "wrap", gap: 4, marginBottom: 2 },
+    msgChip: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 3,
+        maxWidth: 170,
+        paddingHorizontal: 7,
+        paddingVertical: 3,
+        borderRadius: radius.pill,
+        borderWidth: 1,
+        borderColor: c.border,
+    },
+    msgChipText: { color: c.textDim, fontSize: 10 },
     nodeCard: {
         flexDirection: "row",
         alignItems: "center",
