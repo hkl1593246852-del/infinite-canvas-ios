@@ -674,6 +674,8 @@ export type Skeleton = {
     ibm: Float32Array;
     /** 绑定姿势顶点（原始单位） */
     bindPos: Float32Array;
+    /** 绑定姿势法线（顶点法线），没有就 null */
+    bindNormals: Float32Array | null;
     indices: Uint32Array;
     joints0: Uint16Array;
     weights0: Float32Array;
@@ -740,6 +742,8 @@ export function parseGlb(bytes: Uint8Array): Skeleton {
 
     const prim = gltf.meshes[0].primitives[0];
     const bindPos = readAccessor(dv, gltf, binStart, prim.attributes.POSITION) as Float32Array;
+    const bindNormals =
+        prim.attributes.NORMAL !== undefined ? (readAccessor(dv, gltf, binStart, prim.attributes.NORMAL) as Float32Array) : null;
     const indices = readAccessor(dv, gltf, binStart, prim.indices ?? 0) as Uint32Array;
     const joints0 = readAccessor(dv, gltf, binStart, prim.attributes.JOINTS_0) as Uint16Array;
     const weights0 = readAccessor(dv, gltf, binStart, prim.attributes.WEIGHTS_0) as Float32Array;
@@ -827,6 +831,7 @@ export function parseGlb(bytes: Uint8Array): Skeleton {
         joints,
         ibm,
         bindPos,
+        bindNormals,
         indices,
         joints0,
         weights0,
@@ -890,6 +895,7 @@ function skinVertices(
 
 /* ---------------- 蒙皮执行 + 缓存 ---------------- */
 const poseCache = new Map<string, Float32Array>();
+const normalCache = new Map<string, Float32Array>();
 
 export function controlsKey(poseId: string, overrides: Controls, bodyType = "mannequin"): string {
     const keys = Object.keys(overrides).sort();
@@ -973,6 +979,35 @@ export function poseVertices(sk: Skeleton, poseId: string, overrides: Controls =
 
     const out = skinVertices(sk.bindPos, sk.joints0, sk.weights0, jointMat, sk.vertexCount);
     poseCache.set(key, out);
+
+    // 顶点法线蒙皮（只取旋转部分，最后归一化）
+    if (sk.bindNormals) {
+        const n0 = sk.bindNormals;
+        const outNormals = new Float32Array(sk.vertexCount * 3);
+        for (let v = 0; v < sk.vertexCount; v++) {
+            const nx = n0[v * 3];
+            const ny = n0[v * 3 + 1];
+            const nz = n0[v * 3 + 2];
+            let ox = 0;
+            let oy = 0;
+            let oz = 0;
+            for (let k = 0; k < 4; k++) {
+                const w = sk.weights0[v * 4 + k];
+                if (w <= 0) continue;
+                const m = sk.joints0[v * 4 + k] * 16;
+                ox += w * (jointMat[m] * nx + jointMat[m + 4] * ny + jointMat[m + 8] * nz);
+                oy += w * (jointMat[m + 1] * nx + jointMat[m + 5] * ny + jointMat[m + 9] * nz);
+                oz += w * (jointMat[m + 2] * nx + jointMat[m + 6] * ny + jointMat[m + 10] * nz);
+            }
+            const len = Math.hypot(ox, oy, oz) || 1;
+            outNormals[v * 3] = ox / len;
+            outNormals[v * 3 + 1] = oy / len;
+            outNormals[v * 3 + 2] = oz / len;
+        }
+        normalCache.set(key, outNormals);
+    } else {
+        normalCache.delete(key);
+    }
     return out;
 }
 
@@ -1006,4 +1041,14 @@ function quatFromMatrix(m: ArrayLike<number>): number[] {
 
 export function clearPoseCache() {
     poseCache.clear();
+}
+
+/** 取某个姿势的法线（需要先调用 poseVertices 生成缓存） */
+export function poseNormals(key: string): Float32Array | null {
+    return normalCache.get(key) ?? null;
+}
+
+/** 取某个姿势的顶点缓存键（外部复用） */
+export function lastPoseKey(poseId: string, overrides: Controls, bodyType = "mannequin"): string {
+    return controlsKey(poseId, overrides, bodyType);
 }

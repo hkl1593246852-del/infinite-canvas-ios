@@ -6,9 +6,11 @@ import * as MediaLibrary from "expo-media-library";
 import { router, useLocalSearchParams } from "expo-router";
 import {
     Aperture,
+    Scaling,
     Square,
     Image as ImageIcon,
     LayoutList,
+    List,
     Lock,
     Maximize,
     Move,
@@ -32,8 +34,10 @@ import {
     Layers,
     Pause,
     PersonStanding,
+    Package,
     Play,
     RotateCcw,
+    RotateCw,
     Save,
     SlidersHorizontal,
     Tag,
@@ -69,7 +73,7 @@ import {
 import { listCanvasProjects, saveCanvasProject, storageUrl } from "../lib/api";
 import { loadGlbMesh, type GlbMesh } from "../lib/glb";
 import { MANNEQUIN_GLB_B64 } from "../lib/mannequin-b64";
-import { controlsKey, POSES, poseVertices, skeletonFromBase64, type Skeleton } from "../lib/skeleton";
+import { controlsKey, POSES, poseNormals, poseVertices, skeletonFromBase64, type Skeleton } from "../lib/skeleton";
 import { useHaptics } from "../lib/haptics";
 import { useAppStore } from "../lib/store";
 import { font, gap, makeStyles, radius, useColors, useIsDark } from "../lib/theme";
@@ -241,7 +245,13 @@ function primitiveVerts(kind: string): number[] | null {
     return null;
 }
 
-const VERT = "attribute vec3 a_pos; uniform mat4 u_mvp; void main(){ gl_Position = u_mvp * vec4(a_pos,1.0); }";
+const VERT = `attribute vec3 a_pos; attribute vec3 a_normal; uniform mat4 u_mvp; uniform mat2 u_rot; uniform vec3 u_light; uniform float u_flat; varying float v_shade;
+void main(){
+  vec3 n = normalize(vec3(u_rot * a_normal.xz, a_normal.y));
+  float d = max(0.0, dot(n, normalize(u_light)));
+  v_shade = mix(1.0, 0.32 + 0.78 * d, u_flat);
+  gl_Position = u_mvp * vec4(a_pos, 1.0);
+}`;
 const SKY_VERT = `attribute vec3 a_pos; attribute vec2 a_uv; uniform mat4 u_mvp; varying vec2 v_uv; void main(){ v_uv = a_uv; gl_Position = u_mvp * vec4(a_pos,1.0); }`;
 const SKY_FRAG = `precision mediump float; varying vec2 v_uv; uniform sampler2D u_tex; void main(){ gl_FragColor = texture2D(u_tex, v_uv); }`;
 
@@ -270,7 +280,8 @@ function makeSkySphere(seg: number, rings: number, radius: number) {
     return { positions: new Float32Array(pos), uvs: new Float32Array(uv), indices: new Uint16Array(idx) };
 }
 
-const FRAG = "precision mediump float; uniform vec3 u_color; void main(){ gl_FragColor = vec4(u_color,1.0); }";
+const FRAG = `precision mediump float; uniform vec3 u_color; varying float v_shade;
+void main(){ gl_FragColor = vec4(u_color * v_shade, 1.0); }`;
 
 const STORE_KEY = "infinite-canvas-director-v1";
 
@@ -553,6 +564,11 @@ export default function DirectorScreen() {
         const aPos = gl.getAttribLocation(program, "a_pos");
         const uMvp = gl.getUniformLocation(program, "u_mvp");
         const uColor = gl.getUniformLocation(program, "u_color");
+        const aNormal = gl.getAttribLocation(program, "a_normal");
+        const uRot = gl.getUniformLocation(program, "u_rot");
+        const uLight = gl.getUniformLocation(program, "u_light");
+        const uFlat = gl.getUniformLocation(program, "u_flat");
+        gl.uniform3f(uLight, 0.45, 0.82, 0.36);
 
         const lifts = new Map<string, number>();
         const floorLift = (sk: Skeleton, poseId: string, controls: Record<string, number>, key: string, bodyType = "mannequin") => {
@@ -570,6 +586,7 @@ export default function DirectorScreen() {
         const idxBuf = gl.createBuffer()!;
         const posBufs = new Map<string, WebGLBuffer>();
         const propIdx = new Map<string, WebGLBuffer>();
+        const normalBufs = new Map<string, WebGLBuffer>();
         const uploaded = new Set<string>();
 
         const drawArray = (verts: number[], color: [number, number, number], mvp: M4, kind: number) => {
@@ -773,6 +790,23 @@ export default function DirectorScreen() {
                 gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0);
                 gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf);
                 gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, sk.indices, gl.STATIC_DRAW);
+                // 法线 + 光照
+                const nrm = poseNormals(pkey);
+                if (nrm && aNormal >= 0) {
+                    let nb = normalBufs.get(pkey);
+                    if (!nb) {
+                        nb = gl.createBuffer()!;
+                        normalBufs.set(pkey, nb);
+                        gl.bindBuffer(gl.ARRAY_BUFFER, nb);
+                        gl.bufferData(gl.ARRAY_BUFFER, nrm, gl.STATIC_DRAW);
+                    }
+                    gl.bindBuffer(gl.ARRAY_BUFFER, nb);
+                    gl.enableVertexAttribArray(aNormal);
+                    gl.vertexAttribPointer(aNormal, 3, gl.FLOAT, false, 0, 0);
+                    gl.uniform1f(uFlat, 1);
+                    const ryR = (ry * Math.PI) / 180;
+                    gl.uniformMatrix2fv(uRot, false, new Float32Array([Math.cos(ryR), Math.sin(ryR), -Math.sin(ryR), Math.cos(ryR)]));
+                }
                 const rgb = charColorOf(o.colorHex);
                 const drawCopy = (m: M4, dim = 1) => {
                     gl.uniformMatrix4fv(uMvp, false, mul(vp, m));
@@ -780,13 +814,20 @@ export default function DirectorScreen() {
                     gl.drawElements(gl.TRIANGLES, sk.indices.length, gl.UNSIGNED_INT, 0);
                 };
                 drawCopy(model);
+                if (aNormal >= 0) gl.uniform1f(uFlat, 0);
                 // 群众阵列：绕角色一圈复制
                 if (o.crowd > 0) {
                     for (let c = 0; c < o.crowd; c++) {
                         const ang = (c / o.crowd) * Math.PI * 2;
                         const cx = px + Math.cos(ang) * o.crowdRadius;
                         const cz = pz + Math.sin(ang) * o.crowdRadius;
+                        if (aNormal >= 0) {
+                            gl.uniform1f(uFlat, 1);
+                            const ra = ((ry + (ang * 180) / Math.PI) * Math.PI) / 180;
+                            gl.uniformMatrix2fv(uRot, false, new Float32Array([Math.cos(ra), Math.sin(ra), -Math.sin(ra), Math.cos(ra)]));
+                        }
                         drawCopy(mul(root, TRS([cx, py + lift, cz], [0, ry + (ang * 180) / Math.PI, 0], sc * 0.92)), 0.82);
+                        if (aNormal >= 0) gl.uniform1f(uFlat, 0);
                     }
                 }
             });
@@ -1421,20 +1462,20 @@ export default function DirectorScreen() {
     const activeCamObj = objects.find((o) => o.id === activeCam && o.kind === "camera") ?? null;
 
     const pill = [
-        { key: "translate", icon: Move, label: "移动", on: () => { setToolMode("移动"); stateRef.current = { ...stateRef.current, toolMode: "移动" }; repaint(); } },
-        { key: "rotate", icon: RotateCcw, label: "旋转", on: () => { setToolMode("旋转"); stateRef.current = { ...stateRef.current, toolMode: "旋转" }; repaint(); } },
-        { key: "scale", icon: Maximize2, label: "缩放", on: () => { setToolMode("缩放"); stateRef.current = { ...stateRef.current, toolMode: "缩放" }; repaint(); } },
+        { key: "translate", icon: MousePointer2, label: "移动", on: () => { setToolMode("移动"); stateRef.current = { ...stateRef.current, toolMode: "移动" }; repaint(); } },
+        { key: "rotate", icon: RotateCw, label: "旋转", on: () => { setToolMode("旋转"); stateRef.current = { ...stateRef.current, toolMode: "旋转" }; repaint(); } },
+        { key: "scale", icon: Scaling, label: "缩放", on: () => { setToolMode("缩放"); stateRef.current = { ...stateRef.current, toolMode: "缩放" }; repaint(); } },
         { key: "addActor", icon: UserPlus, label: "添加角色", on: () => setAddMenu((v) => (v ? null : "actor")) },
         { key: "importPano", icon: ImageIcon, label: "导入全景图", on: () => void importPanorama() },
         { key: "importModel", icon: Box, label: "导入本地模型", on: () => void importModel() },
-        { key: "library", icon: Layers, label: "模型库", on: () => Alert.alert("模型库", "手机端暂未内置模型库，用「导入本地模型」加载 .glb。") },
+        { key: "library", icon: Package, label: "模型库", on: () => Alert.alert("模型库", "手机端暂未内置模型库，用「导入本地模型」加载 .glb。") },
         { key: "addCamera", icon: CameraIcon, label: "添加机位", on: () => addCamera() },
         { key: "aspect", icon: Square, label: "选择画幅比例", on: () => { setAspect((a) => { const next = a === "16:9" ? "9:16" : a === "9:16" ? "1:1" : a === "1:1" ? "4:3" : "16:9"; stateRef.current = { ...stateRef.current, aspect: next }; repaint(); return next; }); } },
         { key: "shotCurrent", icon: Aperture, label: "当前视角截图", on: () => void saveShot() },
         { key: "shotFour", icon: Grid2x2, label: "四方位截图", on: () => void multiShot(4) },
         { key: "shotTwelve", icon: Grid3x3, label: "十二方位截图", on: () => void multiShot(12) },
         { key: "fullscreen", icon: Maximize, label: "全屏", on: () => { setLeftOpen(false); setRightOpen(false); setTimelineOpen(false); } },
-        { key: "timeline", icon: Clock, label: "时间轴", on: () => setTimelineOpen((v) => !v) },
+        { key: "timeline", icon: List, label: "时间轴", on: () => setTimelineOpen((v) => !v) },
         { key: "tree", icon: LayoutList, label: "场景", on: () => { setLeftW(null); setLeftOpen((v) => !v); setRightOpen(false); } },
         { key: "props", icon: SlidersHorizontal, label: "属性", on: () => { setLeftW(null); setRightOpen((v) => !v); setLeftOpen(false); } },
     ] as { key: string; icon: typeof Play; label: string; on: () => void }[];
