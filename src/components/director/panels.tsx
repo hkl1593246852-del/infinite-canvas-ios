@@ -15,6 +15,7 @@ import { useState } from "react";
 import { Image, Pressable, ScrollView, Switch, Text, TextInput, View } from "react-native";
 
 import { POSE_GROUPS, POSES, type Controls } from "../../lib/skeleton";
+import { CHANNELS, EASE_HANDLES, type Channel } from "./types";
 import { font, gap, makeStyles, radius, useColors } from "../../lib/theme";
 import type { DObject, Ease, SceneSettings } from "./types";
 
@@ -272,6 +273,61 @@ export function CharacterPanel({
                         ) : null}
                     </Group>
 
+                    {obj.kind === "character" ? (
+                        <Group title="体型">
+                            <View style={styles.poseGrid}>
+                                {[
+                                    ["mannequin", "标准"],
+                                    ["female", "女性"],
+                                    ["broad", "壮硕"],
+                                    ["muscular", "肌肉"],
+                                    ["slim", "纤细"],
+                                    ["teen", "少年"],
+                                    ["child", "小孩"],
+                                ].map(([key, label]) => (
+                                    <Pressable
+                                        key={key}
+                                        onPress={() => onPatch({ bodyType: key })}
+                                        style={[styles.poseChip, obj.bodyType === key ? { backgroundColor: c.accent, borderColor: c.accent } : null]}
+                                    >
+                                        <Text style={[styles.poseText, obj.bodyType === key ? { color: c.accentText } : null]}>{label}</Text>
+                                    </Pressable>
+                                ))}
+                            </View>
+                        </Group>
+                    ) : null}
+
+                    {obj.kind === "character" ? (
+                        <Group title="群众阵列">
+                            <View style={styles.poseGrid}>
+                                {[0, 6, 12, 24].map((n) => (
+                                    <Pressable
+                                        key={n}
+                                        onPress={() => onPatch({ crowd: n })}
+                                        style={[styles.poseChip, obj.crowd === n ? { backgroundColor: c.accent, borderColor: c.accent } : null]}
+                                    >
+                                        <Text style={[styles.poseText, obj.crowd === n ? { color: c.accentText } : null]}>
+                                            {n === 0 ? "单人" : n + " 人"}
+                                        </Text>
+                                    </Pressable>
+                                ))}
+                            </View>
+                            {obj.crowd > 0 ? (
+                                <View style={styles.poseGrid}>
+                                    {[2.5, 4, 6].map((r) => (
+                                        <Pressable
+                                            key={r}
+                                            onPress={() => onPatch({ crowdRadius: r })}
+                                            style={[styles.poseChip, obj.crowdRadius === r ? { backgroundColor: c.accent, borderColor: c.accent } : null]}
+                                        >
+                                            <Text style={[styles.poseText, obj.crowdRadius === r ? { color: c.accentText } : null]}>半径 {r}m</Text>
+                                        </Pressable>
+                                    ))}
+                                </View>
+                            ) : null}
+                        </Group>
+                    ) : null}
+
                     {obj.kind === "camera" ? (
                         <Group title="机位">
                             <Text style={styles.stepLabel}>切换机位</Text>
@@ -466,6 +522,8 @@ const EASE_LABEL: Record<Ease, string> = { linear: "匀速", in: "渐入", out: 
 export function TimelinePanel({
     objects,
     selectedId,
+    channel,
+    onChannel,
     time,
     duration,
     onSeek,
@@ -473,9 +531,12 @@ export function TimelinePanel({
     onAddKey,
     onRemoveKey,
     onEase,
+    onHandles,
 }: {
     objects: DObject[];
     selectedId: string | null;
+    channel: Channel;
+    onChannel: (c: Channel) => void;
     time: number;
     duration: number;
     onSeek: (t: number) => void;
@@ -483,6 +544,7 @@ export function TimelinePanel({
     onAddKey: () => void;
     onRemoveKey: () => void;
     onEase: (ease: Ease) => void;
+    onHandles: (h1: [number, number], h2: [number, number]) => void;
 }) {
     const styles = useStyles();
     const c = useColors();
@@ -533,16 +595,10 @@ export function TimelinePanel({
                                 {o.name}
                             </Text>
                             <View style={styles.trackBar}>
-                                {o.keys.map((k) => (
+                                {(o.tracks?.[channel] ?? []).map((k) => (
                                     <View
                                         key={`k${k.t}`}
                                         style={[styles.keyDot, { left: `${(k.t / duration) * 100}%`, backgroundColor: c.accent }]}
-                                    />
-                                ))}
-                                {o.poseKeys.map((k) => (
-                                    <View
-                                        key={`p${k.t}`}
-                                        style={[styles.poseDot, { left: `${(k.t / duration) * 100}%`, backgroundColor: c.info }]}
                                     />
                                 ))}
                             </View>
@@ -552,20 +608,65 @@ export function TimelinePanel({
             </ScrollView>
 
             {selected ? (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.channelRow}>
+                    {CHANNELS.map((ch) => (
+                        <Pressable
+                            key={ch.key}
+                            onPress={() => onChannel(ch.key)}
+                            style={[styles.channelChip, channel === ch.key ? { backgroundColor: c.accent, borderColor: c.accent } : null]}
+                        >
+                            <Text style={[styles.channelText, channel === ch.key ? { color: c.accentText } : null]}>
+                                {ch.label}
+                                {(selected.tracks?.[ch.key] ?? []).length ? ` · ${(selected.tracks[ch.key] ?? []).length}` : ""}
+                            </Text>
+                        </Pressable>
+                    ))}
+                </ScrollView>
+            ) : null}
+
+            {selected ? (
                 <View style={styles.easeRow}>
-                    <Text style={styles.hint}>速度曲线</Text>
-                    {(Object.keys(EASE_LABEL) as Ease[]).map((e) => {
-                        const active = (selected.keys[0]?.ease ?? "linear") === e;
-                        return (
-                            <Pressable
-                                key={e}
-                                onPress={() => onEase(e)}
-                                style={[styles.easeChip, active ? { backgroundColor: c.accent, borderColor: c.accent } : null]}
-                            >
-                                <Text style={[styles.easeText, active ? { color: c.accentText } : null]}>{EASE_LABEL[e]}</Text>
-                            </Pressable>
-                        );
-                    })}
+                    <Text style={styles.hint}>曲线</Text>
+                    {(Object.keys(EASE_LABEL) as Ease[]).map((e) => (
+                        <Pressable
+                            key={e}
+                            onPress={() => onEase(e)}
+                            style={styles.easeChip}
+                        >
+                            <Text style={styles.easeText}>{EASE_LABEL[e]}</Text>
+                        </Pressable>
+                    ))}
+                    <Pressable
+                        style={styles.easeChip}
+                        onPress={() => {
+                            const h = EASE_HANDLES.inOut;
+                            onHandles(h.h1, h.h2);
+                        }}
+                    >
+                        <Text style={styles.easeText}>贝塞尔</Text>
+                    </Pressable>
+                    <Step
+                        label="h1"
+                        value={(selected.tracks?.[channel]?.[0]?.h1 ?? [0.42, 0])[0]}
+                        min={0}
+                        max={1}
+                        step={0.01}
+                        onChange={(v) => {
+                            const key = selected.tracks?.[channel]?.[0];
+                            onHandles([v, key?.h1[1] ?? 0], key?.h2 ?? [0.58, 1]);
+                        }}
+                    />
+                    <Step
+                        label="h2"
+                        value={(selected.tracks?.[channel]?.[0]?.h2 ?? [0.58, 1])[0]}
+                        min={0}
+                        max={1}
+                        step={0.01}
+                        onChange={(v) => {
+                            const key = selected.tracks?.[channel]?.[0];
+                            onHandles(key?.h1 ?? [0.42, 0], [v, key?.h2[1] ?? 1]);
+                        }}
+                    />
                 </View>
             ) : null}
         </View>
@@ -718,6 +819,15 @@ const useStyles = makeStyles((c) => ({
     trackBar: { flex: 1, height: 12, justifyContent: "center" },
     keyDot: { position: "absolute", width: 5, height: 5, transform: [{ rotate: "45deg" }] },
     poseDot: { position: "absolute", width: 5, height: 5, borderRadius: 1 },
+    channelRow: { flexDirection: "row", gap: 6, paddingBottom: 4, paddingTop: 2 },
+    channelChip: {
+        paddingHorizontal: 9,
+        paddingVertical: 5,
+        borderRadius: radius.sm,
+        borderWidth: 1,
+        borderColor: c.border,
+    },
+    channelText: { color: c.textDim, fontSize: 10 },
     easeRow: { flexDirection: "row", alignItems: "center", gap: 6, paddingBottom: 4 },
     easeChip: {
         paddingHorizontal: 8,

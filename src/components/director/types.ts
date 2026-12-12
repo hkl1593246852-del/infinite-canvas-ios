@@ -2,6 +2,83 @@ import type { Controls } from "../../lib/skeleton";
 
 export type Ease = "linear" | "in" | "out" | "inOut";
 
+/** 时间轴通道：位置 XYZ / 朝向 / 缩放 / 姿势 */
+export type Channel = "x" | "y" | "z" | "ry" | "scale" | "pose";
+
+export const CHANNELS: { key: Channel; label: string; step: number; min: number; max: number }[] = [
+    { key: "x", label: "位置 X", step: 0.05, min: -30, max: 30 },
+    { key: "y", label: "位置 Y", step: 0.05, min: -5, max: 20 },
+    { key: "z", label: "位置 Z", step: 0.05, min: -30, max: 30 },
+    { key: "ry", label: "朝向", step: 1, min: -180, max: 180 },
+    { key: "scale", label: "缩放", step: 0.01, min: 0.2, max: 3 },
+    { key: "pose", label: "姿势", step: 1, min: 0, max: 19 },
+];
+
+/** 单个通道的关键帧；h1/h2 是贝塞尔手柄（x 0..1，y -1..2） */
+export type TrackKey = {
+    t: number;
+    v: number;
+    h1: [number, number];
+    h2: [number, number];
+};
+
+export const EASE_HANDLES: Record<Ease, { h1: [number, number]; h2: [number, number] }> = {
+    linear: { h1: [0.25, 0.25], h2: [0.75, 0.75] },
+    in: { h1: [0.42, 0], h2: [1, 1] },
+    out: { h1: [0, 0], h2: [0.58, 1] },
+    inOut: { h1: [0.42, 0], h2: [0.58, 1] },
+};
+
+export type TrackMap = Partial<Record<Channel, TrackKey[]>>;
+
+/** 三次贝塞尔求值（控制点 x1,y1,x2,y2），返回 0..1 的缓动值 */
+function bezierYatX(x1: number, y1: number, x2: number, y2: number, x: number) {
+    const cx = 3 * x1;
+    const bx = 3 * (x2 - x1) - cx;
+    const ax = 1 - cx - bx;
+    const cy = 3 * y1;
+    const by = 3 * (y2 - y1) - cy;
+    const ay = 1 - cy - by;
+    let lo = 0;
+    let hi = 1;
+    let s = x;
+    for (let i = 0; i < 24; i++) {
+        const v = ((ax * s + bx) * s + cx) * s;
+        if (Math.abs(v - x) < 1e-4) break;
+        if (v < x) lo = s;
+        else hi = s;
+        s = (lo + hi) / 2;
+    }
+    return ((ay * s + by) * s + cy) * s;
+}
+
+/** 采样一个通道；track 为空时返回 fallback */
+export function sampleChannel(track: TrackKey[] | undefined, time: number, fallback: number): number {
+    if (!track || track.length === 0) return fallback;
+    const s = [...track].sort((a, b) => a.t - b.t);
+    if (time <= s[0].t) return s[0].v;
+    if (time >= s[s.length - 1].t) return s[s.length - 1].v;
+    for (let i = 0; i < s.length - 1; i++) {
+        const a = s[i];
+        const b = s[i + 1];
+        if (time >= a.t && time <= b.t) {
+            const span = Math.max(0.0001, b.t - a.t);
+            const x = (time - a.t) / span;
+            const k = bezierYatX(a.h2[0], a.h2[1], b.h1[0], b.h1[1], x);
+            return a.v + (b.v - a.v) * k;
+        }
+    }
+    return s[0].v;
+}
+
+export function pushTrackKey(track: TrackKey[] | undefined, key: TrackKey): TrackKey[] {
+    const list = track ?? [];
+    const near = list.find((k) => Math.abs(k.t - key.t) < 0.08);
+    if (near) return list.map((k) => (k === near ? { ...key, h1: near.h1, h2: near.h2 } : k)).sort((a, b) => a.t - b.t);
+    return [...list, key].sort((a, b) => a.t - b.t);
+}
+
+
 /** 变换关键帧 */
 export type ObjKey = {
     t: number;
@@ -30,6 +107,15 @@ export type DObject = {
     controls: Controls;
     keys: ObjKey[];
     poseKeys: PoseKey[];
+    /** 分通道关键帧 */
+    tracks: TrackMap;
+    /** 群众阵列人数（0 = 单人）与半径 */
+    crowd: number;
+    crowdRadius: number;
+    /** 体型：mannequin / female / broad / muscular / teen / child / chibi */
+    bodyType: string;
+    /** 导入的模型 URI（glb/gltf），有值时不画人偶 */
+    modelUri?: string;
     fov: number;
     /** 摄像机注视目标（objectId）；空 = 手动坐标 */
     targetId?: string;
@@ -93,6 +179,10 @@ export function makeCharacter(index: number): DObject {
         controls: {},
         keys: [],
         poseKeys: [],
+        tracks: {},
+        crowd: 0,
+        crowdRadius: 4,
+        bodyType: "mannequin",
         fov: 50,
     };
 }
@@ -112,6 +202,10 @@ export function makeCamera(index: number): DObject {
         controls: {},
         keys: [],
         poseKeys: [],
+        tracks: {},
+        crowd: 0,
+        crowdRadius: 4,
+        bodyType: "mannequin",
         fov: index === 0 ? 50 : 40,
     };
 }

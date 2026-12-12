@@ -40,23 +40,28 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { CharacterPanel, ScenePanel, SceneTree, TimelinePanel } from "../components/director/panels";
 import {
+    CHANNELS,
+    EASE_HANDLES,
     defaultScene,
     hexToRgb,
     makeCamera,
     makeCharacter,
     pushObjKey,
+    pushTrackKey,
     pushPoseKey,
+    sampleChannel,
     sampleKeys,
     samplePose,
     DURATION,
     type DObject,
+    type Channel,
     type Ease,
     type ObjKey,
     type SceneSettings,
 } from "../components/director/types";
 import { listCanvasProjects, saveCanvasProject } from "../lib/api";
 import { MANNEQUIN_GLB_B64 } from "../lib/mannequin-b64";
-import { controlsKey, poseVertices, skeletonFromBase64, type Skeleton } from "../lib/skeleton";
+import { controlsKey, POSES, poseVertices, skeletonFromBase64, type Skeleton } from "../lib/skeleton";
 import { useHaptics } from "../lib/haptics";
 import { useAppStore } from "../lib/store";
 import { font, gap, makeStyles, radius, useColors, useIsDark } from "../lib/theme";
@@ -192,6 +197,7 @@ export default function DirectorScreen() {
     const [query, setQuery] = useState("");
     const [captures, setCaptures] = useState<{ uri: string; cameraId: string; t: number }[]>([]);
     const [timelineOpen, setTimelineOpen] = useState(false);
+    const [channel, setChannel] = useState<Channel>("x");
     const insets = useSafeAreaInsets();
     const [tab, setTab] = useState<"props" | "pose" | "capture">("pose");
     const [labels, setLabels] = useState<{ id: string; name: string; x: number; y: number; color: string }[]>([]);
@@ -369,10 +375,10 @@ export default function DirectorScreen() {
         const uColor = gl.getUniformLocation(program, "u_color");
 
         const lifts = new Map<string, number>();
-        const floorLift = (sk: Skeleton, poseId: string, controls: Record<string, number>, key: string) => {
+        const floorLift = (sk: Skeleton, poseId: string, controls: Record<string, number>, key: string, bodyType = "mannequin") => {
             const hit = lifts.get(key);
             if (hit !== undefined) return hit;
-            const v = poseVertices(sk, poseId, controls);
+            const v = poseVertices(sk, poseId, controls, bodyType);
             let min = Infinity;
             for (let i = 1; i < v.length; i += 3) if (v[i] < min) min = v[i];
             const lift = min < 0 ? -min : 0;
@@ -456,17 +462,26 @@ export default function DirectorScreen() {
             const charColorOf = (hex: string) => hexToRgb(hex);
             snap.objects.forEach((o) => {
                 if (!o.visible) return;
-                const key = sampleKeys(o.keys, snap.time, {
+                const legacy = sampleKeys(o.keys, snap.time, {
                     t: 0,
                     pos: o.pos,
                     ry: o.ry,
                     scale: o.scale,
                     ease: "linear" as Ease,
                 });
-                const poseId = samplePose(o.poseKeys, snap.time, o.poseId);
-                const pkey = controlsKey(poseId, o.controls);
-                const lift = o.kind === "character" && sk ? floorLift(sk, poseId, o.controls, pkey) : 0;
-                const model = mul(root, TRS([key.pos[0], key.pos[1] + lift, key.pos[2]], [0, key.ry, 0], key.scale));
+                const px = sampleChannel(o.tracks?.x, snap.time, legacy.pos[0]);
+                const py = sampleChannel(o.tracks?.y, snap.time, legacy.pos[1]);
+                const pz = sampleChannel(o.tracks?.z, snap.time, legacy.pos[2]);
+                const ry = sampleChannel(o.tracks?.ry, snap.time, legacy.ry);
+                const sc = sampleChannel(o.tracks?.scale, snap.time, legacy.scale);
+                const poseIdx = sampleChannel(o.tracks?.pose, snap.time, -1);
+                const poseId =
+                    poseIdx >= 0
+                        ? POSES[Math.max(0, Math.min(POSES.length - 1, Math.round(poseIdx)))].id
+                        : samplePose(o.poseKeys, snap.time, o.poseId);
+                const pkey = controlsKey(poseId, o.controls, o.bodyType);
+                const lift = o.kind === "character" && sk ? floorLift(sk, poseId, o.controls, pkey, o.bodyType) : 0;
+                const model = mul(root, TRS([px, py + lift, pz], [0, ry, 0], sc));
 
                 if (o.kind === "camera") {
                     // 机位线框
@@ -487,7 +502,7 @@ export default function DirectorScreen() {
                     );
                     return;
                 }
-                const verts = poseVertices(sk, poseId, o.controls);
+                const verts = poseVertices(sk, poseId, o.controls, o.bodyType);
                 let buf = posBufs.get(pkey);
                 if (!buf) {
                     buf = gl.createBuffer()!;
@@ -502,10 +517,22 @@ export default function DirectorScreen() {
                 gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0);
                 gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf);
                 gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, sk.indices, gl.STATIC_DRAW);
-                gl.uniformMatrix4fv(uMvp, false, mul(vp, model));
                 const rgb = charColorOf(o.colorHex);
-                gl.uniform3f(uColor, rgb[0], rgb[1], rgb[2]);
-                gl.drawElements(gl.TRIANGLES, sk.indices.length, gl.UNSIGNED_INT, 0);
+                const drawCopy = (m: M4, dim = 1) => {
+                    gl.uniformMatrix4fv(uMvp, false, mul(vp, m));
+                    gl.uniform3f(uColor, rgb[0] * dim, rgb[1] * dim, rgb[2] * dim);
+                    gl.drawElements(gl.TRIANGLES, sk.indices.length, gl.UNSIGNED_INT, 0);
+                };
+                drawCopy(model);
+                // 群众阵列：绕角色一圈复制
+                if (o.crowd > 0) {
+                    for (let c = 0; c < o.crowd; c++) {
+                        const ang = (c / o.crowd) * Math.PI * 2;
+                        const cx = px + Math.cos(ang) * o.crowdRadius;
+                        const cz = pz + Math.sin(ang) * o.crowdRadius;
+                        drawCopy(mul(root, TRS([cx, py + lift, cz], [0, ry + (ang * 180) / Math.PI, 0], sc * 0.92)), 0.82);
+                    }
+                }
             });
 
             /* 选中环 */
@@ -704,31 +731,32 @@ export default function DirectorScreen() {
     const addKey = useCallback(() => {
         if (!selected) return;
         h.tap();
+        const ch = channel;
         setObjects((list) =>
             list.map((o) => {
                 if (o.id !== selected.id) return o;
-                const cur = sampleKeys(o.keys, time, {
-                    t: 0,
-                    pos: o.pos,
-                    ry: o.ry,
-                    scale: o.scale,
-                    ease: "linear" as Ease,
-                });
+                const legacy = sampleKeys(o.keys, time, { t: 0, pos: o.pos, ry: o.ry, scale: o.scale, ease: "linear" as Ease });
+                const v =
+                    ch === "x"
+                        ? sampleChannel(o.tracks?.x, time, legacy.pos[0])
+                        : ch === "y"
+                          ? sampleChannel(o.tracks?.y, time, legacy.pos[1])
+                          : ch === "z"
+                            ? sampleChannel(o.tracks?.z, time, legacy.pos[2])
+                            : ch === "ry"
+                              ? sampleChannel(o.tracks?.ry, time, legacy.ry)
+                              : ch === "scale"
+                                ? sampleChannel(o.tracks?.scale, time, legacy.scale)
+                                : Math.max(0, POSES.findIndex((p) => p.id === samplePose(o.poseKeys, time, o.poseId)));
+                const hd = EASE_HANDLES.linear;
                 return {
                     ...o,
-                    keys: pushObjKey(o.keys, {
-                        t: time,
-                        pos: [cur.pos[0], cur.pos[1], cur.pos[2]],
-                        ry: cur.ry,
-                        scale: cur.scale,
-                        ease: "linear",
-                    }),
-                    poseKeys: pushPoseKey(o.poseKeys, { t: time, poseId: samplePose(o.poseKeys, time, o.poseId) }),
+                    tracks: { ...o.tracks, [ch]: pushTrackKey(o.tracks?.[ch], { t: time, v, h1: hd.h1, h2: hd.h2 }) },
                 };
             }),
         );
         repaint();
-    }, [h, repaint, selected, time]);
+    }, [channel, h, repaint, selected, time]);
 
     const removeKey = useCallback(() => {
         if (!selected) return;
@@ -736,23 +764,56 @@ export default function DirectorScreen() {
         setObjects((list) =>
             list.map((o) =>
                 o.id === selected.id
-                    ? {
-                          ...o,
-                          keys: o.keys.filter((k) => Math.abs(k.t - time) > 0.12),
-                          poseKeys: o.poseKeys.filter((k) => Math.abs(k.t - time) > 0.12),
-                      }
+                    ? { ...o, tracks: { ...o.tracks, [channel]: (o.tracks?.[channel] ?? []).filter((k) => Math.abs(k.t - time) > 0.12) } }
                     : o,
             ),
         );
         repaint();
-    }, [h, repaint, selected, time]);
+    }, [channel, h, repaint, selected, time]);
 
-    const setEase = useCallback((ease: Ease) => {
-        if (!selected) return;
-        setObjects((list) =>
-            list.map((o) => (o.id === selected.id ? { ...o, keys: o.keys.map((k) => ({ ...k, ease })) } : o)),
-        );
-    }, [selected]);
+    const setEase = useCallback(
+        (ease: Ease) => {
+            if (!selected) return;
+            const hd = EASE_HANDLES[ease];
+            setObjects((list) =>
+                list.map((o) =>
+                    o.id === selected.id
+                        ? {
+                              ...o,
+                              keys: o.keys.map((k) => ({ ...k, ease })),
+                              tracks: {
+                                  ...o.tracks,
+                                  [channel]: (o.tracks?.[channel] ?? []).map((k) => ({ ...k, h1: hd.h1, h2: hd.h2 })),
+                              },
+                          }
+                        : o,
+                ),
+            );
+            repaint();
+        },
+        [channel, repaint, selected],
+    );
+
+    const setHandles = useCallback(
+        (h1: [number, number], h2: [number, number]) => {
+            if (!selected) return;
+            setObjects((list) =>
+                list.map((o) =>
+                    o.id === selected.id
+                        ? {
+                              ...o,
+                              tracks: {
+                                  ...o.tracks,
+                                  [channel]: (o.tracks?.[channel] ?? []).map((k) => ({ ...k, h1, h2 })),
+                              },
+                          }
+                        : o,
+                ),
+            );
+            repaint();
+        },
+        [channel, repaint, selected],
+    );
 
     const snapshot = useCallback(async (): Promise<string | null> => {
         const gl = glRef.current;
@@ -1013,6 +1074,8 @@ export default function DirectorScreen() {
                         <TimelinePanel
                             objects={objects}
                             selectedId={selectedId}
+                            channel={channel}
+                            onChannel={setChannel}
                             time={time}
                             duration={DURATION}
                             onSeek={(t) => {
@@ -1023,6 +1086,7 @@ export default function DirectorScreen() {
                             onAddKey={addKey}
                             onRemoveKey={removeKey}
                             onEase={setEase}
+                            onHandles={setHandles}
                         />
                     </View>
                 ) : null}

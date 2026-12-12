@@ -168,6 +168,91 @@ function controlRotations(c: Controls): Record<string, number[]> {
     };
 }
 
+
+/** 体型 → 每根骨的缩放（照抄网页端 vU(bodyType)） */
+export const BODY_TYPES = ["mannequin", "female", "broad", "muscular", "slim", "teen", "child"] as const;
+export type BodyType = (typeof BODY_TYPES)[number];
+
+const BODY_SCALE: Record<string, Record<string, [number, number, number]>> = {
+    mannequin: {},
+    female: {
+        Bip001_Pelvis_03: [1, 1.04, 1.04],
+        Bip001_Spine_04: [0.98, 0.9, 0.94],
+        Bip001_Spine1_05: [0.98, 1, 1],
+        Bip001_L_Clavicle_07: [0.92, 1, 1],
+        Bip001_R_Clavicle_031: [0.92, 1, 1],
+        Bip001_L_UpperArm_08: [0.9, 0.9, 0.9],
+        Bip001_R_UpperArm_032: [0.9, 0.9, 0.9],
+        Bip001_L_Forearm_09: [1, 0.88, 0.9],
+        Bip001_R_Forearm_033: [1, 0.88, 0.9],
+        Bip001_L_Thigh_057: [1, 0.96, 0.96],
+        Bip001_R_Thigh_061: [1, 0.96, 0.96],
+    },
+    broad: {
+        Bip001_Pelvis_03: [1.02, 1.12, 1.08],
+        Bip001_Spine1_05: [1.02, 1.22, 1.1],
+        Bip001_L_Clavicle_07: [1.12, 1, 1],
+        Bip001_R_Clavicle_031: [1.12, 1, 1],
+        Bip001_L_UpperArm_08: [1, 1.12, 1.12],
+        Bip001_R_UpperArm_032: [1, 1.12, 1.12],
+        Bip001_L_Forearm_09: [1, 1.08, 1.08],
+        Bip001_R_Forearm_033: [1, 1.08, 1.08],
+        Bip001_L_Thigh_057: [1.02, 1.1, 1.08],
+        Bip001_R_Thigh_061: [1.02, 1.1, 1.08],
+    },
+    muscular: {
+        Bip001_Pelvis_03: [1, 1.04, 1.04],
+        Bip001_Spine_04: [1.02, 1.1, 1.06],
+        Bip001_Spine1_05: [1.02, 1.26, 1.1],
+        Bip001_L_Clavicle_07: [1.16, 1, 1],
+        Bip001_R_Clavicle_031: [1.16, 1, 1],
+        Bip001_L_UpperArm_08: [1, 1.18, 1.18],
+        Bip001_R_UpperArm_032: [1, 1.18, 1.18],
+        Bip001_L_Forearm_09: [1, 1.12, 1.12],
+        Bip001_R_Forearm_033: [1, 1.12, 1.12],
+        Bip001_L_Thigh_057: [1, 1.12, 1.12],
+        Bip001_R_Thigh_061: [1, 1.12, 1.12],
+    },
+    slim: {
+        Bip001_Pelvis_03: [0.98, 0.75, 0.9],
+        Bip001_Spine_04: [0.98, 1, 1],
+        Bip001_Spine1_05: [0.98, 1, 1],
+        Bip001_L_Clavicle_07: [0.9, 1, 0.9],
+        Bip001_R_Clavicle_031: [0.9, 1, 0.9],
+        Bip001_L_UpperArm_08: [0.96, 0.96, 0.96],
+        Bip001_R_UpperArm_032: [0.96, 0.96, 0.96],
+        Bip001_L_Forearm_09: [1, 1, 0.78],
+        Bip001_R_Forearm_033: [1, 1, 0.78],
+        Bip001_L_Thigh_057: [1, 0.84, 0.84],
+        Bip001_R_Thigh_061: [1, 0.84, 0.84],
+    },
+    teen: {
+        Bip001_Head_055: [1.12, 1.12, 1.12],
+        Bip001_Pelvis_03: [0.96, 0.94, 0.94],
+        Bip001_Spine1_05: [0.96, 0.94, 0.94],
+        Bip001_L_UpperArm_08: [0.96, 0.9, 0.9],
+        Bip001_R_UpperArm_032: [0.96, 0.9, 0.9],
+        Bip001_L_Thigh_057: [0.96, 0.9, 0.9],
+        Bip001_R_Thigh_061: [0.96, 0.9, 0.9],
+    },
+    child: {
+        Bip001_Head_055: [1.34, 1.34, 1.34],
+        Bip001_Pelvis_03: [0.88, 0.9, 0.9],
+        Bip001_Spine_04: [1.2, 1.2, 1.2],
+        Bip001_Spine1_05: [0.84, 0.86, 0.86],
+        Bip001_L_UpperArm_08: [0.84, 1.1, 1.1],
+        Bip001_R_UpperArm_032: [0.84, 1.1, 1.1],
+        Bip001_L_Forearm_09: [1, 0.8, 0.8],
+        Bip001_R_Forearm_033: [1, 0.8, 0.8],
+        Bip001_L_Thigh_057: [0.7, 0.9, 0.9],
+        Bip001_R_Thigh_061: [0.7, 0.9, 0.9],
+    },
+};
+
+export function bodyScaleOf(bodyType: string) {
+    return BODY_SCALE[bodyType] ?? BODY_SCALE.mannequin;
+}
+
 export type PoseDef = { id: string; label: string; controls: Controls };
 
 /** 网页端 s1：20 套姿势预设，顺序与数值完全一致 */
@@ -806,18 +891,19 @@ function skinVertices(
 /* ---------------- 蒙皮执行 + 缓存 ---------------- */
 const poseCache = new Map<string, Float32Array>();
 
-export function controlsKey(poseId: string, overrides: Controls): string {
+export function controlsKey(poseId: string, overrides: Controls, bodyType = "mannequin"): string {
     const keys = Object.keys(overrides).sort();
-    if (!keys.length) return poseId;
-    return `${poseId}|${keys.map((k) => `${k}=${Math.round(overrides[k] * 10) / 10}`).join(",")}`;
+    const body = bodyType === "mannequin" ? "" : "|" + bodyType;
+    if (!keys.length) return poseId + body;
+    return `${poseId}${body}|${keys.map((k) => `${k}=${Math.round(overrides[k] * 10) / 10}`).join(",")}`;
 }
 
 /**
  * 计算某个姿势下的顶点（米、Y 轴向上、脚在 0）。
  * 结果按 key 缓存，重复调用不重算。
  */
-export function poseVertices(sk: Skeleton, poseId: string, overrides: Controls = {}): Float32Array {
-    const key = controlsKey(poseId, overrides);
+export function poseVertices(sk: Skeleton, poseId: string, overrides: Controls = {}, bodyType = "mannequin"): Float32Array {
+    const key = controlsKey(poseId, overrides, bodyType);
     const hit = poseCache.get(key);
     if (hit) return hit;
 
@@ -846,6 +932,21 @@ export function poseVertices(sk: Skeleton, poseId: string, overrides: Controls =
 
     for (const name of Object.keys(BASE_ROT)) applyBone(name, [0, 0, 0]);
     for (const name of Object.keys(rotations)) applyBone(name, rotations[name]);
+
+    // 体型：按骨缩放（网页端 vU 表）
+    const bodyScale = bodyScaleOf(bodyType);
+    if (Object.keys(bodyScale).length) {
+        for (const [boneName, f] of Object.entries(bodyScale)) {
+            const k = sk.boneNode[boneName];
+            if (k === undefined) continue;
+            const o = sk.joints[k] * 16;
+            for (let col = 0; col < 3; col++) {
+                local[o + col * 4] *= f[col];
+                local[o + col * 4 + 1] *= f[col];
+                local[o + col * 4 + 2] *= f[col];
+            }
+        }
+    }
 
     // body.offsetY：加在 Pelvis 局部 Z
     if (offsetY !== 0) {
