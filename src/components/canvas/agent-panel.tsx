@@ -1,25 +1,33 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
     ArrowLeftRight,
     ArrowUp,
     Bot,
+    Clock,
     Image as ImageIcon,
     Menu,
     PanelRightClose,
     Settings2,
     Sparkles,
+    Trash2,
+    Type,
     Square,
     Video as VideoIcon,
     Wand2,
 } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Keyboard, Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, Keyboard, Modal, PanResponder, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { chatCompletion, pickImageModels, pickTextModels, type Catalog, type ChatMessage } from "../../lib/api-extra";
 import { useHaptics } from "../../lib/haptics";
 import { font, gap, makeStyles, radius, useColors } from "../../lib/theme";
 
-type Msg = { id: string; role: "user" | "assistant"; text: string; busy?: boolean };
+type NodeCard = { kind: "image" | "text"; title: string };
+type Msg = { id: string; role: "user" | "assistant"; text: string; busy?: boolean; cards?: NodeCard[] };
+type ChatSession = { id: string; title: string; updatedAt: string; msgs: Msg[] };
+
+const CHAT_KEY = "infinite-canvas-agent-chats-v1";
 
 const SYSTEM_AGENT = `你是「无限画布」的创作 Agent，运行在手机里。规则：
 1. 用中文回答，先给方案，再给英文图片提示词（每条以 PROMPT: 开头）；
@@ -96,8 +104,35 @@ export function CanvasAgentPanel({
     const c = useColors();
     const h = useHaptics();
     const insets = useSafeAreaInsets();
+    const win = useWindowDimensions();
+    const maxW = Math.round(win.width * 0.96);
+    const [panelW, setPanelW] = useState(Math.min(420, Math.round(win.width * 0.94)));
+    const liveW = useRef({ w: panelW });
+    liveW.current = { w: panelW };
+    const resizeDrag = useRef(
+        PanResponder.create({
+            onStartShouldSetPanResponder: () => true,
+            onMoveShouldSetPanResponder: () => true,
+            onPanResponderMove: (_, g) => {
+                setPanelW(Math.min(maxW, Math.max(280, liveW.current.w - g.dx)));
+            },
+        }),
+    ).current;
     const [kbHeight, setKbHeight] = useState(0);
     const [picker, setPicker] = useState<null | "image" | "video" | "model">(null);
+    const [sessions, setSessions] = useState<ChatSession[]>([]);
+    const [historyOpen, setHistoryOpen] = useState(false);
+    const sessionId = useRef(uid());
+
+    useEffect(() => {
+        AsyncStorage.getItem(CHAT_KEY)
+            .then((raw) => {
+                if (!raw) return;
+                const parsed = JSON.parse(raw) as ChatSession[];
+                if (Array.isArray(parsed)) setSessions(parsed);
+            })
+            .catch(() => undefined);
+    }, []);
 
     // 自己跟随键盘：KAV 的 padding 不会挪动绝对定位的面板，只能靠键盘高度顶起来
     useEffect(() => {
@@ -109,6 +144,18 @@ export function CanvasAgentPanel({
         };
     }, []);
     const [msgs, setMsgs] = useState<Msg[]>([]);
+    useEffect(() => {
+        if (!msgs.length) return;
+        const first = msgs.find((m) => m.role === "user");
+        const title = (first?.text ?? "新对话").slice(0, 24);
+        const id = sessionId.current;
+        setSessions((prev) => {
+            const next = [{ id, title, updatedAt: new Date().toISOString(), msgs }, ...prev.filter((x) => x.id !== id)].slice(0, 30);
+            void AsyncStorage.setItem(CHAT_KEY, JSON.stringify(next)).catch(() => undefined);
+            return next;
+        });
+    }, [msgs]);
+
     const [input, setInput] = useState("");
     const [busy, setBusy] = useState(false);
     const [codex, setCodex] = useState(false);
@@ -150,16 +197,19 @@ export function CanvasAgentPanel({
             const reply = await chatCompletion({ fitBaseUrl, fitKey, model: models.chosen, messages: history });
             const tools = extractTools(reply);
             const notes: string[] = [];
+            const cards: NodeCard[] = [];
             for (const t of tools) {
                 try {
                     await onApply(t);
-                    notes.push(t.tool === "insert_image" ? `已生成图片节点「${t.title ?? ""}」` : `已写入文本节点「${t.title ?? ""}」`);
+                    cards.push({ kind: t.tool === "insert_image" ? "image" : "text", title: t.title || (t.tool === "insert_image" ? "未命名图片" : "未命名文本") });
                 } catch (e) {
                     notes.push(`执行失败：${e instanceof Error ? e.message : "未知"}`);
                 }
             }
-            const suffix = notes.length ? `\n\n—— 画布操作 ——\n${notes.join("\n")}` : "";
-            setMsgs((m) => m.map((x) => (x.id === pending.id ? { ...x, text: (reply || "（空回复）") + suffix, busy: false } : x)));
+            const suffix = notes.length ? `\n\n${notes.join("\n")}` : "";
+            setMsgs((m) =>
+                m.map((x) => (x.id === pending.id ? { ...x, text: (reply || "（空回复）") + suffix, busy: false, cards } : x)),
+            );
             if (notes.length) h.success();
         } catch (e) {
             setMsgs((m) => m.map((x) => (x.id === pending.id ? { ...x, text: `失败：${e instanceof Error ? e.message : "未知"}`, busy: false } : x)));
@@ -172,7 +222,10 @@ export function CanvasAgentPanel({
     if (!visible) return null;
 
     return (
-        <View style={[styles.root, kbHeight > 0 ? { bottom: kbHeight } : null]}>
+        <View style={[styles.root, { width: panelW }, kbHeight > 0 ? { bottom: kbHeight } : null]}>
+            <View style={styles.leftResize} {...resizeDrag.panHandlers}>
+                <View style={styles.leftResizeBar} />
+            </View>
             {/* 头部：Bot + 标题 + 切换按钮 | 设置 + 收起 */}
             <View style={[styles.head, { paddingTop: insets.top + 12 }]}>
                 <View style={styles.headLeft}>
@@ -191,6 +244,9 @@ export function CanvasAgentPanel({
                     </Pressable>
                 </View>
                 <View style={styles.headRight}>
+                    <Pressable style={styles.iconBtn} hitSlop={6} onPress={() => setHistoryOpen(true)}>
+                        <Clock size={16} color={c.textDim} strokeWidth={2} />
+                    </Pressable>
                     <Pressable style={styles.iconBtn} hitSlop={6} onPress={() => setPicker("model")}>
                         <Settings2 size={16} color={c.textDim} strokeWidth={2} />
                     </Pressable>
@@ -219,9 +275,23 @@ export function CanvasAgentPanel({
                                     <Text style={styles.bubbleText}>思考中…</Text>
                                 </View>
                             ) : (
-                                <Text style={styles.bubbleText} selectable>
-                                    {m.text}
-                                </Text>
+                                <View style={{ gap: 6 }}>
+                                    <Text style={styles.bubbleText} selectable>
+                                        {m.text}
+                                    </Text>
+                                    {(m.cards ?? []).map((cd, i) => (
+                                        <View key={String(i)} style={styles.nodeCard}>
+                                            {cd.kind === "image" ? (
+                                                <ImageIcon size={14} color={c.accent} strokeWidth={2} />
+                                            ) : (
+                                                <Type size={14} color={c.textDim} strokeWidth={2} />
+                                            )}
+                                            <Text style={styles.nodeCardText} numberOfLines={1}>
+                                                {cd.title}
+                                            </Text>
+                                        </View>
+                                    ))}
+                                </View>
                             )}
                         </View>
                     ))
@@ -294,6 +364,62 @@ export function CanvasAgentPanel({
                     </View>
                 </View>
             </View>
+            <Modal visible={historyOpen} transparent animationType="fade" onRequestClose={() => setHistoryOpen(false)}>
+                <Pressable style={styles.sheetBackdrop} onPress={() => setHistoryOpen(false)}>
+                    <View style={styles.sheet}>
+                        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                            <Text style={styles.sheetTitle}>历史对话</Text>
+                            <Pressable
+                                onPress={() => {
+                                    sessionId.current = uid();
+                                    setMsgs([]);
+                                    setHistoryOpen(false);
+                                }}
+                                style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.sm, borderWidth: 1, borderColor: c.border }}
+                            >
+                                <Text style={{ color: c.text, fontSize: font.xs }}>新对话</Text>
+                            </Pressable>
+                        </View>
+                        <ScrollView style={{ maxHeight: 420 }}>
+                            {sessions.length === 0 ? <Text style={styles.sheetRowText}>还没有历史对话</Text> : null}
+                            {sessions.map((item) => (
+                                <Pressable
+                                    key={item.id}
+                                    style={styles.sheetRow}
+                                    onPress={() => {
+                                        sessionId.current = item.id;
+                                        setMsgs(item.msgs);
+                                        setHistoryOpen(false);
+                                        setTimeout(() => scrollRef.current?.scrollToEnd({ animated: false }), 120);
+                                    }}
+                                >
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={styles.sheetRowText} numberOfLines={1}>
+                                            {item.title}
+                                        </Text>
+                                        <Text style={{ color: c.textFaint, fontSize: 10, marginTop: 2 }}>
+                                            {new Date(item.updatedAt).toLocaleString()} · {item.msgs.length} 条
+                                        </Text>
+                                    </View>
+                                    <Pressable
+                                        hitSlop={8}
+                                        onPress={() =>
+                                            setSessions((prev) => {
+                                                const next = prev.filter((x) => x.id !== item.id);
+                                                void AsyncStorage.setItem(CHAT_KEY, JSON.stringify(next)).catch(() => undefined);
+                                                return next;
+                                            })
+                                        }
+                                    >
+                                        <Trash2 size={14} color={c.danger} strokeWidth={2} />
+                                    </Pressable>
+                                </Pressable>
+                            ))}
+                        </ScrollView>
+                    </View>
+                </Pressable>
+            </Modal>
+
             <Modal visible={picker !== null} transparent animationType="fade" onRequestClose={() => setPicker(null)}>
                 <Pressable style={styles.sheetBackdrop} onPress={() => setPicker(null)}>
                     <View style={styles.sheet}>
@@ -334,11 +460,12 @@ const useStyles = makeStyles((c) => ({
         top: 0,
         right: 0,
         bottom: 0,
-        width: "94%",
         backgroundColor: c.surface,
         borderLeftWidth: 1,
         borderLeftColor: c.border,
     },
+    leftResize: { position: "absolute", left: -6, top: 0, bottom: 0, width: 16, alignItems: "center", justifyContent: "center", zIndex: 30 },
+    leftResizeBar: { width: 3, height: 48, borderRadius: 2, backgroundColor: c.border },
     head: {
         flexDirection: "row",
         alignItems: "center",
@@ -390,6 +517,18 @@ const useStyles = makeStyles((c) => ({
     sheetRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 12 },
     sheetRowText: { color: c.text, fontSize: font.md },
     sheetDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: c.accent },
+    nodeCard: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        paddingHorizontal: 10,
+        paddingVertical: 7,
+        borderRadius: radius.sm,
+        borderWidth: 1,
+        borderColor: c.border,
+        backgroundColor: c.surface,
+    },
+    nodeCardText: { color: c.text, fontSize: font.xs, flex: 1 },
     bubble: { borderRadius: radius.lg, padding: gap.md, maxWidth: "96%" },
     bubbleUser: { alignSelf: "flex-end", backgroundColor: c.accentSoft, borderWidth: 1, borderColor: c.accent },
     bubbleBot: { alignSelf: "flex-start", backgroundColor: c.surfaceAlt, borderWidth: 1, borderColor: c.border },

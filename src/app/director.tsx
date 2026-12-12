@@ -4,6 +4,16 @@ import * as MediaLibrary from "expo-media-library";
 import { router, useLocalSearchParams } from "expo-router";
 import {
     Aperture,
+    Image as ImageIcon,
+    LayoutList,
+    Lock,
+    Maximize2,
+    MousePointer2,
+    Search,
+    Share2,
+    Unlock,
+    UserRound,
+    X,
     Box,
     Camera as CameraIcon,
     ChevronLeft,
@@ -24,7 +34,8 @@ import {
     Video,
 } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, PanResponder, Pressable, ScrollView, Text, View } from "react-native";
+import { Alert, PanResponder, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { CharacterPanel, ScenePanel, SceneTree, TimelinePanel } from "../components/director/panels";
 import {
@@ -175,6 +186,10 @@ export default function DirectorScreen() {
     const [mode, setMode] = useState<"director" | "camera">("director");
     const [activeCam, setActiveCam] = useState<string | null>(() => "cam_default");
     const [panel, setPanel] = useState<"none" | "scene" | "props" | "tree">("none");
+    const [leftOpen, setLeftOpen] = useState(true);
+    const [rightOpen, setRightOpen] = useState(false);
+    const [query, setQuery] = useState("");
+    const insets = useSafeAreaInsets();
     const [tab, setTab] = useState<"props" | "pose">("pose");
     const [labels, setLabels] = useState<{ id: string; name: string; x: number; y: number; color: string }[]>([]);
     const [mesh, setMesh] = useState<Skeleton | null>(null);
@@ -810,14 +825,26 @@ export default function DirectorScreen() {
 
     const activeCamObj = objects.find((o) => o.id === activeCam && o.kind === "camera") ?? null;
 
+    const pill = [
+        { key: "select", icon: MousePointer2, label: "选择", on: () => { setMode("director"); } },
+        { key: "tree", icon: LayoutList, label: "场景", on: () => setLeftOpen((v) => !v) },
+        { key: "add", icon: UserPlus, label: "加角色", on: () => addCharacter() },
+        { key: "camera", icon: CameraIcon, label: "加机位", on: () => addCamera() },
+        { key: "shot", icon: ImageIcon, label: "截图", on: () => void saveShot() },
+        { key: "play", icon: playing ? Pause : Play, label: playing ? "暂停" : "播放", on: () => setPlaying((p) => !p) },
+        { key: "key", icon: Diamond, label: "打帧", on: () => addKey() },
+        { key: "seq", icon: Film, label: "序列帧", on: () => void exportSequence() },
+        { key: "send", icon: Share2, label: "发到画布", on: () => void sendToCanvas() },
+        { key: "grid", icon: Grid2x2, label: "地面", on: () => { setScene((s) => ({ ...s, showGround: !s.showGround })); repaint(); } },
+        { key: "label", icon: Tag, label: "标签", on: () => { setScene((s) => ({ ...s, showLabels: !s.showLabels })); repaint(); } },
+        { key: "expand", icon: Maximize2, label: "复位", on: () => { setOrbit({ yaw: 0.62, pitch: 0.28, dist: 6.4, target: [0, 0.95, 0] }); repaint(); } },
+        { key: "props", icon: SlidersHorizontal, label: "属性", on: () => setRightOpen((v) => !v) },
+    ] as { key: string; icon: typeof Play; label: string; on: () => void }[];
+
     return (
         <View style={styles.root}>
-            {/* 顶栏 */}
-            <View style={styles.top}>
-                <Pressable onPress={() => router.back()} hitSlop={10} style={styles.back}>
-                    <ChevronLeft size={20} color={c.text} strokeWidth={2} />
-                </Pressable>
-                <Text style={styles.title}>3D导演台</Text>
+            <View style={[styles.top, { paddingTop: insets.top + 8 }]}>
+                <Text style={styles.topTitle}>3D导演台</Text>
                 <View style={styles.seg}>
                     {(["director", "camera"] as const).map((m) => (
                         <Pressable
@@ -827,217 +854,261 @@ export default function DirectorScreen() {
                                 setMode(m);
                                 repaint();
                             }}
-                            style={[styles.segItem, mode === m ? { backgroundColor: c.accent } : null]}
+                            style={[styles.segItem, mode === m ? styles.segItemOn : null]}
                         >
-                            <Text style={[styles.segText, mode === m ? { color: c.accentText } : null]}>
+                            <Text style={[styles.segText, mode === m ? styles.segTextOn : null]}>
                                 {m === "director" ? "导演视角" : "机位视角"}
                             </Text>
                         </Pressable>
                     ))}
                 </View>
-                <Pressable onPress={() => void saveShot()} hitSlop={10} style={styles.back}>
-                    <Save size={18} color={c.textDim} strokeWidth={2} />
+                <Pressable onPress={() => router.back()} hitSlop={10} style={styles.roundIcon}>
+                    <X size={17} color={c.textDim} strokeWidth={2} />
                 </Pressable>
             </View>
 
-            {/* 视口 */}
-            <View
-                style={styles.stage}
-                onLayout={(e) => {
-                    viewSize.current = { w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height };
-                    repaint();
-                }}
-                {...pan.panHandlers}
-            >
-                <GLView style={{ flex: 1 }} onContextCreate={onContextCreate} />
+            <View style={{ flex: 1 }}>
+                <View
+                    style={styles.stage}
+                    onLayout={(e) => {
+                        viewSize.current = { w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height };
+                        repaint();
+                    }}
+                    {...pan.panHandlers}
+                >
+                    <GLView style={{ flex: 1 }} onContextCreate={onContextCreate} />
 
-                {labels.map((l) => (
-                    <View key={l.id} pointerEvents="none" style={[styles.label, { left: l.x - 34, top: l.y - 16, borderColor: l.color }]}>
-                        <Text style={styles.labelText} numberOfLines={1}>
-                            {l.name}
+                    {labels.map((l) => (
+                        <View key={l.id} pointerEvents="none" style={[styles.label, { left: l.x - 34, top: l.y - 16, borderColor: l.color }]}>
+                            <Text style={styles.labelText} numberOfLines={1}>
+                                {l.name}
+                            </Text>
+                        </View>
+                    ))}
+
+                    <View pointerEvents="none" style={styles.axis}>
+                        <View style={[styles.axisDot, { backgroundColor: "#22c55e", left: 30, top: 2 }]} />
+                        <View style={[styles.axisDot, { backgroundColor: "#ef4444", left: 58, top: 14 }]} />
+                        <View style={[styles.axisDot, { backgroundColor: "#3b82f6", left: 30, top: 26 }]} />
+                        <View style={[styles.axisDot, { backgroundColor: "#94a3b8", left: 30, top: 14, width: 5, height: 5 }]} />
+                        <View style={[styles.axisLine, { left: 32, top: 6, width: 26, transform: [{ rotate: "24deg" }] }]} />
+                        <View style={[styles.axisLine, { left: 24, top: 13, width: 12, transform: [{ rotate: "-90deg" }] }]} />
+                        <View style={[styles.axisLine, { left: 30, top: 20, width: 5, transform: [{ rotate: "90deg" }] }]} />
+                    </View>
+
+                    <View pointerEvents="none" style={styles.hud}>
+                        <Text style={styles.hudText}>
+                            t={time.toFixed(2)}s · 角色 {objects.filter((o) => o.kind === "character").length} · 机位 {objects.filter((o) => o.kind === "camera").length}
+                            {mesh ? " · " + mesh.joints.length + " 骨" : " · 模型加载中"}
                         </Text>
                     </View>
-                ))}
 
-                <View pointerEvents="none" style={styles.hud}>
-                    <Text style={styles.hudText}>
-                        t={time.toFixed(2)}s · 角色 {objects.filter((o) => o.kind === "character").length} · 机位{" "}
-                        {objects.filter((o) => o.kind === "camera").length}
-                        {mesh ? " · " + mesh.joints.length + " 骨" : " · 模型加载中"}
-                    </Text>
+                    {meshError ? (
+                        <View pointerEvents="none" style={styles.hudWarn}>
+                            <Text style={styles.hudText}>{meshError}</Text>
+                        </View>
+                    ) : null}
+
+                    {playing || time > 0 ? (
+                        <View pointerEvents="none" style={styles.timelineStrip}>
+                            <View style={[styles.timelineFill, { width: `${(time / DURATION) * 100}%` as `${number}%` }]} />
+                        </View>
+                    ) : null}
+
+                    <View style={styles.pill}>
+                        {pill.map((t) => {
+                            const Icon = t.icon;
+                            return (
+                                <Pressable
+                                    key={t.key}
+                                    onPress={() => {
+                                        h.tap();
+                                        t.on();
+                                    }}
+                                    style={styles.pillBtn}
+                                    hitSlop={4}
+                                >
+                                    <Icon size={17} color={c.text} strokeWidth={1.9} />
+                                </Pressable>
+                            );
+                        })}
+                    </View>
                 </View>
 
-                {meshError ? (
-                    <View pointerEvents="none" style={styles.hudWarn}>
-                        <Text style={styles.hudText}>{meshError}</Text>
+                {leftOpen ? (
+                    <View style={[styles.leftPanel, { width: Math.min(280, Math.round(viewSize.current.w * 0.78)) }]}>
+                        <View style={styles.searchBox}>
+                            <Search size={14} color={c.textFaint} strokeWidth={2} />
+                            <TextInput
+                                value={query}
+                                onChangeText={setQuery}
+                                placeholder="请输入搜索内容"
+                                placeholderTextColor={c.textFaint}
+                                style={styles.searchInput}
+                            />
+                        </View>
+                        <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
+                            {(["character", "camera"] as const).map((kind) => {
+                                const list = objects.filter((o) => o.kind === kind && (!query.trim() || o.name.includes(query.trim())));
+                                return (
+                                    <View key={kind}>
+                                        <Text style={styles.groupLabel}>{kind === "character" ? "角色" : "摄像机"}</Text>
+                                        {list.length === 0 ? <Text style={styles.groupEmpty}>暂无</Text> : null}
+                                        {list.map((o) => (
+                                            <Pressable
+                                                key={o.id}
+                                                onPress={() => {
+                                                    h.select();
+                                                    setSelectedId(o.id);
+                                                    if (o.kind === "camera") setActiveCam(o.id);
+                                                }}
+                                                style={[styles.treeRow, selectedId === o.id ? styles.treeRowOn : null]}
+                                            >
+                                                {o.kind === "camera" ? (
+                                                    <CameraIcon size={15} color={c.textDim} strokeWidth={1.9} />
+                                                ) : (
+                                                    <UserRound size={15} color={c.textDim} strokeWidth={1.9} />
+                                                )}
+                                                <Text style={styles.treeName} numberOfLines={1}>
+                                                    {o.name}
+                                                </Text>
+                                                <Pressable onPress={() => patchObject(o.id, { visible: !o.visible })} hitSlop={8}>
+                                                    {o.visible ? (
+                                                        <Eye size={14} color={c.textDim} strokeWidth={1.9} />
+                                                    ) : (
+                                                        <EyeOff size={14} color={c.textFaint} strokeWidth={1.9} />
+                                                    )}
+                                                </Pressable>
+                                                <Pressable onPress={() => patchObject(o.id, { locked: !o.locked })} hitSlop={8}>
+                                                    {o.locked ? (
+                                                        <Lock size={13} color={c.accent} strokeWidth={1.9} />
+                                                    ) : (
+                                                        <Unlock size={13} color={c.textFaint} strokeWidth={1.9} />
+                                                    )}
+                                                </Pressable>
+                                            </Pressable>
+                                        ))}
+                                    </View>
+                                );
+                            })}
+                        </ScrollView>
                     </View>
                 ) : null}
 
-                {mode === "camera" ? (
-                    <View pointerEvents="none" style={styles.hintPill}>
-                        <Text style={styles.hintText}>
-                            {activeCamObj ? `机位：${activeCamObj.name}` : "还没有机位，先加一个"}
-                        </Text>
+                {rightOpen ? (
+                    <View style={[styles.rightPanel, { width: Math.min(320, Math.round(viewSize.current.w * 0.86)) }]}>
+                        {selected && selected.kind === "camera" ? (
+                            <CharacterPanel
+                                obj={selected}
+                                tab={tab}
+                                onTab={setTab}
+                                onPatch={(patch) => patchObject(selected.id, patch)}
+                                onClose={() => setRightOpen(false)}
+                                onDelete={removeSelected}
+                                snapStep={scene.snapToGrid ? 0.5 : 0.05}
+                            />
+                        ) : (
+                            <ScenePanel
+                                scene={scene}
+                                onChange={(patch) => {
+                                    setScene((s) => ({ ...s, ...patch }));
+                                    repaint();
+                                }}
+                                onClose={() => setRightOpen(false)}
+                            />
+                        )}
                     </View>
                 ) : null}
-
-                {/* 右侧面板 */}
-                {panel === "props" && selected ? (
-                    <View style={styles.rightWrap}>
-                        <CharacterPanel
-                            obj={selected}
-                            tab={tab}
-                            onTab={setTab}
-                            onPatch={(patch) => patchObject(selected.id, patch)}
-                            onClose={() => setPanel("none")}
-                            onDelete={removeSelected}
-                            snapStep={scene.snapToGrid ? 0.5 : 0.05}
-                        />
-                    </View>
-                ) : null}
-                {panel === "scene" ? (
-                    <View style={styles.rightWrap}>
-                        <ScenePanel
-                            scene={scene}
-                            onChange={(patch) => {
-                                setScene((s) => ({ ...s, ...patch }));
-                                repaint();
-                            }}
-                            onClose={() => setPanel("none")}
-                        />
-                    </View>
-                ) : null}
-                {panel === "tree" ? (
-                    <View style={styles.leftWrap}>
-                        <SceneTree
-                            objects={objects}
-                            selectedId={selectedId}
-                            onSelect={(id) => {
-                                setSelectedId(id);
-                                const o = objects.find((x) => x.id === id);
-                                if (o?.kind === "camera") setActiveCam(id);
-                                setPanel("props");
-                            }}
-                            onToggleVisible={(id) => {
-                                const o = objects.find((x) => x.id === id);
-                                if (o) patchObject(id, { visible: !o.visible });
-                            }}
-                            onToggleLock={(id) => {
-                                const o = objects.find((x) => x.id === id);
-                                if (o) patchObject(id, { locked: !o.locked });
-                            }}
-                            onAddCharacter={addCharacter}
-                            onAddCamera={addCamera}
-                            onClose={() => setPanel("none")}
-                        />
-                    </View>
-                ) : null}
-            </View>
-
-            <TimelinePanel
-                objects={objects}
-                selectedId={selectedId}
-                time={time}
-                duration={DURATION}
-                onSeek={(t) => {
-                    setTime(t);
-                    repaint();
-                }}
-                onSelect={(id) => setSelectedId(id)}
-                onAddKey={addKey}
-                onRemoveKey={removeKey}
-                onEase={setEase}
-            />
-
-            {/* 底栏 */}
-            <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={styles.toolbar}
-                contentContainerStyle={styles.toolbarContent}
-            >
-                {tool(playing ? <Pause size={17} color={c.accent} strokeWidth={2} /> : ic(Play), playing ? "暂停" : "播放", () => {
-                    h.tap();
-                    setPlaying((p) => !p);
-                }, playing)}
-                {tool(ic(RotateCcw), "回起点", () => {
-                    h.tap();
-                    setTime(0);
-                    repaint();
-                })}
-                {tool(ic(UserPlus), "加角色", addCharacter)}
-                {tool(ic(Video), "加机位", addCamera)}
-                {tool(ic(Diamond), "打关键帧", addKey)}
-                {tool(ic(PersonStanding), "姿势", () => {
-                    h.tap();
-                    if (!selected) {
-                        Alert.alert("先选一个角色", "点画布里的角色再调姿势。");
-                        return;
-                    }
-                    setTab("pose");
-                    setPanel("props");
-                }, panel === "props" && tab === "pose")}
-                {tool(ic(SlidersHorizontal), "属性", () => {
-                    h.tap();
-                    setPanel(selected ? "props" : "scene");
-                }, panel === "props" || panel === "scene")}
-                {tool(ic(Layers), "场景", () => {
-                    h.tap();
-                    setPanel(panel === "tree" ? "none" : "tree");
-                }, panel === "tree")}
-                {tool(ic(Aperture), "视角", () => {
-                    h.tap();
-                    setMode((m) => (m === "director" ? "camera" : "director"));
-                    repaint();
-                }, mode === "camera")}
-                {tool(ic(Grid2x2), "网格", () => {
-                    h.select();
-                    setScene((s) => ({ ...s, showGround: !s.showGround }));
-                    repaint();
-                }, scene.showGround)}
-                {tool(ic(Tag), "标签", () => {
-                    h.select();
-                    setScene((s) => ({ ...s, showLabels: !s.showLabels }));
-                    repaint();
-                }, scene.showLabels)}
-                {tool(ic(Box), "吸附", () => {
-                    h.select();
-                    setScene((s) => ({ ...s, snapToGrid: !s.snapToGrid }));
-                }, scene.snapToGrid)}
-                {tool(ic(Film), busy ? "导出中" : "序列帧", () => void exportSequence(), busy)}
-                {tool(ic(CameraIcon), "发到画布", () => void sendToCanvas(), busy)}
-            </ScrollView>
-
-            <View style={styles.footer}>
-                <Pressable style={styles.footerItem} onPress={() => setPanel("scene")}>
-                    <Text style={styles.footerText}>3D场景</Text>
-                </Pressable>
-                <Pressable
-                    style={styles.footerItem}
-                    onPress={() => {
-                        if (selected) {
-                            setObjects((list) => list.map((o) => (o.id === selected.id ? { ...o, visible: !o.visible } : o)));
-                            repaint();
-                        }
-                    }}
-                >
-                    {selected?.visible === false ? (
-                        <EyeOff size={14} color={c.textDim} strokeWidth={2} />
-                    ) : (
-                        <Eye size={14} color={c.textDim} strokeWidth={2} />
-                    )}
-                    <Text style={styles.footerText}>显隐</Text>
-                </Pressable>
-                <Text style={styles.footerHint} numberOfLines={1}>
-                    {selected ? selected.name : params.id ? `来源画布 ${params.id}` : "点画布选中，拖拽转视角"}
-                </Text>
             </View>
         </View>
     );
 }
-
 const useStyles = makeStyles((c) => ({
     root: { flex: 1, backgroundColor: c.bg },
+    topTitle: { color: c.text, fontSize: font.lg, fontWeight: "700" },
+    segItemOn: { backgroundColor: c.accent },
+    segTextOn: { color: c.accentText },
+    roundIcon: { width: 32, height: 32, alignItems: "center", justifyContent: "center" },
+    axis: { position: "absolute", right: 52, top: 14, width: 64, height: 34 },
+    axisDot: { position: "absolute", width: 7, height: 7, borderRadius: 4 },
+    axisLine: { position: "absolute", height: 1, backgroundColor: c.border },
+    leftPanel: {
+        position: "absolute",
+        left: 0,
+        top: 0,
+        bottom: 0,
+        backgroundColor: c.surface,
+        borderRightWidth: 1,
+        borderRightColor: c.border,
+        zIndex: 20,
+        elevation: 20,
+    },
+    searchBox: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        margin: gap.md,
+        paddingHorizontal: 10,
+        height: 36,
+        borderRadius: radius.sm,
+        borderWidth: 1,
+        borderColor: c.border,
+        backgroundColor: c.surfaceAlt,
+    },
+    searchInput: { flex: 1, color: c.text, fontSize: font.sm, padding: 0 },
+    groupLabel: { color: c.textDim, fontSize: font.xs, fontWeight: "600", paddingHorizontal: gap.md, paddingTop: gap.sm, paddingBottom: 4 },
+    groupEmpty: { color: c.textFaint, fontSize: font.xs, paddingHorizontal: gap.md, paddingBottom: 6 },
+    treeRow: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        marginHorizontal: 8,
+        paddingHorizontal: 8,
+        paddingVertical: 10,
+        borderRadius: radius.sm,
+    },
+    treeRowOn: { backgroundColor: c.surfaceAlt },
+    treeName: { flex: 1, color: c.text, fontSize: font.sm },
+    rightPanel: {
+        position: "absolute",
+        right: 0,
+        top: 0,
+        bottom: 0,
+        backgroundColor: c.surface,
+        borderLeftWidth: 1,
+        borderLeftColor: c.border,
+        zIndex: 20,
+        elevation: 20,
+    },
+    pill: {
+        position: "absolute",
+        alignSelf: "center",
+        bottom: 16,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 2,
+        paddingHorizontal: 8,
+        height: 46,
+        borderRadius: radius.pill,
+        backgroundColor: c.surface,
+        borderWidth: 1,
+        borderColor: c.border,
+        shadowColor: "#000",
+        shadowOpacity: 0.18,
+        shadowRadius: 16,
+        shadowOffset: { width: 0, height: 8 },
+        elevation: 8,
+    },
+    pillBtn: { width: 34, height: 34, alignItems: "center", justifyContent: "center" },
+    timelineStrip: {
+        position: "absolute",
+        left: 0,
+        right: 0,
+        bottom: 0,
+        height: 3,
+        backgroundColor: c.surfaceAlt,
+    },
+    timelineFill: { height: 3, backgroundColor: c.accent },
     top: {
         flexDirection: "row",
         alignItems: "center",

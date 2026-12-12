@@ -11,8 +11,8 @@ import {
     Video as VideoIcon,
     X,
 } from "lucide-react-native";
-import { useEffect, useMemo, useState } from "react";
-import { Image, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Image, PanResponder, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 
 import { fetchPrompts, type PromptItem } from "../../lib/api-extra";
 import { useAppStore } from "../../lib/store";
@@ -49,6 +49,8 @@ export function CanvasSidePanel({
     onLocate,
     onInsertPrompt,
     onClose,
+    width = 300,
+    onResize,
 }: {
     nodes: CanvasNodeData[];
     selectedIds: string[];
@@ -56,6 +58,8 @@ export function CanvasSidePanel({
     onLocate: (nodeId: string) => void;
     onInsertPrompt?: (text: string) => void;
     onClose: () => void;
+    width?: number;
+    onResize?: (width: number) => void;
 }) {
     const styles = useStyles();
     const c = useColors();
@@ -64,6 +68,20 @@ export function CanvasSidePanel({
     const [keyword, setKeyword] = useState("");
     const [filter, setFilter] = useState("all");
     const [prompts, setPrompts] = useState<PromptItem[]>([]);
+
+    // 拖右边缘调宽度（网页端 PanelResizeHandle 的手机等价物）
+    const live = useRef({ width, onResize });
+    live.current = { width, onResize };
+    const drag = useRef(
+        PanResponder.create({
+            onStartShouldSetPanResponder: () => true,
+            onMoveShouldSetPanResponder: () => true,
+            onPanResponderMove: (_, g) => {
+                const next = Math.min(420, Math.max(220, live.current.width + g.dx));
+                live.current.onResize?.(next);
+            },
+        }),
+    ).current;
 
     useEffect(() => {
         if (tab !== "prompts" || prompts.length) return;
@@ -93,7 +111,7 @@ export function CanvasSidePanel({
     const filterLabel = FILTERS.find((f) => f.key === filter)?.label ?? "全部";
 
     return (
-        <View style={styles.root}>
+        <View style={[styles.root, { width }]}>
             <View style={styles.tabs}>
                 {(
                     [
@@ -114,6 +132,10 @@ export function CanvasSidePanel({
                 <Pressable onPress={onClose} hitSlop={8} style={styles.closeBtn}>
                     <X size={16} color={c.textDim} strokeWidth={2} />
                 </Pressable>
+            </View>
+
+            <View style={styles.resizeHandle} {...drag.panHandlers}>
+                <View style={styles.resizeBar} />
             </View>
 
             {tab === "canvas" ? (
@@ -218,13 +240,14 @@ const useStyles = makeStyles((c) => ({
         left: 0,
         top: 0,
         bottom: 0,
-        width: 300,
         zIndex: 20,
         elevation: 20,
         backgroundColor: c.surface,
         borderRightWidth: 1,
         borderRightColor: c.border,
     },
+    resizeHandle: { position: "absolute", right: -6, top: 0, bottom: 0, width: 16, alignItems: "center", justifyContent: "center", zIndex: 30 },
+    resizeBar: { width: 3, height: 48, borderRadius: 2, backgroundColor: c.border },
     tabs: { flexDirection: "row", alignItems: "center", gap: 18, paddingHorizontal: 16, paddingTop: 14 },
     tabBtn: { paddingBottom: 6 },
     tabText: { color: c.text, fontSize: font.md, fontWeight: "600" },

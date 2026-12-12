@@ -194,6 +194,7 @@ export default function CanvasScreen() {
     const [previewUri, setPreviewUri] = useState<string | null>(null);
     const [cameraNode, setCameraNode] = useState<string | null>(null);
     const [sideOpen, setSideOpen] = useState(true);
+    const [sideWidth, setSideWidth] = useState(300);
     const { width: winW, height: winH } = useWindowDimensions();
     const isLandscape = winW > winH;
     const [toolbarExpanded, setToolbarExpanded] = useState(false);
@@ -1228,6 +1229,8 @@ export default function CanvasScreen() {
                 <CanvasSidePanel
                     nodes={nodes}
                     selectedIds={selectedIds}
+                    width={sideWidth}
+                    onResize={setSideWidth}
                     resolveImage={(n) => imageUriOf(n, serverUrl)}
                     onLocate={(nodeId) => {
                         const n = nodes.find((x) => x.id === nodeId);
@@ -1463,7 +1466,7 @@ export default function CanvasScreen() {
                     );
                 })()}
 
-                <View style={[styles.zoomWrap, sideOpen ? { left: 312 } : null]}>
+                <View style={[styles.zoomWrap, sideOpen ? { left: sideWidth + 12 } : null]}>
                     <Pressable
                         style={styles.zoomIconBtn}
                         onPress={() => {
