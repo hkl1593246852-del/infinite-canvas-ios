@@ -2099,6 +2099,15 @@ function NodeCard(props: NodeCardProps) {
             ]}
             {...drag.panHandlers}
         >
+            {/* 节点内容按世界坐标排布，再整体 scale，保证文字/图标跟着画布缩放 */}
+            <View
+                style={{
+                    width: node.width,
+                    height: node.height,
+                    transform: [{ scale }],
+                    transformOrigin: "top left",
+                }}
+            >
             <Pressable style={{ flex: 1 }} onPress={props.onSelect} onLongPress={props.onLongPress} delayLongPress={320}>
                 {node.type === CanvasNodeType.Director ? (
                     <View style={styles.directorBody}>
@@ -2130,6 +2139,7 @@ function NodeCard(props: NodeCardProps) {
                     <Text style={styles.resizeGlyph}>⤡</Text>
                 </View>
             ) : null}
+            </View>
         </View>
     );
 }
