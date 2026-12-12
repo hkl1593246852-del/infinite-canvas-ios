@@ -636,7 +636,19 @@ export default function DirectorScreen() {
                     const dist = Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY);
                     if (d.lastDist > 0) {
                         const k = d.lastDist / Math.max(1, dist);
-                        setOrbit((o) => ({ ...o, dist: Math.min(30, Math.max(1.2, o.dist * k)) }));
+                        const snap = stateRef.current;
+                        const camId = snap.mode === "camera" ? snap.activeCam : null;
+                        const cam = camId ? snap.objects.find((o) => o.id === camId && o.kind === "camera") : null;
+                        if (cam) {
+                            setObjects((list) =>
+                                list.map((o) =>
+                                    o.id === cam.id ? { ...o, fov: Math.min(120, Math.max(10, o.fov / k)) } : o,
+                                ),
+                            );
+                            repaint();
+                        } else {
+                            setOrbit((o) => ({ ...o, dist: Math.min(30, Math.max(1.2, o.dist * k)) }));
+                        }
                     }
                     d.lastDist = dist;
                     const mx = (a.pageX + b.pageX) / 2;
@@ -673,6 +685,25 @@ export default function DirectorScreen() {
                 d.lastY = y;
                 d.travel += Math.abs(dx) + Math.abs(dy);
                 if (Math.abs(dx) + Math.abs(dy) > 1) d.mode = "orbit";
+                const snap = stateRef.current;
+                const camId = snap.mode === "camera" ? snap.activeCam : null;
+                const cam = camId ? snap.objects.find((o) => o.id === camId && o.kind === "camera") : null;
+                if (cam) {
+                    // 机位视角：拖动直接转机位（水平朝向 + 俯仰），改完立刻重画
+                    setObjects((list) =>
+                        list.map((o) =>
+                            o.id === cam.id
+                                ? {
+                                      ...o,
+                                      ry: o.ry - dx * 0.35,
+                                      pitch: Math.min(60, Math.max(-60, (o.pitch ?? 0) + dy * 0.25)),
+                                  }
+                                : o,
+                        ),
+                    );
+                    repaint();
+                    return;
+                }
                 setOrbit((o) => ({
                     ...o,
                     yaw: o.yaw - dx * 0.012,
