@@ -310,12 +310,15 @@ export function PromptSheet({
                 </Pressable>
             </View>
 
-            {/* 模型下拉 */}
-            <Modal visible={modelOpen} transparent animationType="fade" onRequestClose={() => setModelOpen(false)}>
-                <Pressable style={styles.backdrop} onPress={() => setModelOpen(false)} />
-                <View style={[styles.pickerSheet, { paddingBottom: insets.bottom + 12 }]}>
+            {/* 浮层：点按钮向上展开，点外部收起（对齐官方 Popover placement=topLeft） */}
+            {modelOpen || settingsOpen || libraryOpen ? (
+                <Pressable style={styles.popScrim} onPress={() => { setModelOpen(false); setSettingsOpen(false); setLibraryOpen(false); }} />
+            ) : null}
+
+            {modelOpen ? (
+                <View style={styles.popCard}>
                     <Text style={styles.pickerTitle}>选择模型</Text>
-                    <ScrollView style={{ maxHeight: 380 }}>
+                    <ScrollView style={{ maxHeight: 260 }} keyboardShouldPersistTaps="handled">
                         {models.length === 0 ? <Text style={styles.pickerEmpty}>没有可选模型，先去设置里填令牌</Text> : null}
                         {models.map((m) => (
                             <Pressable
@@ -334,18 +337,12 @@ export function PromptSheet({
                         ))}
                     </ScrollView>
                 </View>
-            </Modal>
+            ) : null}
 
-            {/* 图像设置：质量 / 尺寸 / 宽高比 / 输出格式 / 张数 */}
-            <Modal visible={settingsOpen} animationType="slide" onRequestClose={() => setSettingsOpen(false)}>
-                <View style={[styles.settingsRoot, { paddingTop: insets.top + 6, paddingBottom: insets.bottom + 8 }]}>
-                    <View style={styles.settingsHead}>
-                        <Text style={styles.settingsTitle}>图像设置</Text>
-                        <Pressable onPress={() => setSettingsOpen(false)} hitSlop={10} style={styles.roundBtn}>
-                            <Text style={styles.roundBtnText}>×</Text>
-                        </Pressable>
-                    </View>
-                    <ScrollView contentContainerStyle={styles.settingsBody} keyboardShouldPersistTaps="handled">
+            {settingsOpen ? (
+                <View style={[styles.popCard, { maxHeight: 480 }]}>
+                    <Text style={styles.pickerTitle}>图像设置</Text>
+                    <ScrollView contentContainerStyle={{ gap: 10, paddingBottom: 6 }} keyboardShouldPersistTaps="handled">
                         <ImageSettingsContent
                             quality={quality}
                             size={size}
@@ -360,19 +357,14 @@ export function PromptSheet({
                             onFormat={setFormat}
                             onSnap16={setSnap16}
                         />
-                        <Pressable style={styles.settingsDone} onPress={() => setSettingsOpen(false)}>
-                            <Text style={styles.settingsDoneText}>完成</Text>
-                        </Pressable>
                     </ScrollView>
                 </View>
-            </Modal>
+            ) : null}
 
-            {/* 提示词库 */}
-            <Modal visible={libraryOpen} transparent animationType="fade" onRequestClose={() => setLibraryOpen(false)}>
-                <Pressable style={styles.backdrop} onPress={() => setLibraryOpen(false)} />
-                <View style={[styles.pickerSheet, { paddingBottom: insets.bottom + 12 }]}>
+            {libraryOpen ? (
+                <View style={[styles.popCard, { maxHeight: 340 }]}>
                     <Text style={styles.pickerTitle}>提示词库</Text>
-                    <ScrollView style={{ maxHeight: 420 }}>
+                    <ScrollView keyboardShouldPersistTaps="handled">
                         {libraryItems.length === 0 ? <Text style={styles.pickerEmpty}>提示词库是空的</Text> : null}
                         {libraryItems.map((p) => (
                             <Pressable
@@ -390,7 +382,7 @@ export function PromptSheet({
                         ))}
                     </ScrollView>
                 </View>
-            </Modal>
+            ) : null}
 
             {/* 放大编辑 */}
             <Modal visible={expanded} animationType="slide" onRequestClose={() => setExpanded(false)}>
@@ -575,6 +567,24 @@ const useStyles = makeStyles((c) => ({
     settingsText: { color: c.text, fontSize: 12, fontWeight: "600" },
     creditsText: { color: c.textDim, fontSize: 12, fontVariant: ["tabular-nums"] },
     backdrop: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: c.overlay },
+    popScrim: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 24 },
+    popCard: {
+        position: "absolute",
+        left: 12,
+        right: 12,
+        bottom: 104,
+        zIndex: 25,
+        padding: 14,
+        borderRadius: 18,
+        backgroundColor: c.surface,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: c.border,
+        shadowColor: "#000",
+        shadowOpacity: 0.16,
+        shadowRadius: 24,
+        shadowOffset: { width: 0, height: 10 },
+        elevation: 14,
+    },
     pickerSheet: {
         position: "absolute",
         left: 0,

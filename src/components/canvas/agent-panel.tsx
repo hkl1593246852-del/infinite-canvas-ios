@@ -198,6 +198,7 @@ export function CanvasAgentPanel({
     const [skillList, setSkillList] = useState<AgentSkill[]>([]);
     // 官方：面板窄到 440px 以下时参数 chip 只留图标
     const compact = panelW < 440;
+    const popOpen = picker !== null || skillOpen || contextOpen;
     const scrollRef = useRef<ScrollView>(null);
 
     const models = useMemo(() => {
@@ -582,44 +583,37 @@ export function CanvasAgentPanel({
                 </Pressable>
             </Modal>
 
-            {/* 文本模型选择（官方 ModelPicker） */}
-            <Modal visible={picker === "model"} transparent animationType="fade" onRequestClose={() => setPicker(null)}>
-                <Pressable style={styles.sheetBackdrop} onPress={() => setPicker(null)}>
-                    <View style={styles.sheet}>
-                        <Text style={styles.sheetTitle}>文本模型</Text>
-                        <ScrollView style={{ maxHeight: 360 }}>
-                            {models.list.map((v) => {
-                                const on = models.chosen === v;
-                                return (
-                                    <Pressable
-                                        key={v}
-                                        style={styles.sheetRow}
-                                        onPress={() => {
-                                            setModel(v);
-                                            h.select();
-                                            setPicker(null);
-                                        }}
-                                    >
-                                        <Text style={[styles.sheetRowText, on ? { color: c.accent, fontWeight: "600" } : null]}>{v}</Text>
-                                        {on ? <View style={styles.sheetDot} /> : null}
-                                    </Pressable>
-                                );
-                            })}
-                        </ScrollView>
-                    </View>
-                </Pressable>
-            </Modal>
+            {/* 面板内浮层：点按钮向上展开，点面板空白收起（官方 Popover placement=topLeft） */}
+            {popOpen ? (
+                <Pressable style={styles.popScrim} onPress={() => { setPicker(null); setSkillOpen(false); setContextOpen(false); }} />
+            ) : null}
 
-            {/* 图像设置（官方 CanvasImageSettingsPopover，showCount=false） */}
-            <Modal visible={picker === "image"} animationType="slide" onRequestClose={() => setPicker(null)}>
-                <View style={[styles.settingsRoot, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 8 }]}>
-                    <View style={styles.settingsHead}>
-                        <Text style={styles.settingsTitle}>图像设置</Text>
-                        <Pressable onPress={() => setPicker(null)} hitSlop={10} style={styles.iconBtn}>
-                            <X size={18} color={c.text} strokeWidth={2} />
-                        </Pressable>
-                    </View>
-                    <ScrollView contentContainerStyle={styles.settingsBody} keyboardShouldPersistTaps="handled">
+            {picker === "model" ? (
+                <View style={[styles.popCard, { maxHeight: 300 }]}>
+                    <Text style={styles.popTitle}>文本模型</Text>
+                    <ScrollView keyboardShouldPersistTaps="handled">
+                        {models.list.map((v) => (
+                            <Pressable
+                                key={v}
+                                style={styles.sheetRow}
+                                onPress={() => {
+                                    setModel(v);
+                                    h.select();
+                                    setPicker(null);
+                                }}
+                            >
+                                <Text style={[styles.sheetRowText, models.chosen === v ? { color: c.accent } : null]}>{v}</Text>
+                                {models.chosen === v ? <View style={styles.sheetDot} /> : null}
+                            </Pressable>
+                        ))}
+                    </ScrollView>
+                </View>
+            ) : null}
+
+            {picker === "image" ? (
+                <View style={[styles.popCard, { maxHeight: 440 }]}>
+                    <Text style={styles.popTitle}>图像设置</Text>
+                    <ScrollView contentContainerStyle={{ gap: 10, paddingBottom: 4 }} keyboardShouldPersistTaps="handled">
                         <ImageSettingsContent
                             quality={imageQuality}
                             size={imageSize}
@@ -635,41 +629,29 @@ export function CanvasAgentPanel({
                         />
                     </ScrollView>
                 </View>
-            </Modal>
+            ) : null}
 
-            {/* 视频设置（官方 CanvasVideoSettingsPopover，visualOnly） */}
-            <Modal visible={picker === "video"} animationType="slide" onRequestClose={() => setPicker(null)}>
-                <View style={[styles.settingsRoot, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 8 }]}>
-                    <View style={styles.settingsHead}>
-                        <Text style={styles.settingsTitle}>视频设置</Text>
-                        <Pressable onPress={() => setPicker(null)} hitSlop={10} style={styles.iconBtn}>
-                            <X size={18} color={c.text} strokeWidth={2} />
-                        </Pressable>
-                    </View>
-                    <ScrollView contentContainerStyle={styles.settingsBody} keyboardShouldPersistTaps="handled">
+            {picker === "video" ? (
+                <View style={[styles.popCard, { maxHeight: 400 }]}>
+                    <Text style={styles.popTitle}>视频设置</Text>
+                    <ScrollView contentContainerStyle={{ gap: 10, paddingBottom: 4 }} keyboardShouldPersistTaps="handled">
                         <VideoSettingsContent quality={videoQuality} size={videoSize} onQuality={setVideoQuality} onSize={setVideoSize} />
                     </ScrollView>
                 </View>
-            </Modal>
+            ) : null}
 
-            {/* Skill 弹层（官方 canvas-agent-skill-popover） */}
-            <Modal visible={skillOpen} animationType="slide" onRequestClose={() => setSkillOpen(false)}>
-                <View style={[styles.settingsRoot, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 8 }]}>
-                    <View style={styles.settingsHead}>
-                        <Text style={styles.settingsTitle}>Skill</Text>
-                        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                            {skillTab === "user" ? (
-                                <Pressable
-                                    style={styles.importBtn}
-                                    onPress={() => Alert.alert("导入 Skill", "导入 Markdown 或文本创建 Skill：把文件内容粘到「新建 Skill」里保存。")}
-                                >
-                                    <Text style={styles.importText}>导入</Text>
-                                </Pressable>
-                            ) : null}
-                            <Pressable onPress={() => setSkillOpen(false)} hitSlop={10} style={styles.iconBtn}>
-                                <X size={18} color={c.text} strokeWidth={2} />
+            {skillOpen ? (
+                <View style={[styles.popCard, { maxHeight: 400 }]}>
+                    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+                        <Text style={styles.popTitle}>Skill</Text>
+                        {skillTab === "user" ? (
+                            <Pressable
+                                style={styles.importBtn}
+                                onPress={() => Alert.alert("导入 Skill", "导入 Markdown 或文本创建 Skill：把文件内容粘到「新建 Skill」里保存。")}
+                            >
+                                <Text style={styles.importText}>导入</Text>
                             </Pressable>
-                        </View>
+                        ) : null}
                     </View>
                     <View style={styles.skillTabs}>
                         {(["system", "user"] as const).map((t) => (
@@ -679,21 +661,17 @@ export function CanvasAgentPanel({
                                 </Text>
                             </Pressable>
                         ))}
-                        <TextInput
-                            value={skillQuery}
-                            onChangeText={setSkillQuery}
-                            placeholder="搜索 Skill"
-                            placeholderTextColor={c.textFaint}
-                            style={styles.skillSearch}
-                        />
                     </View>
-                    <ScrollView contentContainerStyle={styles.settingsBody}>
+                    <TextInput
+                        value={skillQuery}
+                        onChangeText={setSkillQuery}
+                        placeholder="搜索 Skill"
+                        placeholderTextColor={c.textFaint}
+                        style={styles.skillSearch}
+                    />
+                    <ScrollView style={{ marginTop: 8 }} keyboardShouldPersistTaps="handled">
                         {filteredSkills.length === 0 ? (
-                            <View style={styles.skillEmpty}>
-                                <Text style={styles.skillEmptyText}>
-                                    {skillTab === "system" ? "服务器还没下发通用 Skill" : "导入 Markdown 或文本创建 Skill"}
-                                </Text>
-                            </View>
+                            <Text style={styles.skillEmptyText}>{skillTab === "system" ? "服务器还没下发通用 Skill" : "导入 Markdown 或文本创建 Skill"}</Text>
                         ) : null}
                         {filteredSkills.map((sk) => {
                             const on = skills.includes(sk.name);
@@ -707,9 +685,7 @@ export function CanvasAgentPanel({
                                         setSkillOpen(false);
                                     }}
                                 >
-                                    <View style={styles.skillIcon}>
-                                        <Wrench size={14} color={on ? c.accent : c.textDim} strokeWidth={2} />
-                                    </View>
+                                    <Wrench size={14} color={on ? c.accent : c.textDim} strokeWidth={2} />
                                     <View style={{ flex: 1, minWidth: 0 }}>
                                         <Text style={[styles.skillName, on ? { color: c.accent } : null]} numberOfLines={1}>
                                             {sk.name}
@@ -724,20 +700,18 @@ export function CanvasAgentPanel({
                         })}
                     </ScrollView>
                 </View>
-            </Modal>
+            ) : null}
 
-            {/* 上下文占用（官方 Popover） */}
-            <Modal visible={contextOpen} transparent animationType="fade" onRequestClose={() => setContextOpen(false)}>
-                <Pressable style={styles.sheetBackdrop} onPress={() => setContextOpen(false)}>
-                    <View style={styles.sheet}>
-                        <Text style={styles.sheetTitle}>当前会话 · 上下文预算占用</Text>
-                        <Text style={styles.contextHero}>{contextTokens} / 8192 Token</Text>
-                        <Text style={styles.sheetRowText}>
-                            剩余 {Math.max(0, 8192 - contextTokens)} · 估算值，不是计费 Token
-                        </Text>
+            {contextOpen ? (
+                <View style={styles.popCard}>
+                    <Text style={styles.popTitle}>上下文预算占用</Text>
+                    <Text style={styles.contextHero}>{contextTokens} / 8192 Token</Text>
+                    <Text style={styles.skillDesc}>剩余 {Math.max(0, 8192 - contextTokens)} · 会话估算，不是计费 Token</Text>
+                    <View style={{ height: 8, borderRadius: 4, backgroundColor: c.border, marginTop: 10, overflow: "hidden" }}>
+                        <View style={{ width: `${Math.min(100, (contextTokens / 8192) * 100)}%`, height: 8, backgroundColor: c.accent }} />
                     </View>
-                </Pressable>
-            </Modal>
+                </View>
+            ) : null}
         </View>
     );
 }
@@ -946,6 +920,25 @@ const useStyles = makeStyles((c) => ({
     skillName: { color: c.text, fontSize: font.sm, fontWeight: "600" },
     skillDesc: { color: c.textFaint, fontSize: 11, marginTop: 2 },
     contextHero: { color: c.text, fontSize: 20, fontWeight: "700", marginVertical: 6 },
+    popScrim: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 40 },
+    popCard: {
+        position: "absolute",
+        left: 8,
+        right: 8,
+        bottom: 96,
+        zIndex: 41,
+        padding: 14,
+        borderRadius: 18,
+        backgroundColor: c.surface,
+        borderWidth: 1,
+        borderColor: c.border,
+        shadowColor: "#000",
+        shadowOpacity: 0.16,
+        shadowRadius: 24,
+        shadowOffset: { width: 0, height: 10 },
+        elevation: 14,
+    },
+    popTitle: { color: c.text, fontSize: font.md, fontWeight: "700" },
     sendBtn: {
         width: 40,
         height: 40,
