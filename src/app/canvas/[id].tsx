@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import {
+    type GestureResponderEvent,
     ActivityIndicator,
     Alert,
     Image,
@@ -21,6 +22,9 @@ import Slider from "@react-native-community/slider";
 import {
     Aperture,
     Bot,
+    FolderPlus,
+    Info,
+    Scissors,
     LayoutGrid,
     Menu,
     Moon,
@@ -70,6 +74,7 @@ import { NodeEditorModal } from "../../components/canvas/editor";
 import { NodeListDrawer, PromptSheet } from "../../components/canvas/panels";
 import { CanvasSidePanel } from "../../components/canvas/side-panel";
 import { CanvasAgentPanel, type AgentTool } from "../../components/canvas/agent-panel";
+import { CanvasNodeToolbar, type NodeTool } from "../../components/canvas/node-toolbar";
 import { BottomSheet, NodeTypeSheet, SheetList, type SheetItem } from "../../components/canvas/sheets";
 
 type Viewport = { tx: number; ty: number; k: number };
@@ -201,7 +206,7 @@ export default function CanvasScreen() {
     const [addOpen, setAddOpen] = useState(false);
     const [moreOpen, setMoreOpen] = useState(false);
     const [titleOpen, setTitleOpen] = useState(false);
-    const [nodeMenu, setNodeMenu] = useState<string | null>(null);
+    const [ctxMenu, setCtxMenu] = useState<{ nodeId: string; x: number; y: number } | null>(null);
     const [listOpen, setListOpen] = useState(false);
     const [miniMapOpen, setMiniMapOpen] = useState(false);
     const [editorId, setEditorId] = useState<string | null>(null);
@@ -905,123 +910,51 @@ export default function CanvasScreen() {
         [h, minimap, stageSize.h, stageSize.w],
     );
 
+    const deleteNodeById = useCallback(
+        (id: string) => {
+            h.warn();
+            patch((p) => ({
+                ...p,
+                nodes: p.nodes.filter((n) => n.id !== id),
+                connections: p.connections.filter((c) => c.fromNodeId !== id && c.toNodeId !== id),
+            }));
+            setSelectedIds((prev) => prev.filter((x) => x !== id));
+        },
+        [h, patch],
+    );
+
+    /** 复制节点；withConfig 为真时只带生成配置（清空内容与状态），对应网页端「复制生成配置」 */
+    const duplicateNode = useCallback(
+        (id: string, withConfig: boolean) => {
+            const node = nodes.find((n) => n.id === id);
+            if (!node) return;
+            h.tap();
+            const spot = nextSpot(nodes, { x: node.position.x + 40, y: node.position.y + 40 });
+            const copy = {
+                ...node,
+                id: uid(node.type),
+                title: withConfig ? `${node.title} 配置` : `${node.title} 副本`,
+                position: spot,
+                metadata: withConfig
+                    ? {
+                          ...node.metadata,
+                          content: undefined,
+                          status: "idle" as const,
+                          references: undefined,
+                          errorDetails: undefined,
+                      }
+                    : node.metadata,
+            };
+            patch((p) => ({ ...p, nodes: [...p.nodes, copy] }));
+            setSelectedIds([copy.id]);
+        },
+        [h, nodes, patch],
+    );
+
     const resetView = useCallback(() => {
         h.select();
         setVp({ tx: 16, ty: 16, k: 0.6 });
     }, [h]);
-    const nodeMenuItems = useMemo<SheetItem[]>(() => {
-        const node = nodes.find((n) => n.id === nodeMenu);
-        if (!node) return [];
-        return [
-            ...(node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Config
-                ? [
-                      {
-                          key: "camera",
-                          label: "摄像机参数",
-                          subtitle: cameraHint(node.metadata) || "相机 / 镜头 / 焦距 / 光圈",
-                          onPress: () => setCameraNode(node.id),
-                      },
-                  ]
-                : []),
-            ...(node.type === CanvasNodeType.Image
-                ? [
-                      { key: "preview", label: "查看原图", onPress: () => void nodeImageOps(node.id, "preview") },
-                      { key: "replace", label: "替换图片（相册）", onPress: () => void nodeImageOps(node.id, "replace") },
-                      { key: "crop", label: "裁剪为 1:1", onPress: () => void nodeImageOps(node.id, "crop") },
-                      { key: "crop169", label: "裁剪为 16:9", onPress: () => void nodeImageOps(node.id, "crop169") },
-                      { key: "rotate", label: "旋转 90°", onPress: () => void nodeImageOps(node.id, "rotate") },
-                      { key: "asset", label: "保存到我的素材", onPress: () => void nodeImageOps(node.id, "asset") },
-                  ]
-                : []),
-            ...(node.type === CanvasNodeType.Config
-                ? [
-                      {
-                          key: "batch",
-                          label: "按配置批量生成",
-                          subtitle: "读取上游文本与参考图，按节点配置出图",
-                          onPress: () => void runConfigBatch(node),
-                      },
-                  ]
-                : []),
-            { key: "edit", label: "编辑", onPress: () => setEditorId(node.id) },
-            {
-                key: "star",
-                label: node.metadata?.starred ? "取消星标" : "添加星标",
-                onPress: () =>
-                    patch((p) => ({
-                        ...p,
-                        nodes: p.nodes.map((n) => (n.id === node.id ? { ...n, metadata: { ...n.metadata, starred: !n.metadata?.starred } } : n)),
-                    })),
-            },
-            {
-                key: "group",
-                label: "创建编组",
-                onPress: () =>
-                    patch((p) => ({
-                        ...p,
-                        nodes: p.nodes.map((n) => (n.id === node.id ? { ...n, metadata: { ...n.metadata, groupId: uid("group") } } : n)),
-                    })),
-            },
-            {
-                key: "json",
-                label: "查看节点信息",
-                onPress: () => Alert.alert(node.title || "节点", JSON.stringify(node, null, 2).slice(0, 1200)),
-            },
-            {
-                key: "rename",
-                label: "重命名",
-                onPress: () =>
-                    Alert.prompt?.("重命名节点", node.title, (text) => {
-                        if (text?.trim()) patch((p) => ({ ...p, nodes: p.nodes.map((n) => (n.id === node.id ? { ...n, title: text.trim() } : n)) }));
-                    }),
-            },
-            {
-                key: "dup",
-                label: "复制一份",
-                onPress: () => {
-                    const spot = nextSpot(nodes, { x: node.position.x + 40, y: node.position.y + 40 });
-                    patch((p) => ({ ...p, nodes: [...p.nodes, { ...node, id: uid(node.type), title: `${node.title} 副本`, position: spot }] }));
-                },
-            },
-            { key: "save", label: "保存", subtitle: dirty ? "有未保存的改动" : "已保存", onPress: () => void save() },
-            {
-                key: "audit",
-                label: "合规检测",
-                onPress: async () => {
-                    const text = String(node.metadata?.prompt ?? node.metadata?.content ?? node.title);
-                    if (!fitKey) {
-                        Alert.alert("需要令牌", "设置里填上 GouGouAPI 令牌才能跑合规检测。");
-                        return;
-                    }
-                    try {
-                        const reply = await chatCompletion({
-                            fitBaseUrl,
-                            fitKey,
-                            model: "gpt-4o-mini",
-                            messages: [
-                                { role: "system", content: "你是内容合规审核。用一句中文回答：通过 / 需要注意（说明原因）。" },
-                                { role: "user", content: text },
-                            ],
-                        });
-                        Alert.alert("合规检测", reply || "无结论");
-                    } catch (e) {
-                        Alert.alert("检测失败", e instanceof Error ? e.message : "未知错误");
-                    }
-                },
-            },
-            {
-                key: "delete",
-                label: "删除",
-                danger: true,
-                onPress: () =>
-                    patch((p) => ({
-                        ...p,
-                        nodes: p.nodes.filter((n) => n.id !== node.id),
-                        connections: p.connections.filter((cc) => cc.fromNodeId !== node.id && cc.toNodeId !== node.id),
-                    })),
-            },
-        ];
-    }, [dirty, fitBaseUrl, fitKey, nodeMenu, nodes, patch, save]);
 
     const generate = useCallback(
         async (opts: { ratio: string; duration: string; count: number } = { ratio: "自动", duration: "5s", count: 1 }) => {
@@ -1399,10 +1332,10 @@ export default function CanvasScreen() {
                             allPositions={Object.fromEntries(nodes.map((n) => [n.id, n.position]))}
                             onSelect={() => setSelectedIds([node.id])}
                             onOpen={() => setEditorId(node.id)}
-                            onLongPress={() => {
+                            onLongPress={(e) => {
                                 setSelectedIds([node.id]);
                                 h.longPress();
-                                setNodeMenu(node.id);
+                                setCtxMenu({ nodeId: node.id, x: e.nativeEvent.pageX, y: e.nativeEvent.pageY });
                             }}
                             onDragStart={() => startDrag(node.id)}
                             onDragMove={(dx, dy, positions) => moveSelection(node.id, dx, dy, positions)}
@@ -1428,6 +1361,104 @@ export default function CanvasScreen() {
                         }}
                     />
                 ) : null}
+
+                {(() => {
+                    if (selectedIds.length !== 1) return null;
+                    const n = nodes.find((x) => x.id === selectedIds[0]);
+                    if (!n) return null;
+                    const isImage = n.type === CanvasNodeType.Image || n.type === CanvasNodeType.Panorama;
+                    const hasContent = Boolean(n.metadata?.content);
+                    const items: NodeTool[] = [
+                        {
+                            key: "info",
+                            label: "信息",
+                            icon: <Info size={15} color="#f3f3f3" strokeWidth={2} />,
+                            onPress: () =>
+                                Alert.alert(
+                                    n.title || "节点",
+                                    `${NODE_LABEL[n.type]} · ${Math.round(n.width)}×${Math.round(n.height)}\n状态：${n.metadata?.status ?? "idle"}` +
+                                        (n.metadata?.prompt ? `\n提示词：${String(n.metadata.prompt).slice(0, 400)}` : ""),
+                                ),
+                        },
+                        {
+                            key: "delete",
+                            label: "删除",
+                            danger: true,
+                            icon: <Trash2 size={15} color="#f87171" strokeWidth={2} />,
+                            onPress: () => deleteNodeById(n.id),
+                        },
+                    ];
+                    if (n.type === CanvasNodeType.Text) {
+                        items.push({
+                            key: "gen",
+                            label: "生图",
+                            icon: <ImageIcon size={15} color="#f3f3f3" strokeWidth={2} />,
+                            onPress: () => void generateIntoNode(n.id),
+                        });
+                    } else if (isImage && !hasContent) {
+                        items.push({
+                            key: "upload",
+                            label: n.type === CanvasNodeType.Panorama ? "上传全景" : "上传图片",
+                            icon: <Upload size={15} color="#f3f3f3" strokeWidth={2} />,
+                            onPress: () => void nodeImageOps(n.id, "replace"),
+                        });
+                    } else if (isImage && hasContent) {
+                        items.push(
+                            {
+                                key: "replace",
+                                label: "替换图片",
+                                icon: <Upload size={15} color="#f3f3f3" strokeWidth={2} />,
+                                onPress: () => void nodeImageOps(n.id, "replace"),
+                            },
+                            {
+                                key: "crop",
+                                label: "裁剪",
+                                icon: <Scissors size={15} color="#f3f3f3" strokeWidth={2} />,
+                                onPress: () => void nodeImageOps(n.id, "crop"),
+                            },
+                            {
+                                key: "rotate",
+                                label: "旋转",
+                                icon: <RotateCw size={15} color="#f3f3f3" strokeWidth={2} />,
+                                onPress: () => void nodeImageOps(n.id, "rotate"),
+                            },
+                            {
+                                key: "asset",
+                                label: "存素材",
+                                icon: <FolderPlus size={15} color="#f3f3f3" strokeWidth={2} />,
+                                onPress: () => void nodeImageOps(n.id, "asset"),
+                            },
+                        );
+                    } else if (n.type === CanvasNodeType.Video) {
+                        items.push({
+                            key: "upload",
+                            label: hasContent ? "替换视频" : "上传视频",
+                            icon: <VideoIcon size={15} color="#f3f3f3" strokeWidth={2} />,
+                            onPress: () => void nodeImageOps(n.id, "replace"),
+                        });
+                    } else if (n.type === CanvasNodeType.Audio) {
+                        items.push({
+                            key: "upload",
+                            label: hasContent ? "替换音频" : "上传音频",
+                            icon: <Music size={15} color="#f3f3f3" strokeWidth={2} />,
+                            onPress: () => void nodeImageOps(n.id, "replace"),
+                        });
+                    } else if (n.type === CanvasNodeType.Config) {
+                        items.push({
+                            key: "batch",
+                            label: "批量生成",
+                            icon: <Settings2 size={15} color="#f3f3f3" strokeWidth={2} />,
+                            onPress: () => void runConfigBatch(n),
+                        });
+                    }
+                    return (
+                        <CanvasNodeToolbar
+                            centerX={n.position.x * vp.k + vp.tx + (n.width * vp.k) / 2}
+                            nodeTop={n.position.y * vp.k + vp.ty}
+                            items={items}
+                        />
+                    );
+                })()}
 
                 <View style={styles.zoomWrap}>
                     <Pressable
@@ -1462,6 +1493,51 @@ export default function CanvasScreen() {
                     />
                     <Text style={styles.zoomPct}>{Math.round(vp.k * 100)}%</Text>
                 </View>
+                {ctxMenu ? (
+                    <View style={styles.ctxScrim} onStartShouldSetResponder={() => true} onResponderRelease={() => setCtxMenu(null)}>
+                        <View
+                            style={[
+                                styles.ctxMenu,
+                                {
+                                    left: Math.max(8, Math.min(ctxMenu.x, stageSize.w - 176)),
+                                    top: Math.max(8, Math.min(ctxMenu.y, stageSize.h - 132)),
+                                },
+                            ]}
+                        >
+                            <Pressable
+                                style={styles.ctxItem}
+                                onPress={() => {
+                                    duplicateNode(ctxMenu.nodeId, false);
+                                    setCtxMenu(null);
+                                }}
+                            >
+                                <Plus size={15} color={c.text} strokeWidth={2} />
+                                <Text style={styles.ctxText}>复制</Text>
+                            </Pressable>
+                            <Pressable
+                                style={styles.ctxItem}
+                                onPress={() => {
+                                    duplicateNode(ctxMenu.nodeId, true);
+                                    setCtxMenu(null);
+                                }}
+                            >
+                                <Plus size={15} color={c.text} strokeWidth={2} />
+                                <Text style={styles.ctxText}>复制生成配置</Text>
+                            </Pressable>
+                            <Pressable
+                                style={styles.ctxItem}
+                                onPress={() => {
+                                    deleteNodeById(ctxMenu.nodeId);
+                                    setCtxMenu(null);
+                                }}
+                            >
+                                <Trash2 size={15} color={c.danger} strokeWidth={2} />
+                                <Text style={[styles.ctxText, { color: c.danger }]}>删除</Text>
+                            </Pressable>
+                        </View>
+                    </View>
+                ) : null}
+
                 {miniMapOpen && minimap ? (
                     <View style={styles.miniWrap}>
                         <Pressable
@@ -1774,9 +1850,6 @@ export default function CanvasScreen() {
                 />
             </BottomSheet>
 
-            <BottomSheet visible={nodeMenu !== null} onClose={() => setNodeMenu(null)} title="节点操作">
-                <SheetList items={nodeMenuItems} onClose={() => setNodeMenu(null)} />
-            </BottomSheet>
 
             <BottomSheet visible={cameraNode !== null} onClose={() => setCameraNode(null)} title="摄像机参数">
                 {cameraNode ? (
@@ -1930,7 +2003,7 @@ type NodeCardProps = {
     allPositions: Record<string, { x: number; y: number }>;
     onSelect: () => void;
     onOpen: () => void;
-    onLongPress: () => void;
+    onLongPress: (event: GestureResponderEvent) => void;
     onDragStart: () => void;
     onDragMove: (dx: number, dy: number, positions: Record<string, { x: number; y: number }>) => void;
     onDragEnd: () => void;
@@ -2216,6 +2289,23 @@ const useStyles = makeStyles((c) => ({
     bottomRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: gap.lg, paddingTop: gap.sm, gap: gap.sm },
     toolStrip: { flex: 1, marginHorizontal: gap.sm },
     toolScroll: { paddingHorizontal: 2, gap: 6, alignItems: "center" },
+    ctxScrim: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 40 },
+    ctxMenu: {
+        position: "absolute",
+        minWidth: 176,
+        borderRadius: radius.md,
+        borderWidth: 1,
+        borderColor: c.border,
+        backgroundColor: c.surface,
+        paddingVertical: 4,
+        shadowColor: "#000",
+        shadowOpacity: 0.18,
+        shadowRadius: 18,
+        shadowOffset: { width: 0, height: 10 },
+        elevation: 10,
+    },
+    ctxItem: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 9 },
+    ctxText: { color: c.text, fontSize: font.xs },
     barBtn: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
     agentBtn: {
         flexDirection: "row",
