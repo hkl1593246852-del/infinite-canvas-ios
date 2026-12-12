@@ -12,7 +12,7 @@ import {
     X,
 } from "lucide-react-native";
 import { useState } from "react";
-import { Image, Pressable, ScrollView, Switch, Text, View } from "react-native";
+import { Image, Pressable, ScrollView, Switch, Text, TextInput, View } from "react-native";
 
 import { POSE_GROUPS, POSES, type Controls } from "../../lib/skeleton";
 import { font, gap, makeStyles, radius, useColors } from "../../lib/theme";
@@ -172,6 +172,7 @@ export function ScenePanel({
                 <Toggle label="角色标签" value={scene.showLabels} onChange={(showLabels) => onChange({ showLabels })} />
                 <Toggle label="网格吸附" value={scene.snapToGrid} onChange={(snapToGrid) => onChange({ snapToGrid })} />
                 <Toggle label="地面" value={scene.showGround} onChange={(showGround) => onChange({ showGround })} />
+                <Toggle label="网格显示" value={scene.showGrid} onChange={(showGrid) => onChange({ showGrid })} />
             </Group>
         </PanelShell>
     );
@@ -188,6 +189,8 @@ export function CharacterPanel({
     snapStep = 0.05,
     captures,
     onCapture,
+    objects = [],
+    onSwitch,
 }: {
     obj: DObject;
     tab: "props" | "pose" | "capture";
@@ -198,12 +201,16 @@ export function CharacterPanel({
     snapStep?: number;
     captures?: { uri: string }[];
     onCapture?: () => void;
+    objects?: DObject[];
+    onSwitch?: (id: string) => void;
 }) {
     const styles = useStyles();
     const c = useColors();
     const [openGroup, setOpenGroup] = useState<string | null>("左肩");
 
     const setControl = (key: string, v: number) => onPatch({ controls: { ...obj.controls, [key]: v } });
+    const cameras = objects.filter((o) => o.kind === "camera");
+    const characters = objects.filter((o) => o.kind === "character");
 
     return (
         <PanelShell title={obj.kind === "camera" ? "机位" : "角色"} onClose={onClose}>
@@ -235,6 +242,82 @@ export function CharacterPanel({
                 </Group>
             ) : tab === "props" ? (
                 <>
+                    <Group title="基本">
+                        <View style={styles.stepRow}>
+                            <Text style={styles.stepLabel}>名称</Text>
+                            <TextInput
+                                value={obj.name}
+                                onChangeText={(name) => onPatch({ name })}
+                                style={styles.nameInput}
+                                placeholderTextColor={c.textFaint}
+                            />
+                        </View>
+                        {obj.kind === "character" ? (
+                            <>
+                                <Text style={styles.stepLabel}>颜色</Text>
+                                <View style={styles.swatchRow}>
+                                    {["#d27b36", "#3c89e8", "#49aa19", "#8b5cf6", "#e05d5d", "#0ea5a5", "#d4a017", "#7c8794"].map((hex) => (
+                                        <Pressable
+                                            key={hex}
+                                            onPress={() => onPatch({ colorHex: hex })}
+                                            style={[
+                                                styles.swatch,
+                                                { backgroundColor: hex },
+                                                obj.colorHex === hex ? styles.swatchOn : null,
+                                            ]}
+                                        />
+                                    ))}
+                                </View>
+                            </>
+                        ) : null}
+                    </Group>
+
+                    {obj.kind === "camera" ? (
+                        <Group title="机位">
+                            <Text style={styles.stepLabel}>切换机位</Text>
+                            <View style={styles.poseGrid}>
+                                {cameras.map((cam) => (
+                                    <Pressable
+                                        key={cam.id}
+                                        onPress={() => onSwitch?.(cam.id)}
+                                        style={[styles.poseChip, cam.id === obj.id ? { backgroundColor: c.accent, borderColor: c.accent } : null]}
+                                    >
+                                        <Text style={[styles.poseText, cam.id === obj.id ? { color: c.accentText } : null]}>{cam.name}</Text>
+                                    </Pressable>
+                                ))}
+                            </View>
+                            <Text style={styles.stepLabel}>注视目标</Text>
+                            <View style={styles.poseGrid}>
+                                <Pressable
+                                    onPress={() => onPatch({ targetId: undefined })}
+                                    style={[styles.poseChip, !obj.targetId ? { backgroundColor: c.accent, borderColor: c.accent } : null]}
+                                >
+                                    <Text style={[styles.poseText, !obj.targetId ? { color: c.accentText } : null]}>手动坐标</Text>
+                                </Pressable>
+                                {characters.map((ch) => (
+                                    <Pressable
+                                        key={ch.id}
+                                        onPress={() => onPatch({ targetId: ch.id })}
+                                        style={[styles.poseChip, obj.targetId === ch.id ? { backgroundColor: c.accent, borderColor: c.accent } : null]}
+                                    >
+                                        <Text style={[styles.poseText, obj.targetId === ch.id ? { color: c.accentText } : null]}>{ch.name}</Text>
+                                    </Pressable>
+                                ))}
+                            </View>
+                            <Step
+                                label="机位旋转 X"
+                                value={obj.pitch ?? 0}
+                                min={-80}
+                                max={80}
+                                step={1}
+                                digits={0}
+                                onChange={(v) => onPatch({ pitch: v })}
+                            />
+                            <Step label="机位旋转 Y" value={obj.ry} min={-180} max={180} step={1} digits={0} onChange={(ry) => onPatch({ ry })} />
+                            <Text style={styles.hint}>机位旋转 Z（横滚）暂未启用</Text>
+                        </Group>
+                    ) : null}
+
                     <Group title="变换">
                         <Step label="X" value={obj.pos[0]} min={-20} max={20} step={snapStep} onChange={(v) => onPatch({ pos: [v, obj.pos[1], obj.pos[2]] })} />
                         <Step label="Y" value={obj.pos[1]} min={-5} max={10} step={snapStep} onChange={(v) => onPatch({ pos: [obj.pos[0], v, obj.pos[2]] })} />
@@ -527,6 +610,19 @@ const useStyles = makeStyles((c) => ({
     stepValue: { color: c.text, fontSize: font.sm, minWidth: 46, textAlign: "center", fontVariant: ["tabular-nums"] },
     toggleRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 34 },
     hint: { color: c.textFaint, fontSize: font.xs, lineHeight: 16 },
+    nameInput: {
+        flex: 1,
+        maxWidth: 150,
+        height: 30,
+        paddingHorizontal: 8,
+        borderRadius: radius.sm,
+        borderWidth: 1,
+        borderColor: c.border,
+        backgroundColor: c.surface,
+        color: c.text,
+        fontSize: font.sm,
+        textAlign: "right",
+    },
     swatchRow: { flexDirection: "row", gap: gap.sm, paddingVertical: 4, flexWrap: "wrap" },
     swatch: { width: 32, height: 32, borderRadius: radius.sm, borderWidth: 1, borderColor: c.border },
     swatchOn: { borderWidth: 2, borderColor: c.accent },

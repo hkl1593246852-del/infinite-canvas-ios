@@ -177,7 +177,7 @@ export default function DirectorScreen() {
     const h = useHaptics();
     const serverUrl = useAppStore((s) => s.serverUrl);
     const token = useAppStore((s) => s.token);
-    const params = useLocalSearchParams<{ id?: string }>();
+    const params = useLocalSearchParams<{ id?: string; node?: string }>();
 
     const [objects, setObjects] = useState<DObject[]>(() => [makeCharacter(0), makeCharacter(1), makeCharacter(2), makeCamera(0)]);
     const [scene, setScene] = useState<SceneSettings>(() => defaultScene(!dark));
@@ -268,6 +268,56 @@ export default function DirectorScreen() {
         }, 400);
         return () => clearTimeout(id);
     }, [objects, scene]);
+
+    /* ---------------- 与画布节点同步 ---------------- */
+    const syncReady = useRef(false);
+    useEffect(() => {
+        if (!token || !params.id || !params.node) {
+            syncReady.current = true;
+            return;
+        }
+        (async () => {
+            try {
+                const list = await listCanvasProjects(serverUrl, token);
+                const proj = (list ?? []).find((p) => p.id === params.id);
+                const node = proj?.nodes?.find((n) => n.id === params.node);
+                const saved = node?.metadata?.directorProject as
+                    | { objects?: DObject[]; scene?: SceneSettings }
+                    | undefined;
+                if (saved?.objects?.length) setObjects(saved.objects);
+                if (saved?.scene) setScene({ ...defaultScene(!dark), ...saved.scene });
+            } catch {
+                /* 忽略读取失败 */
+            } finally {
+                syncReady.current = true;
+            }
+        })();
+    }, [dark, params.id, params.node, serverUrl, token]);
+
+    useEffect(() => {
+        if (!syncReady.current || !token || !params.id || !params.node) return;
+        const timer = setTimeout(() => {
+            void (async () => {
+                try {
+                    const list = await listCanvasProjects(serverUrl, token);
+                    const proj = (list ?? []).find((p) => p.id === params.id);
+                    if (!proj) return;
+                    await saveCanvasProject(serverUrl, token, {
+                        ...proj,
+                        nodes: (proj.nodes ?? []).map((n) =>
+                            n.id === params.node
+                                ? { ...n, metadata: { ...n.metadata, directorProject: { objects, scene, captures: captures.length } } }
+                                : n,
+                        ),
+                        updatedAt: new Date().toISOString(),
+                    } as never);
+                } catch {
+                    /* 忽略写入失败 */
+                }
+            })();
+        }, 1500);
+        return () => clearTimeout(timer);
+    }, [captures.length, objects, params.id, params.node, scene, serverUrl, token]);
 
     /* ---------------- 播放 ---------------- */
     const repaint = useCallback(() => {
@@ -363,8 +413,16 @@ export default function DirectorScreen() {
             const camObj = snap.objects.find((o) => o.id === snap.activeCam && o.kind === "camera") ?? null;
             if (snap.mode === "camera" && camObj) {
                 const ry = (camObj.ry * Math.PI) / 180;
+                const pt = ((camObj.pitch ?? 0) * Math.PI) / 180;
                 const eye = [camObj.pos[0], camObj.pos[1] + 0.9, camObj.pos[2]];
-                const target = [eye[0] - Math.sin(ry) * 6, eye[1] - 0.35, eye[2] - Math.cos(ry) * 6];
+                const tgt = camObj.targetId ? snap.objects.find((o) => o.id === camObj.targetId) : null;
+                const target = tgt
+                    ? [tgt.pos[0], tgt.pos[1] + 1.0, tgt.pos[2]]
+                    : [
+                          eye[0] - Math.sin(ry) * Math.cos(pt) * 6,
+                          eye[1] - Math.sin(pt) * 6,
+                          eye[2] - Math.cos(ry) * Math.cos(pt) * 6,
+                      ];
                 view = lookAt(eye, target);
                 proj = perspective(camObj.fov, w / hh, 0.05, 200);
             } else {
@@ -385,7 +443,7 @@ export default function DirectorScreen() {
 
             /* 地面网格 */
             const gridColor = dark ? [0.24, 0.25, 0.28] : [0.78, 0.79, 0.82];
-            if (s.showGround) {
+            if (s.showGrid) {
                 const lines: number[] = [];
                 for (let i = -6; i <= 6; i++) {
                     lines.push(i, 0, -6, i, 0, 6);
@@ -1042,6 +1100,11 @@ export default function DirectorScreen() {
                                 snapStep={scene.snapToGrid ? 0.5 : 0.05}
                                 captures={captures.filter((x) => x.cameraId === selected.id).map((x) => ({ uri: x.uri }))}
                                 onCapture={() => void captureCamera()}
+                                objects={objects}
+                                onSwitch={(id) => {
+                                    setSelectedId(id);
+                                    setActiveCam(id);
+                                }}
                             />
                         ) : (
                             <ScenePanel

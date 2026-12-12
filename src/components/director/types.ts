@@ -31,6 +31,10 @@ export type DObject = {
     keys: ObjKey[];
     poseKeys: PoseKey[];
     fov: number;
+    /** 摄像机注视目标（objectId）；空 = 手动坐标 */
+    targetId?: string;
+    /** 摄像机俯仰角（度），对应「机位旋转 X」 */
+    pitch?: number;
 };
 
 export type SceneSettings = {
@@ -43,6 +47,8 @@ export type SceneSettings = {
     showLabels: boolean;
     snapToGrid: boolean;
     showGround: boolean;
+    /** 网格线（网页端「网格显示」） */
+    showGrid: boolean;
 };
 
 export const DURATION = 10;
@@ -58,6 +64,7 @@ export function defaultScene(light: boolean): SceneSettings {
         showLabels: true,
         snapToGrid: true,
         showGround: true,
+        showGrid: true,
     };
 }
 
