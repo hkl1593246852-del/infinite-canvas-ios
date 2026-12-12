@@ -649,6 +649,41 @@ export default function CanvasScreen() {
         [h],
     );
 
+    /** 批次展开：把节点 references 里的其余图片摊成独立节点（官方 batch root 展开的等价操作） */
+    const expandBatch = useCallback(
+        (nodeId: string) => {
+            const source = nodes.find((n) => n.id === nodeId);
+            const refs = Array.isArray(source?.metadata?.references) ? (source?.metadata?.references as string[]) : [];
+            if (!source || refs.length < 2) {
+                Alert.alert("没有可展开的批次", "这个节点只有一张图。");
+                return;
+            }
+            patch((prev) => {
+                const base = source.position;
+                const extra = refs.slice(1).map((uri, i) => ({
+                    id: uid("image"),
+                    type: CanvasNodeType.Image,
+                    title: `${source.title} ${i + 2}`,
+                    position: { x: base.x + (i + 1) * (source.width + 18), y: base.y },
+                    width: source.width,
+                    height: source.height,
+                    metadata: { ...source.metadata, references: [uri], content: uri, status: "success" as const },
+                }));
+                return {
+                    ...prev,
+                    nodes: [
+                        ...prev.nodes.map((n) =>
+                            n.id === nodeId ? { ...n, metadata: { ...n.metadata, references: [refs[0]], content: refs[0] } } : n,
+                        ),
+                        ...extra,
+                    ],
+                };
+            });
+            setSelectedIds([nodeId]);
+            h.success();
+        },
+        [h, nodes, patch],
+    );
     /** 把当前选中节点合成一个分组节点（官方 CanvasNodeType.Group + metadata.childIds） */
     const groupSelection = useCallback(() => {
         const picked = nodes.filter((n) => selectedIds.includes(n.id) && n.type !== CanvasNodeType.Group);
@@ -1774,6 +1809,15 @@ export default function CanvasScreen() {
                             onPress: () => deleteNodeById(n.id),
                         },
                     ];
+                    if ((n.metadata?.references?.length ?? 0) > 1) {
+                        // eslint-disable-next-line react-hooks/refs -- 菜单项 onPress 只在点按时执行
+                        items.push({
+                            key: "expandBatch",
+                            label: `展开批次（${n.metadata?.references?.length} 张）`,
+                            icon: <Layers3 size={15} color="#f3f3f3" strokeWidth={2} />,
+                            onPress: () => expandBatch(n.id),
+                        });
+                    }
                     if (n.type === CanvasNodeType.Text) {
                         // eslint-disable-next-line react-hooks/refs -- 菜单项 onPress 只在点按时执行
                         items.push({
@@ -2566,6 +2610,11 @@ function NodeCard(props: NodeCardProps) {
                 onPress={() => props.onLinkStart(node.id)}
             />
             {node.metadata?.starred ? <Text style={styles.star}>★</Text> : null}
+            {(node.metadata?.references?.length ?? 0) > 1 ? (
+                <View style={[styles.batchBadge, { backgroundColor: c.accent }]}>
+                    <Text style={[styles.batchBadgeText, { color: c.accentText }]}>×{node.metadata?.references?.length}</Text>
+                </View>
+            ) : null}
             {node.metadata?.status === "error" ? <View style={[styles.errorDot, { backgroundColor: c.danger }]} /> : null}
             {selected ? (
                 <View style={[styles.resizeHandle, { backgroundColor: c.accent }]} {...resize}>
@@ -2720,6 +2769,8 @@ const useStyles = makeStyles((c) => ({
         borderWidth: 2,
     },
     errorDot: { position: "absolute", right: 4, bottom: 4, width: 6, height: 6, borderRadius: 3 },
+    batchBadge: { position: "absolute", right: 4, bottom: 4, minWidth: 22, paddingHorizontal: 4, borderRadius: 6, alignItems: "center" },
+    batchBadgeText: { fontSize: 9, fontWeight: "700" },
     resizeHandle: {
         position: "absolute",
         right: 0,
