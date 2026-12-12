@@ -205,13 +205,14 @@ export default function DirectorScreen() {
             onPanResponderMove: (_, g) => {
                 const next = Math.max(0, Math.min(viewSize.current.w * 0.9, leftLive.current.w + g.dx));
                 setLeftW(next);
-                if (next < 70) setLeftOpen(false);
             },
             onPanResponderRelease: (_, g) => {
                 const final = leftLive.current.w + g.dx;
                 if (final < 120) {
                     setLeftOpen(false);
                     setLeftW(null);
+                } else {
+                    setLeftW(Math.min(viewSize.current.w * 0.9, final));
                 }
             },
         }),
@@ -443,14 +444,15 @@ export default function DirectorScreen() {
             if (snap.mode === "camera" && camObj) {
                 const ry = (camObj.ry * Math.PI) / 180;
                 const pt = ((camObj.pitch ?? 0) * Math.PI) / 180;
-                const eye = [camObj.pos[0], camObj.pos[1] + 0.9, camObj.pos[2]];
+                const eye = [camObj.pos[0], camObj.pos[1], camObj.pos[2]];
                 const tgt = camObj.targetId ? snap.objects.find((o) => o.id === camObj.targetId) : null;
+                const focusY = 1.05;
                 const target = tgt
                     ? [tgt.pos[0], tgt.pos[1] + 1.0, tgt.pos[2]]
                     : [
-                          eye[0] - Math.sin(ry) * Math.cos(pt) * 6,
-                          eye[1] - Math.sin(pt) * 6,
-                          eye[2] - Math.cos(ry) * Math.cos(pt) * 6,
+                          eye[0] - Math.sin(ry) * Math.cos(pt) * 8,
+                          focusY - Math.sin(pt) * 8,
+                          eye[2] - Math.cos(ry) * Math.cos(pt) * 8,
                       ];
                 view = lookAt(eye, target);
                 proj = perspective(camObj.fov, w / hh, 0.05, 200);
@@ -983,7 +985,7 @@ export default function DirectorScreen() {
 
     const pill = [
         { key: "select", icon: MousePointer2, label: "选择", on: () => { setMode("director"); } },
-        { key: "tree", icon: LayoutList, label: "场景", on: () => { setLeftOpen((v) => !v); setRightOpen(false); } },
+        { key: "tree", icon: LayoutList, label: "场景", on: () => { setLeftW(null); setLeftOpen((v) => !v); setRightOpen(false); } },
         { key: "add", icon: UserPlus, label: "加角色", on: () => addCharacter() },
         { key: "camera", icon: CameraIcon, label: "加机位", on: () => addCamera() },
         { key: "shot", icon: ImageIcon, label: "截图", on: () => void saveShot() },
@@ -1098,7 +1100,7 @@ export default function DirectorScreen() {
                 ) : null}
 
                 {leftOpen ? (
-                    <View style={[styles.leftPanel, { width: leftW ?? Math.min(268, Math.round(viewSize.current.w * 0.72)) }]}>
+                    <View style={[styles.leftPanel, { width: leftW !== null && leftW >= 160 ? leftW : Math.min(268, Math.round(viewSize.current.w * 0.72)) }]}>
                         <View style={styles.searchBox}>
                             <Search size={14} color={c.textFaint} strokeWidth={2} />
                             <TextInput

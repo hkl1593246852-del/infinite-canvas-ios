@@ -231,7 +231,10 @@ export default function CanvasScreen() {
     const [promptOpen, setPromptOpen] = useState(false);
 
     const [catalog, setCatalog] = useState<Catalog | null>(null);
-    const [imageModel, setImageModel] = useState("gpt-image-1");
+    const prefImageModel = useAppStore((st) => st.modelImage);
+    const prefVideoModel = useAppStore((st) => st.modelVideo);
+    const prefTextModel = useAppStore((st) => st.modelText);
+    const [imageModel, setImageModel] = useState(prefImageModel || "gpt-image-1");
     const [promptText, setPromptText] = useState("");
     const [busy, setBusy] = useState(false);
     const [polishing, setPolishing] = useState(false);
@@ -253,7 +256,8 @@ export default function CanvasScreen() {
             .then((res) => {
                 setCatalog(res);
                 const models = pickImageModels(res);
-                if (models.length) setImageModel(models[0]);
+                if (prefImageModel) setImageModel(prefImageModel);
+                else if (models.length) setImageModel(models[0]);
             })
             .catch(() => undefined);
     }, [serverUrl]);

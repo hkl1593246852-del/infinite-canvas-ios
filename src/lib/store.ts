@@ -19,6 +19,9 @@ type AppState = {
     theme: ThemeMode;
     /** 自定义模型列表（逗号分隔输入，用于自建 OpenAI 兼容渠道） */
     customModels: string;
+    modelImage: string;
+    modelVideo: string;
+    modelText: string;
     /** 触感反馈 */
     hapticsEnabled: boolean;
 
@@ -31,6 +34,9 @@ type AppState = {
     toggleTheme: () => void;
     setHaptics: (on: boolean) => void;
     setCustomModels: (list: string) => void;
+    setModelImage: (v: string) => void;
+    setModelVideo: (v: string) => void;
+    setModelText: (v: string) => void;
     logout: () => void;
 };
 
@@ -48,6 +54,9 @@ export const useAppStore = create<AppState>()(
             theme: "dark",
             hapticsEnabled: true,
             customModels: "",
+        modelImage: "",
+        modelVideo: "",
+        modelText: "",
 
             setServerUrl: (url) => set({ serverUrl: url.trim().replace(/\/+$/, "") }),
             setFit: (baseUrl, key) =>
@@ -60,6 +69,9 @@ export const useAppStore = create<AppState>()(
             toggleTheme: () => set((state) => ({ theme: state.theme === "dark" ? "light" : "dark" })),
             setHaptics: (on) => set({ hapticsEnabled: on }),
             setCustomModels: (list) => set({ customModels: list }),
+        setModelImage: (v) => set({ modelImage: v }),
+        setModelVideo: (v) => set({ modelVideo: v }),
+        setModelText: (v) => set({ modelText: v }),
             logout: () => set({ token: null, user: null }),
         }),
         {
@@ -74,6 +86,9 @@ export const useAppStore = create<AppState>()(
                 theme: state.theme,
                 hapticsEnabled: state.hapticsEnabled,
                 customModels: state.customModels,
+            modelImage: state.modelImage,
+            modelVideo: state.modelVideo,
+            modelText: state.modelText,
             }),
         },
     ),

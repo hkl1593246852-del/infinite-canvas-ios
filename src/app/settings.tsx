@@ -49,6 +49,12 @@ export default function SettingsScreen() {
     const [probeResult, setProbeResult] = useState<string | null>(null);
     const [remember, setRemember] = useState(true);
     const [modelsText, setModelsText] = useState(customModels);
+    const storeModelImage = useAppStore((st) => st.modelImage);
+    const storeModelVideo = useAppStore((st) => st.modelVideo);
+    const storeModelText = useAppStore((st) => st.modelText);
+    const setModelImage = useAppStore((st) => st.setModelImage);
+    const setModelVideo = useAppStore((st) => st.setModelVideo);
+    const setModelText = useAppStore((st) => st.setModelText);
 
     useEffect(() => {
         setServer(serverUrl);
@@ -238,6 +244,41 @@ export default function SettingsScreen() {
                     )}
                 </Pressable>
 
+
+                <Text style={styles.sectionTitle}>默认模型（图片 / 视频 / 文本 分开指定）</Text>
+                <View style={styles.section}>
+                    <TextInput
+                        style={styles.input}
+                        value={storeModelImage}
+                        onChangeText={setModelImage}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        placeholder="图片模型：例如 gpt-image-1"
+                        placeholderTextColor={c.textFaint}
+                    />
+                    <TextInput
+                        style={[styles.input, { marginTop: 10 }]}
+                        value={storeModelVideo}
+                        onChangeText={setModelVideo}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        placeholder="视频模型：例如 kling-v2"
+                        placeholderTextColor={c.textFaint}
+                    />
+                    <TextInput
+                        style={[styles.input, { marginTop: 10 }]}
+                        value={storeModelText}
+                        onChangeText={setModelText}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        placeholder="文本模型：例如 gpt-4o-mini"
+                        placeholderTextColor={c.textFaint}
+                    />
+                    <Text style={styles.hint}>
+                        填了就用你指定的，留空则用服务器下发的默认模型。三者共用上面同一套地址和 Key。
+                        三栏都存本机，随时改。
+                    </Text>
+                </View>
 
                 <Text style={styles.sectionTitle}>模型名（可选，图片 / 视频 / 文本混写）</Text>
                 <View style={styles.section}>
