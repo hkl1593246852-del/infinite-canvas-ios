@@ -22,6 +22,7 @@ import {
     UserRound,
     X,
     Box,
+    Boxes,
     Camera as CameraIcon,
     ChevronLeft,
     Clock,
@@ -29,6 +30,7 @@ import {
     Eye,
     EyeOff,
     Film,
+    Frame,
     Grid2x2,
     Grid3x3,
     Layers,
@@ -36,6 +38,7 @@ import {
     PersonStanding,
     Package,
     Play,
+    Rotate3d,
     RotateCcw,
     RotateCw,
     Save,
@@ -1053,19 +1056,11 @@ export default function DirectorScreen() {
                         list.map((o) => {
                             if (o.id !== grabId) return o;
                             if (mode === "移动") {
-                                const k = 0.012 * snap.orbit.dist;
-                                const yaw = snap.orbit.yaw;
-                                const rightX = Math.cos(yaw);
-                                const rightZ = -Math.sin(yaw);
-                                const fwdX = Math.sin(yaw);
-                                const fwdZ = Math.cos(yaw);
+                                // 轴向约束：横向拖只动 X，纵向拖只动 Y（和画面上红/绿轴一一对应）
+                                const k = 0.006 * snap.orbit.dist;
                                 return {
                                     ...o,
-                                    pos: [
-                                        o.pos[0] + (rightX * dx - fwdX * dy) * k,
-                                        o.pos[1],
-                                        o.pos[2] + (rightZ * dx - fwdZ * dy) * k,
-                                    ] as [number, number, number],
+                                    pos: [o.pos[0] + dx * k, o.pos[1] - dy * k, o.pos[2]] as [number, number, number],
                                 };
                             }
                             if (mode === "旋转") return { ...o, ry: o.ry + dx * 0.5 };
@@ -1530,14 +1525,14 @@ export default function DirectorScreen() {
 
     const pill = [
         { key: "translate", icon: MousePointer2, label: "移动", on: () => { setToolMode("移动"); stateRef.current = { ...stateRef.current, toolMode: "移动" }; repaint(); } },
-        { key: "rotate", icon: RotateCw, label: "旋转", on: () => { setToolMode("旋转"); stateRef.current = { ...stateRef.current, toolMode: "旋转" }; repaint(); } },
+        { key: "rotate", icon: Rotate3d, label: "旋转", on: () => { setToolMode("旋转"); stateRef.current = { ...stateRef.current, toolMode: "旋转" }; repaint(); } },
         { key: "scale", icon: Scaling, label: "缩放", on: () => { setToolMode("缩放"); stateRef.current = { ...stateRef.current, toolMode: "缩放" }; repaint(); } },
         { key: "addActor", icon: UserPlus, label: "添加角色", on: () => setAddMenu((v) => (v ? null : "actor")) },
         { key: "importPano", icon: ImageIcon, label: "导入全景图", on: () => void importPanorama() },
         { key: "importModel", icon: Box, label: "导入本地模型", on: () => void importModel() },
-        { key: "library", icon: Package, label: "模型库", on: () => Alert.alert("模型库", "手机端暂未内置模型库，用「导入本地模型」加载 .glb。") },
+        { key: "library", icon: Boxes, label: "模型库", on: () => Alert.alert("模型库", "手机端暂未内置模型库，用「导入本地模型」加载 .glb。") },
         { key: "addCamera", icon: CameraIcon, label: "添加机位", on: () => addCamera() },
-        { key: "aspect", icon: Square, label: "选择画幅比例", on: () => setRatioOpen((v) => !v) },
+        { key: "aspect", icon: Frame, label: "选择画幅比例", on: () => setRatioOpen((v) => !v) },
         { key: "shotCurrent", icon: Aperture, label: "当前视角截图", on: () => void saveShot() },
         { key: "shotFour", icon: Grid2x2, label: "四方位截图", on: () => void multiShot(4) },
         { key: "shotTwelve", icon: Grid3x3, label: "十二方位截图", on: () => void multiShot(12) },
