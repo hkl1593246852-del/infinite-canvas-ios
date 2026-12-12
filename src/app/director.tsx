@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as DocumentPicker from "expo-document-picker";
 import { GLView, type ExpoWebGLRenderingContext } from "expo-gl";
 import * as FileSystem from "expo-file-system/legacy";
 import * as MediaLibrary from "expo-media-library";
@@ -47,6 +48,7 @@ import {
     hexToRgb,
     makeCamera,
     makeCharacter,
+    makeProp,
     pushObjKey,
     pushTrackKey,
     pushPoseKey,
@@ -61,6 +63,7 @@ import {
     type SceneSettings,
 } from "../components/director/types";
 import { listCanvasProjects, saveCanvasProject, storageUrl } from "../lib/api";
+import { loadGlbMesh, type GlbMesh } from "../lib/glb";
 import { MANNEQUIN_GLB_B64 } from "../lib/mannequin-b64";
 import { controlsKey, POSES, poseVertices, skeletonFromBase64, type Skeleton } from "../lib/skeleton";
 import { useHaptics } from "../lib/haptics";
@@ -252,6 +255,7 @@ export default function DirectorScreen() {
     const [timelineOpen, setTimelineOpen] = useState(false);
     const [panoramas, setPanoramas] = useState<{ id: string; label: string; uri: string }[]>([]);
     const [panoramaPath, setPanoramaPath] = useState<string | null>(null);
+    const [propMeshes, setPropMeshes] = useState<Record<string, GlbMesh>>({});
     const [channel, setChannel] = useState<Channel>("x");
     const insets = useSafeAreaInsets();
     const [tab, setTab] = useState<"props" | "pose" | "capture">("pose");
@@ -272,8 +276,8 @@ export default function DirectorScreen() {
     const labelCountRef = useRef(0);
     labelCountRef.current = labels.length;
 
-    const stateRef = useRef({ objects, scene, time, orbit, mode, activeCam, mesh, selectedId, panoramaPath });
-    stateRef.current = { objects, scene, time, orbit, mode, activeCam, mesh, selectedId, panoramaPath };
+    const stateRef = useRef({ objects, scene, time, orbit, mode, activeCam, mesh, selectedId, panoramaPath, propMeshes });
+    stateRef.current = { objects, scene, time, orbit, mode, activeCam, mesh, selectedId, panoramaPath, propMeshes };
 
     useEffect(() => {
         if (activeCam && objects.some((o) => o.id === activeCam)) return;
@@ -492,6 +496,7 @@ export default function DirectorScreen() {
         const scratch = gl.createBuffer()!;
         const idxBuf = gl.createBuffer()!;
         const posBufs = new Map<string, WebGLBuffer>();
+        const propIdx = new Map<string, WebGLBuffer>();
         const uploaded = new Set<string>();
 
         const drawArray = (verts: number[], color: [number, number, number], mvp: M4, kind: number) => {
@@ -616,6 +621,35 @@ export default function DirectorScreen() {
                 const pkey = controlsKey(poseId, o.controls, o.bodyType);
                 const lift = o.kind === "character" && sk ? floorLift(sk, poseId, o.controls, pkey, o.bodyType) : 0;
                 const model = mul(root, TRS([px, py + lift, pz], [0, ry, 0], sc));
+
+                if (o.kind === "prop") {
+                    const glb = o.modelUri ? snap.propMeshes[o.modelUri] : null;
+                    if (!glb) return;
+                    const key2 = "prop:" + o.id;
+                    let pb = posBufs.get(key2);
+                    if (!pb) {
+                        pb = gl.createBuffer()!;
+                        posBufs.set(key2, pb);
+                        gl.bindBuffer(gl.ARRAY_BUFFER, pb);
+                        gl.bufferData(gl.ARRAY_BUFFER, glb.positions, gl.STATIC_DRAW);
+                    }
+                    let ib = propIdx.get(key2);
+                    if (!ib) {
+                        ib = gl.createBuffer()!;
+                        propIdx.set(key2, ib);
+                        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
+                        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, glb.indices, gl.STATIC_DRAW);
+                    }
+                    gl.bindBuffer(gl.ARRAY_BUFFER, pb);
+                    gl.enableVertexAttribArray(aPos);
+                    gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0);
+                    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
+                    const prgb = charColorOf(o.colorHex);
+                    gl.uniformMatrix4fv(uMvp, false, mul(vp, model));
+                    gl.uniform3f(uColor, prgb[0], prgb[1], prgb[2]);
+                    gl.drawElements(gl.TRIANGLES, glb.indices.length, gl.UNSIGNED_INT, 0);
+                    return;
+                }
 
                 if (o.kind === "camera") {
                     // 机位线框
@@ -1027,6 +1061,30 @@ export default function DirectorScreen() {
         void ensurePanorama(scene.panoramaUri);
     }, [ensurePanorama, scene.panoramaUri]);
 
+    const importModel = useCallback(async () => {
+        try {
+            const res = await DocumentPicker.getDocumentAsync({
+                type: ["model/gltf-binary", "application/octet-stream", "*/*"],
+                copyToCacheDirectory: true,
+            });
+            if (res.canceled || !res.assets?.[0]?.uri) return;
+            const asset = res.assets[0];
+            if (!/\.(glb|gltf)$/i.test(asset.name ?? "")) {
+                Alert.alert("只支持 GLB", "请选择 .glb 模型文件。");
+                return;
+            }
+            const glb = await loadGlbMesh(asset.uri, 1.8);
+            setPropMeshes((prev) => ({ ...prev, [asset.uri]: glb }));
+            setObjects((list) => [...list, makeProp(list.filter((o) => o.kind === "prop").length, asset.name ?? "模型", asset.uri)]);
+            setRightOpen(true);
+            setLeftOpen(false);
+            h.success();
+            repaint();
+        } catch (e) {
+            Alert.alert("导入失败", e instanceof Error ? e.message : "未知错误");
+        }
+    }, [h, repaint]);
+
     const captureCamera = useCallback(async () => {
         const camId = activeCam ?? selected?.id ?? "";
         const uri = await snapshot();
@@ -1152,6 +1210,7 @@ export default function DirectorScreen() {
         { key: "tree", icon: LayoutList, label: "场景", on: () => { setLeftW(null); setLeftOpen((v) => !v); setRightOpen(false); } },
         { key: "add", icon: UserPlus, label: "加角色", on: () => addCharacter() },
         { key: "camera", icon: CameraIcon, label: "加机位", on: () => addCamera() },
+        { key: "model", icon: Box, label: "导入模型", on: () => void importModel() },
         { key: "shot", icon: ImageIcon, label: "截图", on: () => void saveShot() },
         { key: "play", icon: playing ? Pause : Play, label: playing ? "暂停" : "播放", on: () => setPlaying((p) => !p) },
         { key: "key", icon: Diamond, label: "打帧", on: () => addKey() },
@@ -1279,11 +1338,11 @@ export default function DirectorScreen() {
                             <View style={styles.leftGripBar} />
                         </View>
                         <ScrollView contentContainerStyle={{ paddingBottom: 96 }}>
-                            {(["character", "camera"] as const).map((kind) => {
+                            {(["character", "camera", "prop"] as const).map((kind) => {
                                 const list = objects.filter((o) => o.kind === kind && (!query.trim() || o.name.includes(query.trim())));
                                 return (
                                     <View key={kind}>
-                                        <Text style={styles.groupLabel}>{kind === "character" ? "角色" : "摄像机"}</Text>
+                                        <Text style={styles.groupLabel}>{kind === "character" ? "角色" : kind === "camera" ? "摄像机" : "模型"}</Text>
                                         {list.length === 0 ? <Text style={styles.groupEmpty}>暂无</Text> : null}
                                         {list.map((o) => (
                                             <Pressable

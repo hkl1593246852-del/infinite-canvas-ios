@@ -91,7 +91,7 @@ export type ObjKey = {
 /** 姿势关键帧 */
 export type PoseKey = { t: number; poseId: string };
 
-export type ObjKind = "character" | "camera";
+export type ObjKind = "character" | "camera" | "prop";
 
 export type DObject = {
     id: string;
@@ -187,6 +187,30 @@ export function makeCharacter(index: number): DObject {
         crowdRadius: 4,
         bodyType: "mannequin",
         fov: 50,
+    };
+}
+
+export function makeProp(index: number, name: string, modelUri: string): DObject {
+    return {
+        id: nextId("prop"),
+        name: name.replace(/\.(glb|gltf)$/i, "") || `模型 ${index + 1}`,
+        kind: "prop",
+        colorHex: "#8b5cf6",
+        visible: true,
+        locked: false,
+        pos: [0, 0, 0],
+        ry: 0,
+        scale: 1,
+        poseId: "stand",
+        controls: {},
+        keys: [],
+        poseKeys: [],
+        tracks: {},
+        crowd: 0,
+        crowdRadius: 4,
+        bodyType: "mannequin",
+        fov: 50,
+        modelUri,
     };
 }
 
