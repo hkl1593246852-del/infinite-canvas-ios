@@ -560,9 +560,28 @@ function hitTransformGizmo(state: GizmoHitState, x: number, y: number, width: nu
         { axis: "XZ", u: xAxis, v: zAxis },
     ];
     for (const plane of planes) {
-        const point = add3(worldPosition, add3(scale3(plane.u, size * 0.15), scale3(plane.v, size * 0.15)));
-        const projected = projectWorld(point);
-        if (projected.ok) offer(plane.axis, Math.hypot(lx - projected.x, ly - projected.y), 13);
+        // 平面手柄按整块四边形命中（官方 TransformControls 的 plane 手柄是面积命中），不是只认一个角点
+        const base = add3(worldPosition, add3(scale3(plane.u, size * 0.15), scale3(plane.v, size * 0.15)));
+        const corners = [
+            base,
+            add3(base, scale3(plane.u, size * 0.3)),
+            add3(add3(base, scale3(plane.u, size * 0.3)), scale3(plane.v, size * 0.3)),
+            add3(base, scale3(plane.v, size * 0.3)),
+        ].map(projectWorld);
+        if (corners.every((corner) => corner.ok)) {
+            let inside = true;
+            for (let i = 0; i < 4; i += 1) {
+                const a = corners[i];
+                const b = corners[(i + 1) % 4];
+                const side = (b.x - a.x) * (ly - a.y) - (b.y - a.y) * (lx - a.x);
+                if (side < 0) {
+                    inside = false;
+                    break;
+                }
+            }
+            const nearCorner = corners.some((corner) => Math.hypot(corner.x - lx, corner.y - ly) < 18);
+            if (inside || nearCorner) offer(plane.axis, 0.9, 1);
+        }
     }
     axisSegments("X", xAxis);
     axisSegments("Y", yAxis);
