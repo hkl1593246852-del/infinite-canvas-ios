@@ -372,6 +372,12 @@ function objectEuler(object: DObject): Vec3 {
     return [extra[0], object.ry + extra[1], extra[2]];
 }
 
+/** 与 TRS 同源的 3x3 旋转矩阵（列主序），用于法线光照 */
+function rotationMat3(euler: Vec3): Float32Array {
+    const m = TRS([0, 0, 0], euler, 1);
+    return new Float32Array([m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]]);
+}
+
 function directorCameraView(state: DirectorViewState, width: number, height: number): DirectorCameraView {
     let eye: Vec3;
     let target: Vec3;
@@ -831,9 +837,9 @@ function primitiveVerts(kind: string): number[] | null {
     return null;
 }
 
-const VERT = `attribute vec3 a_pos; attribute vec3 a_normal; uniform mat4 u_mvp; uniform mat2 u_rot; uniform vec3 u_light; uniform float u_flat; varying float v_shade;
+const VERT = `attribute vec3 a_pos; attribute vec3 a_normal; uniform mat4 u_mvp; uniform mat3 u_rot; uniform vec3 u_light; uniform float u_flat; varying float v_shade;
 void main(){
-  vec3 n = normalize(vec3(u_rot * a_normal.xz, a_normal.y));
+  vec3 n = normalize(u_rot * a_normal);
   float d = max(0.0, dot(n, normalize(u_light)));
   v_shade = mix(1.0, 0.32 + 0.78 * d, u_flat);
   gl_Position = u_mvp * vec4(a_pos, 1.0);
@@ -1415,8 +1421,7 @@ export default function DirectorScreen() {
                     gl.enableVertexAttribArray(aNormal);
                     gl.vertexAttribPointer(aNormal, 3, gl.FLOAT, false, 0, 0);
                     gl.uniform1f(uFlat, 1);
-                    const ryR = (ry * Math.PI) / 180;
-                    gl.uniformMatrix2fv(uRot, false, new Float32Array([Math.cos(ryR), Math.sin(ryR), -Math.sin(ryR), Math.cos(ryR)]));
+                    gl.uniformMatrix3fv(uRot, false, rotationMat3(objectRotation));
                 }
                 const rgb = charColorOf(o.colorHex);
                 const drawCopy = (m: M4, dim = 1) => {
@@ -1434,8 +1439,11 @@ export default function DirectorScreen() {
                         const cz = pz + Math.sin(ang) * o.crowdRadius;
                         if (aNormal >= 0) {
                             gl.uniform1f(uFlat, 1);
-                            const ra = ((ry + (ang * 180) / Math.PI) * Math.PI) / 180;
-                            gl.uniformMatrix2fv(uRot, false, new Float32Array([Math.cos(ra), Math.sin(ra), -Math.sin(ra), Math.cos(ra)]));
+                            gl.uniformMatrix3fv(
+                                uRot,
+                                false,
+                                rotationMat3([poseRotation[0], ry + (ang * 180) / Math.PI + poseRotation[1], poseRotation[2]]),
+                            );
                         }
                         drawCopy(
                             mul(
