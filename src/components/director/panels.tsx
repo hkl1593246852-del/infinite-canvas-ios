@@ -115,49 +115,47 @@ export function ScenePanel({
     const c = useColors();
     return (
         <PanelShell title="3D场景" onClose={onClose}>
-            <Group title="变换">
-                <Step label="场景缩放" value={scene.scale} min={0.1} max={3} step={0.01} onChange={(scale) => onChange({ scale })} />
-                {(["X", "Y", "Z"] as const).map((axis, i) => (
-                    <Step
-                        key={`p${axis}`}
-                        label={`平移 ${axis}`}
-                        value={scene.position[i]}
-                        min={-20}
-                        max={20}
-                        step={0.1}
-                        onChange={(v) => {
-                            const next = [...scene.position] as [number, number, number];
-                            next[i] = v;
-                            onChange({ position: next });
-                        }}
-                    />
-                ))}
-                {(["X", "Y", "Z"] as const).map((axis, i) => (
-                    <Step
-                        key={`r${axis}`}
-                        label={`旋转 ${axis}`}
-                        value={scene.rotation[i]}
-                        min={-180}
-                        max={180}
-                        step={1}
-                        digits={0}
-                        onChange={(v) => {
-                            const next = [...scene.rotation] as [number, number, number];
-                            next[i] = v;
-                            onChange({ rotation: next });
-                        }}
-                    />
-                ))}
-            </Group>
+            <Step label="场景缩放" value={scene.scale} min={0.1} max={3} step={0.01} onChange={(scale) => onChange({ scale })} />
+            {(["X", "Y", "Z"] as const).map((axis, i) => (
+                <Step
+                    key={`p${axis}`}
+                    label={`场景平移 ${axis}`}
+                    value={scene.position[i]}
+                    min={-20}
+                    max={20}
+                    step={0.1}
+                    onChange={(v) => {
+                        const next = [...scene.position] as [number, number, number];
+                        next[i] = v;
+                        onChange({ position: next });
+                    }}
+                />
+            ))}
+            {(["X", "Y", "Z"] as const).map((axis, i) => (
+                <Step
+                    key={`r${axis}`}
+                    label={`场景旋转 ${axis}`}
+                    value={scene.rotation[i]}
+                    min={-180}
+                    max={180}
+                    step={1}
+                    digits={0}
+                    onChange={(v) => {
+                        const next = [...scene.rotation] as [number, number, number];
+                        next[i] = v;
+                        onChange({ rotation: next });
+                    }}
+                />
+            ))}
 
             <Group title="全景背景">
-                <Text style={styles.hint}>全景图</Text>
+                <Text style={styles.hint}>全景图来源</Text>
                 <View style={styles.poseGrid}>
                     <Pressable
                         onPress={() => onChange({ panoramaUri: undefined })}
                         style={[styles.poseChip, !scene.panoramaUri ? { backgroundColor: c.accent, borderColor: c.accent } : null]}
                     >
-                        <Text style={[styles.poseText, !scene.panoramaUri ? { color: c.accentText } : null]}>未连接全景图</Text>
+                        <Text style={[styles.poseText, !scene.panoramaUri ? { color: c.accentText } : null]}>未选择全景图</Text>
                     </Pressable>
                     {panoramas.map((pano) => (
                         <Pressable
@@ -174,10 +172,10 @@ export function ScenePanel({
                         </Pressable>
                     ))}
                 </View>
-                {panoramas.length === 0 ? <Text style={styles.hint}>画布上还没有全景图节点</Text> : null}
+                {panoramas.length === 0 ? <Text style={styles.hint}>未连接全景图</Text> : null}
                 <Text style={styles.hint}>天空颜色</Text>
                 <View style={styles.swatchRow}>
-                    {["#e9edf4", "#cfd8e6", "#8fa6c4", "#2a3140", "#12141a", "#1b2432"].map((hex) => (
+                    {["#000000", "#12141a", "#2a3140", "#8fa6c4", "#cfd8e6", "#ffffff"].map((hex) => (
                         <Pressable
                             key={hex}
                             onPress={() => onChange({ skyColor: hex })}
@@ -193,7 +191,7 @@ export function ScenePanel({
 
             <Group title="全景球">
                 <Step label="水平旋转" value={scene.panoramaYaw} min={-180} max={180} step={1} digits={0} onChange={(panoramaYaw) => onChange({ panoramaYaw })} />
-                <Step label="球形半径" value={scene.panoramaRadius} min={5} max={200} step={1} digits={0} onChange={(panoramaRadius) => onChange({ panoramaRadius })} />
+                <Step label="球形半径" value={scene.panoramaRadius} min={10} max={300} step={1} digits={0} onChange={(panoramaRadius) => onChange({ panoramaRadius })} />
             </Group>
 
             <Group title="开关项">
@@ -202,6 +200,13 @@ export function ScenePanel({
                 <Toggle label="地面" value={scene.showGround} onChange={(showGround) => onChange({ showGround })} />
                 <Toggle label="网格显示" value={scene.showGrid} onChange={(showGrid) => onChange({ showGrid })} />
             </Group>
+
+            {scene.showGround ? (
+                <Group title="地面">
+                    <Step label="透明度" value={scene.groundOpacity} min={0} max={1} step={0.01} onChange={(groundOpacity) => onChange({ groundOpacity })} />
+                    <Step label="高度" value={scene.groundHeight} min={-5} max={5} step={0.1} onChange={(groundHeight) => onChange({ groundHeight })} />
+                </Group>
+            ) : null}
         </PanelShell>
     );
 }
@@ -284,7 +289,7 @@ export function CharacterPanel({
                             <>
                                 <Text style={styles.stepLabel}>颜色</Text>
                                 <View style={styles.swatchRow}>
-                                    {["#d27b36", "#3c89e8", "#49aa19", "#8b5cf6", "#e05d5d", "#0ea5a5", "#d4a017", "#7c8794"].map((hex) => (
+                                    {["#4F8EF7", "#E0524D", "#E91E63", "#F2A900", "#9C4DCC", "#12B886", "#00B8D9", "#FF7A45"].map((hex) => (
                                         <Pressable
                                             key={hex}
                                             onPress={() => onPatch({ colorHex: hex })}
@@ -397,16 +402,55 @@ export function CharacterPanel({
                                 onChange={(v) => onPatch({ pitch: v })}
                             />
                             <Step label="机位旋转 Y" value={obj.ry} min={-180} max={180} step={1} digits={0} onChange={(ry) => onPatch({ ry })} />
-                            <Text style={styles.hint}>机位旋转 Z（横滚）暂未启用</Text>
+                            <Step
+                                label="机位旋转 Z"
+                                value={obj.roll ?? 0}
+                                min={-180}
+                                max={180}
+                                step={1}
+                                digits={0}
+                                onChange={(roll) => onPatch({ roll })}
+                            />
                         </Group>
                     ) : null}
 
                     <Group title="变换">
-                        <Step label="X" value={obj.pos[0]} min={-20} max={20} step={snapStep} onChange={(v) => onPatch({ pos: [v, obj.pos[1], obj.pos[2]] })} />
-                        <Step label="Y" value={obj.pos[1]} min={-5} max={10} step={snapStep} onChange={(v) => onPatch({ pos: [obj.pos[0], v, obj.pos[2]] })} />
-                        <Step label="Z" value={obj.pos[2]} min={-20} max={20} step={snapStep} onChange={(v) => onPatch({ pos: [obj.pos[0], obj.pos[1], v] })} />
-                        <Step label="朝向" value={obj.ry} min={-180} max={180} step={1} digits={0} onChange={(ry) => onPatch({ ry })} />
-                        <Step label="缩放" value={obj.scale} min={0.3} max={2.5} step={0.01} onChange={(scale) => onPatch({ scale })} />
+                        <Step label="位置 X" value={obj.pos[0]} min={-20} max={20} step={snapStep} onChange={(v) => onPatch({ pos: [v, obj.pos[1], obj.pos[2]] })} />
+                        <Step label="位置 Y" value={obj.pos[1]} min={-5} max={10} step={snapStep} onChange={(v) => onPatch({ pos: [obj.pos[0], v, obj.pos[2]] })} />
+                        <Step label="位置 Z" value={obj.pos[2]} min={-20} max={20} step={snapStep} onChange={(v) => onPatch({ pos: [obj.pos[0], obj.pos[1], v] })} />
+                        {(["X", "Y", "Z"] as const).map((axis, i) => (
+                            <Step
+                                key={`rot${axis}`}
+                                label={`旋转 ${axis}`}
+                                value={i === 1 ? obj.ry + (obj.rotation3?.[1] ?? 0) : (obj.rotation3?.[i] ?? 0)}
+                                min={-180}
+                                max={180}
+                                step={1}
+                                digits={0}
+                                onChange={(v) => {
+                                    const next = [...(obj.rotation3 ?? [0, 0, 0])] as [number, number, number];
+                                    if (i === 1) next[1] = v - obj.ry;
+                                    else next[i] = v;
+                                    onPatch({ rotation3: next });
+                                }}
+                            />
+                        ))}
+                        {(["X", "Y", "Z"] as const).map((axis, i) => (
+                            <Step
+                                key={`scl${axis}`}
+                                label={`缩放 ${axis}`}
+                                value={(obj.scale3?.[i] ?? 1) * obj.scale}
+                                min={0.1}
+                                max={5}
+                                step={0.01}
+                                onChange={(v) => {
+                                    const next = [...(obj.scale3 ?? [1, 1, 1])] as [number, number, number];
+                                    next[i] = Math.max(0.05, v / Math.max(0.0001, obj.scale));
+                                    onPatch({ scale3: next });
+                                }}
+                            />
+                        ))}
+                        <Step label="统一缩放" value={obj.scale} min={0.3} max={2.5} step={0.01} onChange={(scale) => onPatch({ scale })} />
                         <Text style={styles.hint}>{snapStep > 0.1 ? "网格吸附：位置按 0.5m 对齐" : "自由摆放：位置按 0.05m 微调"}</Text>
                         {obj.kind === "camera" ? (
                             <Step label="视野" value={obj.fov} min={20} max={110} step={1} digits={0} onChange={(fov) => onPatch({ fov })} />

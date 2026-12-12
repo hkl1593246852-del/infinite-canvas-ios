@@ -5,17 +5,12 @@ import * as FileSystem from "expo-file-system/legacy";
 import * as MediaLibrary from "expo-media-library";
 import { router, useLocalSearchParams } from "expo-router";
 import {
-    Aperture,
-    Scaling,
     Square,
-    Image as ImageIcon,
     LayoutList,
-    List,
     Lock,
-    Maximize,
     Move,
+    Move3d,
     Maximize2,
-    MousePointer2,
     Search,
     Share2,
     Unlock,
@@ -30,17 +25,21 @@ import {
     Eye,
     EyeOff,
     Film,
-    Frame,
+    Expand,
     Grid2x2,
     Grid3x3,
+    ImagePlus,
     Layers,
+    ListTree,
     Pause,
     PersonStanding,
     Package,
     Play,
+    Ratio,
     Rotate3d,
     RotateCcw,
     RotateCw,
+    Scale3d,
     Save,
     SlidersHorizontal,
     Tag,
@@ -138,8 +137,36 @@ function lookAt(eye: number[], target: number[], up: number[] = [0, 1, 0]): M4 {
     return m;
 }
 
-function TRS(pos: number[], eulerDeg: number[], scale: number | number[]): M4 {
-    const s = typeof scale === "number" ? [scale, scale, scale] : scale;
+/** 带横滚的视图矩阵：视线不变，绕视线把 up 转 roll 度 */
+function lookAtRolled(eye: number[], target: number[], rollDeg: number): M4 {
+    if (!rollDeg) return lookAt(eye, target);
+    const base = lookAt(eye, target);
+    const rad = (rollDeg * Math.PI) / 180;
+    const cs = Math.cos(rad);
+    const sn = Math.sin(rad);
+    const x = [base[0], base[1], base[2]];
+    const y = [base[4], base[5], base[6]];
+    const z = [base[8], base[9], base[10]];
+    const nx = [x[0] * cs + y[0] * sn, x[1] * cs + y[1] * sn, x[2] * cs + y[2] * sn];
+    const ny = [-x[0] * sn + y[0] * cs, -x[1] * sn + y[1] * cs, -x[2] * sn + y[2] * cs];
+    const m = new Float32Array(16);
+    m[0] = nx[0];
+    m[1] = ny[0];
+    m[2] = z[0];
+    m[4] = nx[1];
+    m[5] = ny[1];
+    m[6] = z[1];
+    m[8] = nx[2];
+    m[9] = ny[2];
+    m[10] = z[2];
+    m[12] = -(nx[0] * eye[0] + nx[1] * eye[1] + nx[2] * eye[2]);
+    m[13] = -(ny[0] * eye[0] + ny[1] * eye[1] + ny[2] * eye[2]);
+    m[14] = -(z[0] * eye[0] + z[1] * eye[1] + z[2] * eye[2]);
+    m[15] = 1;
+    return m;
+}
+
+function TRS(pos: number[], eulerDeg: number[], scale: number | number[]): M4 {    const s = typeof scale === "number" ? [scale, scale, scale] : scale;
     const [ax, ay, az] = [(eulerDeg[0] * Math.PI) / 180, (eulerDeg[1] * Math.PI) / 180, (eulerDeg[2] * Math.PI) / 180];
     const cx = Math.cos(ax),
         sx = Math.sin(ax);
@@ -183,6 +210,530 @@ function project(mvp: M4, p: number[], width: number, height: number): { x: numb
     return { x: (x / w / 2 + 0.5) * width, y: (1 - (y / w / 2 + 0.5)) * height, ok: true };
 }
 
+type Vec3 = [number, number, number];
+type Quaternion = [number, number, number, number];
+type TransformAxis = "X" | "Y" | "Z" | "XY" | "YZ" | "XZ" | "XYZ" | "E" | "XYZE";
+type DirectorViewState = {
+    mode: "director" | "camera";
+    activeCam: string | null;
+    objects: DObject[];
+    orbit: { yaw: number; pitch: number; dist: number; target: number[] };
+};
+type DirectorCameraView = {
+    eye: Vec3;
+    target: Vec3;
+    right: Vec3;
+    up: Vec3;
+    forward: Vec3;
+    fov: number;
+    roll: number;
+};
+type TransformDrag = {
+    axis: TransformAxis;
+    toolMode: "移动" | "旋转" | "缩放";
+    view: DirectorCameraView;
+    width: number;
+    height: number;
+    planePoint: Vec3;
+    planeNormal: Vec3;
+    pointStart: Vec3;
+    worldPosition: Vec3;
+    positionStart: Vec3;
+    rotationStart: Vec3;
+    scaleStart: Vec3;
+    worldQuaternionStart: Quaternion;
+    parentQuaternion: Quaternion;
+    eye: Vec3;
+    distance: number;
+};
+type DragState = {
+    mode: "orbit" | "pan" | "transform";
+    lastX: number;
+    lastY: number;
+    lastDist: number;
+    travel: number;
+    grab: string | null;
+    transform: TransformDrag | null;
+};
+
+const add3 = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const sub3 = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const scale3 = (a: Vec3, s: number): Vec3 => [a[0] * s, a[1] * s, a[2] * s];
+const dot3 = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross3 = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const normalize3 = (a: Vec3): Vec3 => {
+    const length = Math.hypot(a[0], a[1], a[2]) || 1;
+    return [a[0] / length, a[1] / length, a[2] / length];
+};
+
+function quaternionMultiply(a: Quaternion, b: Quaternion): Quaternion {
+    return [
+        a[0] * b[3] + a[3] * b[0] + a[1] * b[2] - a[2] * b[1],
+        a[1] * b[3] + a[3] * b[1] + a[2] * b[0] - a[0] * b[2],
+        a[2] * b[3] + a[3] * b[2] + a[0] * b[1] - a[1] * b[0],
+        a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+    ];
+}
+
+function quaternionInverse(q: Quaternion): Quaternion {
+    const norm = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3] || 1;
+    return [-q[0] / norm, -q[1] / norm, -q[2] / norm, q[3] / norm];
+}
+
+function quaternionFromAxisAngle(axis: Vec3, angle: number): Quaternion {
+    const half = angle / 2;
+    const direction = normalize3(axis);
+    const sine = Math.sin(half);
+    return [direction[0] * sine, direction[1] * sine, direction[2] * sine, Math.cos(half)];
+}
+
+function quaternionRotate(q: Quaternion, point: Vec3): Vec3 {
+    const p: Quaternion = [point[0], point[1], point[2], 0];
+    const result = quaternionMultiply(quaternionMultiply(q, p), quaternionInverse(q));
+    return [result[0], result[1], result[2]];
+}
+
+/** 从 TRS 的旋转矩阵取四元数，保证四元数运算与绘制矩阵完全同源 */
+function quaternionFromMatrix(m: M4): Quaternion {
+    const trace = m[0] + m[5] + m[10];
+    if (trace > 0) {
+        const s = 0.5 / Math.sqrt(trace + 1);
+        return [(m[6] - m[9]) * s, (m[8] - m[2]) * s, (m[1] - m[4]) * s, 0.25 / s];
+    }
+    if (m[0] > m[5] && m[0] > m[10]) {
+        const s = 2 * Math.sqrt(1 + m[0] - m[5] - m[10]);
+        return [0.25 * s, (m[4] + m[1]) / s, (m[8] + m[2]) / s, (m[6] - m[9]) / s];
+    }
+    if (m[5] > m[10]) {
+        const s = 2 * Math.sqrt(1 + m[5] - m[0] - m[10]);
+        return [(m[4] + m[1]) / s, 0.25 * s, (m[9] + m[6]) / s, (m[8] - m[2]) / s];
+    }
+    const s = 2 * Math.sqrt(1 + m[10] - m[0] - m[5]);
+    return [(m[8] + m[2]) / s, (m[9] + m[6]) / s, 0.25 * s, (m[1] - m[4]) / s];
+}
+
+function matrixFromQuaternion(q: Quaternion): M4 {
+    const [x, y, z, w] = q;
+    const m = I16();
+    m[0] = 1 - 2 * (y * y + z * z);
+    m[1] = 2 * (x * y + z * w);
+    m[2] = 2 * (x * z - y * w);
+    m[4] = 2 * (x * y - z * w);
+    m[5] = 1 - 2 * (x * x + z * z);
+    m[6] = 2 * (y * z + x * w);
+    m[8] = 2 * (x * z + y * w);
+    m[9] = 2 * (y * z - x * w);
+    m[10] = 1 - 2 * (x * x + y * y);
+    return m;
+}
+
+/** 反向取 TRS 使用的欧拉角（与 TRS 的 R = 转置(Ry·Rx·Rz) 一致） */
+function eulerFromMatrix(m: M4): Vec3 {
+    const pitch = Math.asin(Math.min(1, Math.max(-1, -m[6])));
+    const cosPitch = Math.cos(pitch);
+    if (Math.abs(cosPitch) < 1e-6) {
+        return [(pitch * 180) / Math.PI, (Math.atan2(-m[8], m[0]) * 180) / Math.PI, 0];
+    }
+    return [(pitch * 180) / Math.PI, (Math.atan2(m[2], m[10]) * 180) / Math.PI, (Math.atan2(m[4], m[5]) * 180) / Math.PI];
+}
+
+function quaternionFromEuler(euler: Vec3): Quaternion {
+    return quaternionFromMatrix(TRS([0, 0, 0], euler, 1));
+}
+
+function quaternionToEuler(q: Quaternion): Vec3 {
+    return eulerFromMatrix(matrixFromQuaternion(q));
+}
+
+function objectEuler(object: DObject): Vec3 {
+    const extra = object.rotation3 ?? [0, 0, 0];
+    return [extra[0], object.ry + extra[1], extra[2]];
+}
+
+function directorCameraView(state: DirectorViewState, width: number, height: number): DirectorCameraView {
+    let eye: Vec3;
+    let target: Vec3;
+    let fov = 52;
+    const camera = state.mode === "camera" ? state.objects.find((object) => object.id === state.activeCam && object.kind === "camera") : null;
+    if (camera) {
+        const yaw = (camera.ry * Math.PI) / 180;
+        const pitch = ((camera.pitch ?? 0) * Math.PI) / 180;
+        eye = [camera.pos[0], camera.pos[1], camera.pos[2]];
+        const followed = camera.targetId ? state.objects.find((object) => object.id === camera.targetId) : null;
+        target = followed
+            ? [followed.pos[0], followed.pos[1] + 1, followed.pos[2]]
+            : [eye[0] - Math.sin(yaw) * Math.cos(pitch) * 8, 1.05 - Math.sin(pitch) * 8, eye[2] - Math.cos(yaw) * Math.cos(pitch) * 8];
+        fov = camera.fov;
+    } else {
+        const orbit = state.orbit;
+        eye = [
+            orbit.target[0] + Math.sin(orbit.yaw) * Math.cos(orbit.pitch) * orbit.dist,
+            orbit.target[1] + Math.sin(orbit.pitch) * orbit.dist,
+            orbit.target[2] + Math.cos(orbit.yaw) * Math.cos(orbit.pitch) * orbit.dist,
+        ];
+        target = [orbit.target[0], orbit.target[1], orbit.target[2]];
+    }
+    const cameraMatrix = lookAtRolled(eye, target, camera?.roll ?? 0);
+    const right: Vec3 = [cameraMatrix[0], cameraMatrix[1], cameraMatrix[2]];
+    const up: Vec3 = [cameraMatrix[4], cameraMatrix[5], cameraMatrix[6]];
+    const forward: Vec3 = normalize3(sub3(target, eye));
+    return { eye, target, right, up, forward, fov, roll: camera?.roll ?? 0 };
+}
+
+function transformPoint(matrix: M4, point: Vec3): Vec3 {
+    const w = matrix[3] * point[0] + matrix[7] * point[1] + matrix[11] * point[2] + matrix[15] || 1;
+    return [
+        (matrix[0] * point[0] + matrix[4] * point[1] + matrix[8] * point[2] + matrix[12]) / w,
+        (matrix[1] * point[0] + matrix[5] * point[1] + matrix[9] * point[2] + matrix[13]) / w,
+        (matrix[2] * point[0] + matrix[6] * point[1] + matrix[10] * point[2] + matrix[14]) / w,
+    ];
+}
+
+function screenRay(view: DirectorCameraView, x: number, y: number, width: number, height: number): { origin: Vec3; direction: Vec3 } {
+    const safeWidth = Math.max(1, width);
+    const safeHeight = Math.max(1, height);
+    const ndcX = (x / safeWidth) * 2 - 1;
+    const ndcY = 1 - (y / safeHeight) * 2;
+    const tanHalf = Math.tan((view.fov * Math.PI) / 360);
+    const direction = normalize3(
+        add3(
+            view.forward,
+            add3(scale3(view.right, ndcX * tanHalf * (safeWidth / safeHeight)), scale3(view.up, ndcY * tanHalf)),
+        ),
+    );
+    return { origin: view.eye, direction };
+}
+
+function intersectRayPlane(ray: { origin: Vec3; direction: Vec3 }, point: Vec3, normal: Vec3): Vec3 | null {
+    const denominator = dot3(ray.direction, normal);
+    if (Math.abs(denominator) < 1e-6) return null;
+    const distance = dot3(sub3(point, ray.origin), normal) / denominator;
+    if (distance < 0) return null;
+    return add3(ray.origin, scale3(ray.direction, distance));
+}
+
+function distanceToSegment(x: number, y: number, a: { x: number; y: number }, b: { x: number; y: number }): number {
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const lengthSquared = dx * dx + dy * dy;
+    const amount = lengthSquared > 0 ? Math.min(1, Math.max(0, ((x - a.x) * dx + (y - a.y) * dy) / lengthSquared)) : 0;
+    return Math.hypot(x - (a.x + dx * amount), y - (a.y + dy * amount));
+}
+
+type GizmoHitState = DirectorViewState & {
+    scene: SceneSettings;
+    selectedId: string | null;
+    toolMode: "移动" | "旋转" | "缩放";
+};
+
+function hitTransformGizmo(state: GizmoHitState, x: number, y: number, width: number, height: number): TransformAxis | null {
+    if (state.mode !== "director" || !state.selectedId) return null;
+    const selected = state.objects.find((object) => object.id === state.selectedId);
+    if (!selected) return null;
+    const view = directorCameraView(state, width, height);
+    const root = TRS(state.scene.position, state.scene.rotation, state.scene.scale);
+    const worldPosition = transformPoint(root, selected.pos);
+    const distance = Math.hypot(view.eye[0] - worldPosition[0], view.eye[1] - worldPosition[1], view.eye[2] - worldPosition[2]);
+    const size = (distance * Math.min(1.9 * Math.tan((view.fov * Math.PI) / 360), 7)) / 4;
+    const sceneQuaternion = quaternionFromEuler(state.scene.rotation);
+    const objectQuaternion = quaternionFromEuler(objectEuler(selected));
+    const worldQuaternion = quaternionMultiply(sceneQuaternion, objectQuaternion);
+    const localSpace = state.toolMode === "缩放";
+    const axes: Record<"X" | "Y" | "Z", Vec3> = {
+        X: localSpace ? quaternionRotate(worldQuaternion, [1, 0, 0]) : [1, 0, 0],
+        Y: localSpace ? quaternionRotate(worldQuaternion, [0, 1, 0]) : [0, 1, 0],
+        Z: localSpace ? quaternionRotate(worldQuaternion, [0, 0, 1]) : [0, 0, 1],
+    };
+    const viewProjection = mul(perspective(view.fov, width / Math.max(1, height), 0.05, 200), lookAtRolled(view.eye, view.target, view.roll));
+    const projectWorld = (point: Vec3) => project(viewProjection, point, width, height);
+    const center = projectWorld(worldPosition);
+    if (!center.ok) return null;
+    const hit: { axis: TransformAxis | null; score: number } = { axis: null, score: Infinity };
+    const offer = (axis: TransformAxis, distancePx: number, tolerance: number) => {
+        if (distancePx > tolerance) return;
+        const score = distancePx / tolerance;
+        if (score < hit.score) {
+            hit.axis = axis;
+            hit.score = score;
+        }
+    };
+    if (state.toolMode !== "旋转") offer("XYZ", Math.hypot(x - center.x, y - center.y), 12);
+
+    const axisSegments = (axisName: "X" | "Y" | "Z", direction: Vec3) => {
+        for (const sign of [-1, 1]) {
+            const start = projectWorld(add3(worldPosition, scale3(direction, sign * size * 0.15)));
+            const end = projectWorld(add3(worldPosition, scale3(direction, sign * size * 0.65)));
+            if (start.ok && end.ok) offer(axisName, distanceToSegment(x, y, start, end), 17);
+            const handle = projectWorld(add3(worldPosition, scale3(direction, sign * size * 0.54)));
+            if (state.toolMode === "缩放" && handle.ok) offer(axisName, Math.hypot(x - handle.x, y - handle.y), 18);
+        }
+    };
+
+    if (state.toolMode === "旋转") {
+        offer("XYZE", Math.hypot(x - center.x, y - center.y), 12);
+        const ringAxes: Record<"X" | "Y" | "Z", [Vec3, Vec3]> = {
+            X: [[0, 1, 0], [0, 0, 1]],
+            Y: [[1, 0, 0], [0, 0, 1]],
+            Z: [[1, 0, 0], [0, 1, 0]],
+        };
+        for (const name of ["X", "Y", "Z"] as const) {
+            const [u, v] = ringAxes[name];
+            let previous: { x: number; y: number } | null = null;
+            for (let index = 0; index <= 64; index++) {
+                const angle = (index / 64) * Math.PI * 2;
+                const point = add3(worldPosition, add3(scale3(u, Math.cos(angle) * size * 0.5), scale3(v, Math.sin(angle) * size * 0.5)));
+                const projected = projectWorld(point);
+                if (projected.ok && previous) offer(name, distanceToSegment(x, y, previous, projected), 16);
+                previous = projected.ok ? projected : null;
+            }
+        }
+        let previous: { x: number; y: number } | null = null;
+        for (let index = 0; index <= 64; index++) {
+            const angle = (index / 64) * Math.PI * 2;
+            const point = add3(worldPosition, add3(scale3(view.right, Math.cos(angle) * size * 0.75), scale3(view.up, Math.sin(angle) * size * 0.75)));
+            const projected = projectWorld(point);
+            if (projected.ok && previous) offer("E", distanceToSegment(x, y, previous, projected), 17);
+            previous = projected.ok ? projected : null;
+        }
+        return hit.axis;
+    }
+
+    const xAxis = axes.X;
+    const yAxis = axes.Y;
+    const zAxis = axes.Z;
+    const planes: Array<{ axis: TransformAxis; u: Vec3; v: Vec3 }> = [
+        { axis: "XY", u: xAxis, v: yAxis },
+        { axis: "YZ", u: yAxis, v: zAxis },
+        { axis: "XZ", u: xAxis, v: zAxis },
+    ];
+    for (const plane of planes) {
+        const point = add3(worldPosition, add3(scale3(plane.u, size * 0.15), scale3(plane.v, size * 0.15)));
+        const projected = projectWorld(point);
+        if (projected.ok) offer(plane.axis, Math.hypot(x - projected.x, y - projected.y), 13);
+    }
+    axisSegments("X", xAxis);
+    axisSegments("Y", yAxis);
+    axisSegments("Z", zAxis);
+    return hit.axis;
+}
+
+function beginTransformDrag(state: GizmoHitState, x: number, y: number, width: number, height: number): TransformDrag | null {
+    const axis = hitTransformGizmo(state, x, y, width, height);
+    const selected = state.objects.find((object) => object.id === state.selectedId);
+    if (!axis || !selected) return null;
+    const view = directorCameraView(state, width, height);
+    const root = TRS(state.scene.position, state.scene.rotation, state.scene.scale);
+    const worldPosition = transformPoint(root, selected.pos);
+    const parentQuaternion = quaternionFromEuler(state.scene.rotation);
+    const objectQuaternion = quaternionFromEuler(objectEuler(selected));
+    const worldQuaternionStart = quaternionMultiply(parentQuaternion, objectQuaternion);
+    const eye = normalize3(sub3(view.eye, worldPosition));
+    const distance = Math.hypot(view.eye[0] - worldPosition[0], view.eye[1] - worldPosition[1], view.eye[2] - worldPosition[2]);
+    const axes: Record<"X" | "Y" | "Z", Vec3> =
+        state.toolMode === "缩放"
+            ? {
+                  X: quaternionRotate(worldQuaternionStart, [1, 0, 0]),
+                  Y: quaternionRotate(worldQuaternionStart, [0, 1, 0]),
+                  Z: quaternionRotate(worldQuaternionStart, [0, 0, 1]),
+              }
+            : { X: [1, 0, 0], Y: [0, 1, 0], Z: [0, 0, 1] };
+    let planeNormal: Vec3;
+    if (state.toolMode === "旋转" || axis === "XYZ" || axis === "XYZE" || axis === "E") {
+        planeNormal = eye;
+    } else if (axis === "XY") {
+        planeNormal = normalize3(cross3(axes.X, axes.Y));
+    } else if (axis === "YZ") {
+        planeNormal = normalize3(cross3(axes.Y, axes.Z));
+    } else if (axis === "XZ") {
+        planeNormal = normalize3(cross3(axes.X, axes.Z));
+    } else {
+        const direction = axes[axis as "X" | "Y" | "Z"];
+        planeNormal = normalize3(cross3(direction, cross3(eye, direction)));
+    }
+    const intersection = intersectRayPlane(screenRay(view, x, y, width, height), worldPosition, planeNormal);
+    if (!intersection) return null;
+    const rotation = selected.rotation3 ?? [0, 0, 0];
+    const startScale = selected.scale3 ?? [1, 1, 1];
+    return {
+        axis,
+        toolMode: state.toolMode,
+        view,
+        width,
+        height,
+        planePoint: worldPosition,
+        planeNormal,
+        pointStart: sub3(intersection, worldPosition),
+        worldPosition,
+        positionStart: [...selected.pos] as Vec3,
+        rotationStart: [...rotation] as Vec3,
+        scaleStart: [...startScale] as Vec3,
+        worldQuaternionStart,
+        parentQuaternion,
+        eye,
+        distance,
+    };
+}
+
+function applyTransformDrag(object: DObject, drag: TransformDrag, scene: SceneSettings, x: number, y: number): DObject {
+    if (object.locked) return object;
+    const intersection = intersectRayPlane(screenRay(drag.view, x, y, drag.width, drag.height), drag.planePoint, drag.planeNormal);
+    if (!intersection) return object;
+    const pointEnd = sub3(intersection, drag.worldPosition);
+    const offset = sub3(pointEnd, drag.pointStart);
+    const axis = drag.axis;
+
+    if (drag.toolMode === "移动") {
+        if (axis !== "XYZ" && axis !== "E" && axis !== "XYZE") {
+            if (!axis.includes("X")) offset[0] = 0;
+            if (!axis.includes("Y")) offset[1] = 0;
+            if (!axis.includes("Z")) offset[2] = 0;
+        }
+        const localOffset = scale3(quaternionRotate(quaternionInverse(drag.parentQuaternion), offset), 1 / Math.max(1e-6, scene.scale));
+        return { ...object, pos: add3(drag.positionStart, localOffset) };
+    }
+
+    if (drag.toolMode === "缩放") {
+        const inverseWorld = quaternionInverse(drag.worldQuaternionStart);
+        const localStart = quaternionRotate(inverseWorld, drag.pointStart);
+        const localEnd = quaternionRotate(inverseWorld, pointEnd);
+        if (axis === "XYZ") {
+            let factor = Math.hypot(...localEnd) / Math.max(1e-6, Math.hypot(...localStart));
+            if (dot3(localEnd, localStart) < 0) factor *= -1;
+            return { ...object, scale3: drag.scaleStart.map((value) => value * factor) as Vec3 };
+        }
+        const factors: Vec3 = [1, 1, 1];
+        for (let index = 0; index < 3; index++) {
+            const name = ("XYZ" as const)[index];
+            if (axis.includes(name)) factors[index] = localEnd[index] / (Math.abs(localStart[index]) > 1e-6 ? localStart[index] : 1);
+        }
+        return { ...object, scale3: drag.scaleStart.map((value, index) => value * factors[index]) as Vec3 };
+    }
+
+    const rotationSpeed = 20 / Math.max(1e-6, drag.distance);
+    let rotationAxis: Vec3;
+    let angle: number;
+    if (axis === "XYZE") {
+        rotationAxis = normalize3(cross3(offset, drag.eye));
+        angle = dot3(offset, cross3(rotationAxis, drag.eye)) * rotationSpeed;
+    } else if (axis === "E") {
+        rotationAxis = drag.eye;
+        const startDirection = normalize3(drag.pointStart);
+        const endDirection = normalize3(pointEnd);
+        const cosine = Math.min(1, Math.max(-1, dot3(pointEnd, drag.pointStart) / Math.max(1e-8, Math.hypot(...pointEnd) * Math.hypot(...drag.pointStart))));
+        angle = Math.acos(cosine) * (dot3(cross3(endDirection, startDirection), drag.eye) < 0 ? 1 : -1);
+    } else {
+        rotationAxis = axis === "X" ? [1, 0, 0] : axis === "Y" ? [0, 1, 0] : [0, 0, 1];
+        const tangent = cross3(rotationAxis, drag.eye);
+        if (Math.hypot(...tangent) < 1e-6) {
+            const startDirection = normalize3(drag.pointStart);
+            const endDirection = normalize3(pointEnd);
+            const cosine = Math.min(1, Math.max(-1, dot3(pointEnd, drag.pointStart) / Math.max(1e-8, Math.hypot(...pointEnd) * Math.hypot(...drag.pointStart))));
+            angle = Math.acos(cosine) * (dot3(cross3(endDirection, startDirection), drag.eye) < 0 ? 1 : -1);
+        } else {
+            angle = dot3(offset, normalize3(tangent)) * rotationSpeed;
+        }
+    }
+    const worldDelta = quaternionFromAxisAngle(rotationAxis, angle);
+    const localQuaternion = quaternionMultiply(
+        quaternionInverse(drag.parentQuaternion),
+        quaternionMultiply(worldDelta, drag.worldQuaternionStart),
+    );
+    const euler = quaternionToEuler(localQuaternion);
+    return { ...object, rotation3: [euler[0], euler[1] - object.ry, euler[2]] };
+}
+
+function boxTriangles(width: number, height: number, depth: number): number[] {
+    const x = width / 2;
+    const y = height / 2;
+    const z = depth / 2;
+    const faces = [
+        [[-x, -y, z], [x, -y, z], [x, y, z], [-x, y, z]],
+        [[x, -y, -z], [-x, -y, -z], [-x, y, -z], [x, y, -z]],
+        [[x, -y, z], [x, -y, -z], [x, y, -z], [x, y, z]],
+        [[-x, -y, -z], [-x, -y, z], [-x, y, z], [-x, y, -z]],
+        [[-x, y, z], [x, y, z], [x, y, -z], [-x, y, -z]],
+        [[-x, -y, -z], [x, -y, -z], [x, -y, z], [-x, -y, z]],
+    ];
+    const vertices: number[] = [];
+    for (const [a, b, c, d] of faces) {
+        for (const point of [a, b, c, a, c, d]) vertices.push(point[0], point[1], point[2]);
+    }
+    return vertices;
+}
+
+function coneTriangles(radius: number, height: number, segments: number): number[] {
+    const vertices: number[] = [];
+    for (let index = 0; index < segments; index++) {
+        const a0 = (index / segments) * Math.PI * 2;
+        const a1 = ((index + 1) / segments) * Math.PI * 2;
+        const p0: Vec3 = [Math.cos(a0) * radius, 0, Math.sin(a0) * radius];
+        const p1: Vec3 = [Math.cos(a1) * radius, 0, Math.sin(a1) * radius];
+        vertices.push(p0[0], p0[1], p0[2], p1[0], p1[1], p1[2], 0, height, 0);
+        vertices.push(0, 0, 0, p1[0], p1[1], p1[2], p0[0], p0[1], p0[2]);
+    }
+    return vertices;
+}
+
+function cylinderTriangles(radius: number, height: number, segments: number): number[] {
+    const vertices: number[] = [];
+    for (let index = 0; index < segments; index++) {
+        const a0 = (index / segments) * Math.PI * 2;
+        const a1 = ((index + 1) / segments) * Math.PI * 2;
+        const lower0: Vec3 = [Math.cos(a0) * radius, 0, Math.sin(a0) * radius];
+        const lower1: Vec3 = [Math.cos(a1) * radius, 0, Math.sin(a1) * radius];
+        const upper0: Vec3 = [lower0[0], height, lower0[2]];
+        const upper1: Vec3 = [lower1[0], height, lower1[2]];
+        vertices.push(...lower0, ...lower1, ...upper1, ...lower0, ...upper1, ...upper0);
+        vertices.push(0, 0, 0, ...lower1, ...lower0);
+        vertices.push(0, height, 0, ...upper0, ...upper1);
+    }
+    return vertices;
+}
+
+function octahedronTriangles(radius: number): number[] {
+    const top: Vec3 = [0, radius, 0];
+    const bottom: Vec3 = [0, -radius, 0];
+    const points: Vec3[] = [[radius, 0, 0], [0, 0, radius], [-radius, 0, 0], [0, 0, -radius]];
+    const vertices: number[] = [];
+    for (let index = 0; index < 4; index++) {
+        const a = points[index];
+        const b = points[(index + 1) % 4];
+        vertices.push(...top, ...a, ...b, ...bottom, ...b, ...a);
+    }
+    return vertices;
+}
+
+function torusTriangles(radius: number, tube: number, u: Vec3, v: Vec3, normal: Vec3, arc: number, segments = 64, sides = 3): number[] {
+    const vertices: number[] = [];
+    const point = (ring: number, side: number): Vec3 => {
+        const a = (ring / segments) * arc;
+        const b = (side / sides) * Math.PI * 2;
+        const radial = add3(scale3(u, Math.cos(a)), scale3(v, Math.sin(a)));
+        return add3(scale3(radial, radius + tube * Math.cos(b)), scale3(normal, tube * Math.sin(b)));
+    };
+    for (let ring = 0; ring < segments; ring++) {
+        for (let side = 0; side < sides; side++) {
+            const a = point(ring, side);
+            const b = point(ring + 1, side);
+            const c = point(ring + 1, side + 1);
+            const d = point(ring, side + 1);
+            vertices.push(...a, ...b, ...c, ...a, ...c, ...d);
+        }
+    }
+    return vertices;
+}
+
+const GIZMO_ARROW = coneTriangles(0.04, 0.1, 12);
+const GIZMO_SHAFT = cylinderTriangles(0.0075, 0.5, 3);
+const GIZMO_SCALE_HANDLE = boxTriangles(0.08, 0.08, 0.08);
+const GIZMO_TRANSLATE_CENTER = octahedronTriangles(0.1);
+const GIZMO_SCALE_CENTER = boxTriangles(0.1, 0.1, 0.1);
+const GIZMO_PLANE = boxTriangles(0.15, 0.15, 0.01);
+const GIZMO_RING_X = torusTriangles(0.5, 0.0075, [0, 1, 0], [0, 0, 1], [1, 0, 0], Math.PI);
+const GIZMO_RING_Y = torusTriangles(0.5, 0.0075, [1, 0, 0], [0, 0, 1], [0, 1, 0], Math.PI);
+const GIZMO_RING_Z = torusTriangles(0.5, 0.0075, [1, 0, 0], [0, 1, 0], [0, 0, 1], Math.PI);
+const GIZMO_RING_XYZE = torusTriangles(0.5, 0.0075, [1, 0, 0], [0, 1, 0], [0, 0, 1], Math.PI * 2);
+const GIZMO_RING_E = torusTriangles(0.75, 0.0075, [1, 0, 0], [0, 1, 0], [0, 0, 1], Math.PI * 2);
 
 /** 几何体三角形汤：立方体 / 球 / 圆柱 / 环 / 圆锥 / 棱锥 */
 function primitiveVerts(kind: string): number[] | null {
@@ -283,12 +834,11 @@ function makeSkySphere(seg: number, rings: number, radius: number) {
     return { positions: new Float32Array(pos), uvs: new Float32Array(uv), indices: new Uint16Array(idx) };
 }
 
-const FRAG = `precision mediump float; uniform vec3 u_color; varying float v_shade;
-void main(){ gl_FragColor = vec4(u_color * v_shade, 1.0); }`;
+const FRAG = `precision mediump float; uniform vec3 u_color; uniform float u_alpha; varying float v_shade;
+void main(){ gl_FragColor = vec4(u_color * v_shade, u_alpha); }`;
 
 const STORE_KEY = "infinite-canvas-director-v1";
 
-type DragState = { mode: "orbit" | "pan"; lastX: number; lastY: number; lastDist: number; travel: number; grab: string | null };
 
 export default function DirectorScreen() {
     const styles = useStyles();
@@ -346,7 +896,7 @@ export default function DirectorScreen() {
     const [toolMode, setToolMode] = useState<"移动" | "旋转" | "缩放">("移动");
     const [aspect, setAspect] = useState("自动");
     const [ratioOpen, setRatioOpen] = useState(false);
-    const [addMenu, setAddMenu] = useState<null | "actor">(null);
+    const [addMenu, setAddMenu] = useState<null | "actor" | "library">(null);
     const [geomOpen, setGeomOpen] = useState(false);
     const insets = useSafeAreaInsets();
     const [tab, setTab] = useState<"props" | "pose" | "capture">("pose");
@@ -362,7 +912,7 @@ export default function DirectorScreen() {
     const redrawRef = useRef<() => void>(() => undefined);
     const viewSize = useRef({ w: 1, h: 1 });
     const loopRef = useRef<number | null>(null);
-    const dragRef = useRef<DragState>({ mode: "orbit", lastX: 0, lastY: 0, lastDist: 0, travel: 0, grab: null });
+    const dragRef = useRef<DragState>({ mode: "orbit", lastX: 0, lastY: 0, lastDist: 0, travel: 0, grab: null, transform: null });
     const lastLabelAt = useRef(0);
     const labelCountRef = useRef(0);
     labelCountRef.current = labels.length;
@@ -489,6 +1039,15 @@ export default function DirectorScreen() {
     const repaint = useCallback(() => {
         requestAnimationFrame(() => redrawRef.current());
     }, []);
+    const selectObject = useCallback((id: string | null) => {
+        setSelectedId(id);
+        stateRef.current = { ...stateRef.current, selectedId: id };
+        repaint();
+    }, [repaint]);
+
+    useEffect(() => {
+        repaint();
+    }, [objects, repaint, scene, selectedId, toolMode, aspect]);
 
     useEffect(() => {
         if (!playing) {
@@ -572,6 +1131,7 @@ export default function DirectorScreen() {
         const aPos = gl.getAttribLocation(program, "a_pos");
         const uMvp = gl.getUniformLocation(program, "u_mvp");
         const uColor = gl.getUniformLocation(program, "u_color");
+        const uAlpha = gl.getUniformLocation(program, "u_alpha");
         const aNormal = gl.getAttribLocation(program, "a_normal");
         const uRot = gl.getUniformLocation(program, "u_rot");
         const uLight = gl.getUniformLocation(program, "u_light");
@@ -597,13 +1157,14 @@ export default function DirectorScreen() {
         const normalBufs = new Map<string, WebGLBuffer>();
         const uploaded = new Set<string>();
 
-        const drawArray = (verts: number[], color: [number, number, number], mvp: M4, kind: number) => {
+        const drawArray = (verts: number[], color: [number, number, number], mvp: M4, kind: number, alpha = 1) => {
             gl.bindBuffer(gl.ARRAY_BUFFER, scratch);
             gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.STATIC_DRAW);
             gl.enableVertexAttribArray(aPos);
             gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0);
             gl.uniformMatrix4fv(uMvp, false, mvp);
             gl.uniform3f(uColor, color[0], color[1], color[2]);
+            gl.uniform1f(uAlpha, alpha);
             gl.drawArrays(kind, 0, verts.length / 3);
         };
 
@@ -638,7 +1199,7 @@ export default function DirectorScreen() {
                           focusY - Math.sin(pt) * 8,
                           eye[2] - Math.cos(ry) * Math.cos(pt) * 8,
                       ];
-                view = lookAt(eye, target);
+                view = lookAtRolled(eye, target, camObj.roll ?? 0);
                 proj = perspective(camObj.fov, w / hh, 0.05, 200);
             } else {
                 const o = snap.orbit;
@@ -709,13 +1270,26 @@ export default function DirectorScreen() {
                 }
             }
 
-            /* 地面网格 */
+            /* 地面与网格（网页端 地面/网格显示/地面高度） */
             const gridColor = dark ? [0.24, 0.25, 0.28] : [0.78, 0.79, 0.82];
+            const groundY = s.groundHeight;
+            if (s.showGround) {
+                const groundColor = dark ? [0.14, 0.15, 0.18] : [0.88, 0.89, 0.92];
+                const r0 = -8;
+                const r1 = 8;
+                const quad = [r0, groundY, r0, r1, groundY, r0, r1, groundY, r1, r0, groundY, r0, r1, groundY, r1, r0, groundY, r1];
+                gl.enable(gl.BLEND);
+                gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+                gl.depthMask(false);
+                drawArray(quad, groundColor as [number, number, number], mul(vp, root), gl.TRIANGLES, Math.max(0, Math.min(1, s.groundOpacity)));
+                gl.depthMask(true);
+                gl.disable(gl.BLEND);
+            }
             if (s.showGrid) {
                 const lines: number[] = [];
                 for (let i = -6; i <= 6; i++) {
-                    lines.push(i, 0, -6, i, 0, 6);
-                    lines.push(-6, 0, i, 6, 0, i);
+                    lines.push(i, groundY, -6, i, groundY, 6);
+                    lines.push(-6, groundY, i, 6, groundY, i);
                 }
                 drawArray(lines, gridColor as [number, number, number], mul(vp, root), gl.LINES);
             }
@@ -741,9 +1315,13 @@ export default function DirectorScreen() {
                     poseIdx >= 0
                         ? POSES[Math.max(0, Math.min(POSES.length - 1, Math.round(poseIdx)))].id
                         : samplePose(o.poseKeys, snap.time, o.poseId);
+                const poseRotation = o.rotation3 ?? [0, 0, 0];
+                const poseScale = o.scale3 ?? [1, 1, 1];
+                const objectRotation: Vec3 = [poseRotation[0], ry + poseRotation[1], poseRotation[2]];
+                const objectScale: Vec3 = [sc * poseScale[0], sc * poseScale[1], sc * poseScale[2]];
                 const pkey = controlsKey(poseId, o.controls, o.bodyType);
                 const lift = o.kind === "character" && sk ? floorLift(sk, poseId, o.controls, pkey, o.bodyType) : 0;
-                const model = mul(root, TRS([px, py + lift, pz], [0, ry, 0], sc));
+                const model = mul(root, TRS([px, py + lift, pz], objectRotation, objectScale));
 
                 if (o.kind === "prop") {
                     if (o.primitive) {
@@ -849,56 +1427,137 @@ export default function DirectorScreen() {
                             const ra = ((ry + (ang * 180) / Math.PI) * Math.PI) / 180;
                             gl.uniformMatrix2fv(uRot, false, new Float32Array([Math.cos(ra), Math.sin(ra), -Math.sin(ra), Math.cos(ra)]));
                         }
-                        drawCopy(mul(root, TRS([cx, py + lift, cz], [0, ry + (ang * 180) / Math.PI, 0], sc * 0.92)), 0.82);
+                        drawCopy(
+                            mul(
+                                root,
+                                TRS(
+                                    [cx, py + lift, cz],
+                                    [poseRotation[0], ry + (ang * 180) / Math.PI + poseRotation[1], poseRotation[2]],
+                                    [sc * 0.92 * poseScale[0], sc * 0.92 * poseScale[1], sc * 0.92 * poseScale[2]],
+                                ),
+                            ),
+                            0.82,
+                        );
                         if (aNormal >= 0) gl.uniform1f(uFlat, 0);
                     }
                 }
             });
 
-            /* 变换手柄：照网页端 three.js TransformControls */
+            /* 操作柄几何与 TransformControls.js 的 gizmoTranslate/gizmoRotate/gizmoScale 对齐 */
             const selObj = snap.objects.find((o) => o.id === snap.selectedId);
             if (selObj && snap.mode === "director") {
-                const gm = mul(vp, mul(root, TRS(selObj.pos, [0, selObj.ry, 0], selObj.scale)));
-                const axisCols: [number, number, number][] = [
-                    [0.94, 0.33, 0.33],
-                    [0.13, 0.77, 0.37],
-                    [0.23, 0.51, 0.96],
-                ];
-                gl.disable(gl.DEPTH_TEST);
-                if (snap.toolMode === "旋转") {
-                    for (let a = 0; a < 3; a++) {
-                        const ring: number[] = [];
-                        const R = 0.62;
-                        for (let i = 0; i < 48; i++) {
-                            const t0 = (i / 48) * Math.PI * 2;
-                            const t1 = ((i + 1) / 48) * Math.PI * 2;
-                            const p0 = [Math.cos(t0) * R, Math.sin(t0) * R, 0];
-                            const p1 = [Math.cos(t1) * R, Math.sin(t1) * R, 0];
-                            const rot = (p: number[]) =>
-                                a === 0 ? [p[0], p[1], p[2]] : a === 1 ? [0, p[0], p[1]] : [p[0], 0, p[1]];
-                            const q0 = rot(p0);
-                            const q1 = rot(p1);
-                            ring.push(q0[0], q0[1], q0[2], q1[0], q1[1], q1[2]);
-                        }
-                        drawArray(ring, axisCols[a], gm, gl.LINES);
+                const worldPosition = transformPoint(root, selObj.pos);
+                const cameraDistance = Math.hypot(eyePos[0] - worldPosition[0], eyePos[1] - worldPosition[1], eyePos[2] - worldPosition[2]);
+                const gizmoScale = (cameraDistance * Math.min(1.9 * Math.tan((52 * Math.PI) / 360), 7)) / 4;
+                const sceneQuaternion = quaternionFromEuler(snap.scene.rotation);
+                const worldQuaternion = quaternionMultiply(sceneQuaternion, quaternionFromEuler(objectEuler(selObj)));
+                const localSpace = snap.toolMode === "缩放";
+                const gizmoEuler = localSpace ? quaternionToEuler(worldQuaternion) : [0, 0, 0];
+                const baseMatrix = TRS(worldPosition, gizmoEuler, gizmoScale);
+                const baseMvp = mul(vp, baseMatrix);
+                const drag = dragRef.current.transform;
+                const activeAxis = dragRef.current.grab === selObj.id ? drag?.axis : null;
+                const red: [number, number, number] = [1, 0, 0];
+                const green: [number, number, number] = [0, 1, 0];
+                const blue: [number, number, number] = [0, 0, 1];
+                const yellow: [number, number, number] = [1, 1, 0];
+                const gray: [number, number, number] = [0.47, 0.47, 0.47];
+                const white: [number, number, number] = [1, 1, 1];
+                const axisColors: Record<"X" | "Y" | "Z", [number, number, number]> = { X: red, Y: green, Z: blue };
+                const colorFor = (axis: "X" | "Y" | "Z") =>
+                    activeAxis === axis || Boolean(activeAxis && activeAxis.split("").some((part) => part === axis)) ? yellow : axisColors[axis];
+                const batches = new Map<string, { color: [number, number, number]; alpha: number; vertices: number[] }>();
+                const append = (vertices: number[], localMatrix: M4, color: [number, number, number], alpha = 1) => {
+                    const key = `${color.join(",")}:${alpha}`;
+                    let batch = batches.get(key);
+                    if (!batch) {
+                        batch = { color, alpha, vertices: [] };
+                        batches.set(key, batch);
                     }
+                    for (let index = 0; index < vertices.length; index += 3) {
+                        const point = transformPoint(localMatrix, [vertices[index], vertices[index + 1], vertices[index + 2]]);
+                        batch.vertices.push(point[0], point[1], point[2]);
+                    }
+                };
+                const orientation: Record<"X+" | "X-" | "Y+" | "Y-" | "Z+" | "Z-", Vec3> = {
+                    "X+": [0, 0, -90],
+                    "X-": [0, 0, 90],
+                    "Y+": [0, 0, 0],
+                    "Y-": [180, 0, 0],
+                    "Z+": [90, 0, 0],
+                    "Z-": [-90, 0, 0],
+                };
+                const axisPoint = (name: "X" | "Y" | "Z", value: number): Vec3 =>
+                    name === "X" ? [value, 0, 0] : name === "Y" ? [0, value, 0] : [0, 0, value];
+                const addAxis = (name: "X" | "Y" | "Z", scaleMode: boolean) => {
+                    const axisColor = colorFor(name);
+                    for (const sign of [-1, 1] as const) {
+                        const suffix = `${name}${sign > 0 ? "+" : "-"}` as keyof typeof orientation;
+                        const rotation = orientation[suffix];
+                        const shaft = TRS([0, 0, 0], rotation, 1);
+                        append(GIZMO_SHAFT, shaft, axisColor);
+                        if (scaleMode) {
+                            append(GIZMO_SCALE_HANDLE, TRS([0, 0.54, 0], rotation, 1), axisColor);
+                        } else {
+                            append(GIZMO_ARROW, TRS([0, 0.5, 0], rotation, 1), axisColor);
+                        }
+                    }
+                };
+
+                gl.disable(gl.DEPTH_TEST);
+                gl.enable(gl.BLEND);
+                gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+                gl.depthMask(false);
+                if (aNormal >= 0) gl.uniform1f(uFlat, 0);
+                if (snap.toolMode === "移动") {
+                    addAxis("X", false);
+                    addAxis("Y", false);
+                    addAxis("Z", false);
+                    append(GIZMO_TRANSLATE_CENTER, I16(), activeAxis === "XYZ" ? yellow : white, activeAxis === "XYZ" ? 1 : 0.25);
+                    append(GIZMO_PLANE, TRS([0.15, 0.15, 0], [0, 0, 0], 1), activeAxis?.includes("X") && activeAxis.includes("Y") ? yellow : blue, 0.5);
+                    append(GIZMO_PLANE, TRS([0, 0.15, 0.15], [0, 90, 0], 1), activeAxis?.includes("Y") && activeAxis.includes("Z") ? yellow : red, 0.5);
+                    append(GIZMO_PLANE, TRS([0.15, 0, 0.15], [-90, 0, 0], 1), activeAxis?.includes("X") && activeAxis.includes("Z") ? yellow : green, 0.5);
+                } else if (snap.toolMode === "缩放") {
+                    addAxis("X", true);
+                    addAxis("Y", true);
+                    addAxis("Z", true);
+                    append(GIZMO_SCALE_CENTER, I16(), activeAxis === "XYZ" ? yellow : white, activeAxis === "XYZ" ? 1 : 0.25);
+                    append(GIZMO_PLANE, TRS([0.15, 0.15, 0], [0, 0, 0], 1), activeAxis?.includes("X") && activeAxis.includes("Y") ? yellow : blue, 0.5);
+                    append(GIZMO_PLANE, TRS([0, 0.15, 0.15], [0, 90, 0], 1), activeAxis?.includes("Y") && activeAxis.includes("Z") ? yellow : red, 0.5);
+                    append(GIZMO_PLANE, TRS([0.15, 0, 0.15], [-90, 0, 0], 1), activeAxis?.includes("X") && activeAxis.includes("Z") ? yellow : green, 0.5);
                 } else {
-                    const L = snap.toolMode === "缩放" ? 0.5 : 0.75;
-                    const axes: number[][] = [
-                        [L, 0, 0],
-                        [0, L, 0],
-                        [0, 0, L],
-                    ];
-                    axes.forEach((v, a) => {
-                        const lines = [0, 0, 0, v[0], v[1], v[2]];
-                        // 端点小十字 / 小方块
-                        const s = 0.05;
-                        if (a === 0) lines.push(v[0], -s, -s, v[0], s, s, v[0], -s, s, v[0], s, -s);
-                        if (a === 1) lines.push(-s, v[1], -s, s, v[1], s, -s, v[1], s, s, v[1], -s);
-                        if (a === 2) lines.push(-s, s, v[2], s, -s, v[2], -s, -s, v[2], s, s, v[2]);
-                        drawArray(lines, axisCols[a], gm, gl.LINES);
-                    });
+                    /* 半圆弧按官方 atan2 规则绕自身轴旋转，始终朝向相机 */
+                    const gizmoView = directorCameraView(snap, w, hh);
+                    const align = normalize3(sub3(gizmoView.eye, worldPosition));
+                    const spinX = (Math.atan2(-align[1], align[2]) * 180) / Math.PI;
+                    const spinY = (Math.atan2(align[0], align[2]) * 180) / Math.PI;
+                    const spinZ = (Math.atan2(align[1], align[0]) * 180) / Math.PI;
+                    append(GIZMO_RING_X, TRS([0, 0, 0], [spinX, 0, 0], 1), activeAxis === "X" ? yellow : red);
+                    append(GIZMO_RING_Y, TRS([0, 0, 0], [0, spinY, 0], 1), activeAxis === "Y" ? yellow : green);
+                    append(GIZMO_RING_Z, TRS([0, 0, 0], [0, 0, spinZ], 1), activeAxis === "Z" ? yellow : blue);
                 }
+                for (const batch of batches.values()) drawArray(batch.vertices, batch.color, baseMvp, gl.TRIANGLES, batch.alpha);
+                if (snap.toolMode === "旋转") {
+                    const gizmoView = directorCameraView(snap, w, hh);
+                    const cameraRing = (geometry: number[]) => {
+                        const worldVertices: number[] = [];
+                        for (let index = 0; index < geometry.length; index += 3) {
+                            const point = add3(
+                                worldPosition,
+                                scale3(
+                                    add3(scale3(gizmoView.right, geometry[index]), add3(scale3(gizmoView.up, geometry[index + 1]), scale3(gizmoView.forward, geometry[index + 2]))),
+                                    gizmoScale,
+                                ),
+                            );
+                            worldVertices.push(point[0], point[1], point[2]);
+                        }
+                        return worldVertices;
+                    };
+                    drawArray(cameraRing(GIZMO_RING_XYZE), gray, vp, gl.TRIANGLES);
+                    drawArray(cameraRing(GIZMO_RING_E), activeAxis === "E" ? yellow : yellow, vp, gl.TRIANGLES, activeAxis === "E" ? 1 : 0.25);
+                }
+                gl.depthMask(true);
+                gl.disable(gl.BLEND);
                 gl.enable(gl.DEPTH_TEST);
             }
 
@@ -962,14 +1621,19 @@ export default function DirectorScreen() {
             onMoveShouldSetPanResponder: () => true,
             onPanResponderGrant: (e) => {
                 const touches = e.nativeEvent.touches;
-                // 有选中对象时，单指拖动一律作用在对象上；双指才转视角（手机上点不中三轴）
-                const selNow = stateRef.current.objects.find((o) => o.id === stateRef.current.selectedId);
-                const grabbed: string | null = stateRef.current.mode === "director" && selNow ? selNow.id : null;
+                const snap = stateRef.current;
+                const x = e.nativeEvent.locationX;
+                const y = e.nativeEvent.locationY;
+                const size = viewSize.current;
+                const transform = touches.length === 1 && snap.mode === "director"
+                    ? beginTransformDrag(snap, x, y, size.w, size.h)
+                    : null;
                 dragRef.current = {
-                    mode: touches.length > 1 ? "pan" : "orbit",
-                    grab: grabbed,
-                    lastX: e.nativeEvent.locationX,
-                    lastY: e.nativeEvent.locationY,
+                    mode: touches.length > 1 ? "pan" : transform ? "transform" : "orbit",
+                    grab: transform ? snap.selectedId : null,
+                    transform,
+                    lastX: x,
+                    lastY: y,
                     lastDist: 0,
                     travel: 0,
                 };
@@ -1018,6 +1682,8 @@ export default function DirectorScreen() {
                         });
                     }
                     d.mode = "pan";
+                    d.grab = null;
+                    d.transform = null;
                     d.lastX = mx;
                     d.lastY = my;
                     repaint();
@@ -1030,26 +1696,11 @@ export default function DirectorScreen() {
                 d.lastX = x;
                 d.lastY = y;
                 d.travel += Math.abs(dx) + Math.abs(dy);
-                if (Math.abs(dx) + Math.abs(dy) > 1) d.mode = "orbit";
                 const snap = stateRef.current;
-                const grabId = d.grab;
-                if (grabId) {
-                    const mode = stateRef.current.toolMode;
-                    setObjects((list) =>
-                        list.map((o) => {
-                            if (o.id !== grabId) return o;
-                            if (mode === "移动") {
-                                // 轴向约束：横向拖只动 X，纵向拖只动 Y（和画面上红/绿轴一一对应）
-                                const k = 0.006 * snap.orbit.dist;
-                                return {
-                                    ...o,
-                                    pos: [o.pos[0] + dx * k, o.pos[1] - dy * k, o.pos[2]] as [number, number, number],
-                                };
-                            }
-                            if (mode === "旋转") return { ...o, ry: o.ry + dx * 0.5 };
-                            return { ...o, scale: Math.min(3, Math.max(0.2, o.scale * (1 - dy * 0.004))) };
-                        }),
-                    );
+                if (d.mode === "transform" && d.grab && d.transform) {
+                    const grabId = d.grab;
+                    const transform = d.transform;
+                    setObjects((list) => list.map((o) => o.id === grabId ? applyTransformDrag(o, transform, snap.scene, x, y) : o));
                     repaint();
                     return;
                 }
@@ -1080,8 +1731,15 @@ export default function DirectorScreen() {
             },
             onPanResponderRelease: (e) => {
                 const d = dragRef.current;
-                if (d.travel < 8) pick(e.nativeEvent.locationX, e.nativeEvent.locationY);
+                if (d.mode !== "transform" && d.travel < 8) pick(e.nativeEvent.locationX, e.nativeEvent.locationY);
                 d.grab = null;
+                d.transform = null;
+                repaint();
+            },
+            onPanResponderTerminate: () => {
+                dragRef.current.grab = null;
+                dragRef.current.transform = null;
+                repaint();
             },
         }),
     ).current;
@@ -1090,34 +1748,29 @@ export default function DirectorScreen() {
     const pick = useCallback((x: number, y: number) => {
         const snap = stateRef.current;
         const vs = viewSize.current;
-        const o = snap.orbit;
-        const eye = [
-            o.target[0] + Math.sin(o.yaw) * Math.cos(o.pitch) * o.dist,
-            o.target[1] + Math.sin(o.pitch) * o.dist,
-            o.target[2] + Math.cos(o.yaw) * Math.cos(o.pitch) * o.dist,
-        ];
-        const vp = mul(perspective(52, vs.w / Math.max(1, vs.h), 0.05, 200), lookAt(eye, o.target));
+        const camera = directorCameraView(snap, vs.w, vs.h);
+        const viewProjection = mul(
+            perspective(camera.fov, vs.w / Math.max(1, vs.h), 0.05, 200),
+            lookAtRolled(camera.eye, camera.target, camera.roll),
+        );
         const root = TRS(snap.scene.position, snap.scene.rotation, snap.scene.scale);
-        const best = { id: "", d: 52 };
-        snap.objects.forEach((obj) => {
-            if (!obj.visible) return;
-            const key = sampleKeys(obj.keys, snap.time, { t: 0, pos: obj.pos, ry: obj.ry, scale: obj.scale, ease: "linear" });
-            const mid = [key.pos[0], key.pos[1] + (obj.kind === "camera" ? 0.85 : 0.95 * key.scale), key.pos[2]];
-            const p = project(mul(vp, mul(root, TRS(mid, [0, 0, 0], 1))), [0, 0, 0], vs.w, vs.h);
-            if (!p.ok) return;
-            const d = Math.hypot(p.x - x, p.y - y);
-            if (d < best.d) {
-                best.id = obj.id;
-                best.d = d;
+        const best = { id: "", distance: 52 };
+        snap.objects.forEach((object) => {
+            if (!object.visible) return;
+            const key = sampleKeys(object.keys, snap.time, { t: 0, pos: object.pos, ry: object.ry, scale: object.scale, ease: "linear" });
+            const heightScale = Math.max(...(object.scale3 ?? [1, 1, 1]).map(Math.abs));
+            const center = [key.pos[0], key.pos[1] + (object.kind === "camera" ? 0.85 : 0.95 * key.scale * heightScale), key.pos[2]];
+            const point = project(mul(viewProjection, mul(root, TRS(center, [0, 0, 0], 1))), [0, 0, 0], vs.w, vs.h);
+            if (!point.ok) return;
+            const distance = Math.hypot(point.x - x, point.y - y);
+            if (distance < best.distance) {
+                best.id = object.id;
+                best.distance = distance;
             }
         });
-        if (best.id) {
-            h.select();
-            setSelectedId(best.id);
-        } else {
-            setSelectedId(null);
-        }
-    }, [h]);
+        if (best.id) h.select();
+        selectObject(best.id || null);
+    }, [h, selectObject]);
 
     /* ---------------- 操作 ---------------- */
     const patchObject = useCallback((id: string, patch: Partial<DObject>) => {
@@ -1127,30 +1780,27 @@ export default function DirectorScreen() {
 
     const addCharacter = useCallback(() => {
         h.tap();
-        setObjects((list) => {
-            const next = makeCharacter(list.filter((o) => o.kind === "character").length);
-            setSelectedId(next.id);
-            return [...list, next];
-        });
-    }, [h]);
+        const next = makeCharacter(objects.filter((o) => o.kind === "character").length);
+        setObjects((list) => [...list, next]);
+        selectObject(next.id);
+    }, [h, objects, selectObject]);
 
     const addCamera = useCallback(() => {
         h.tap();
-        setObjects((list) => {
-            const next = makeCamera(list.filter((o) => o.kind === "camera").length);
-            setActiveCam(next.id);
-            setSelectedId(next.id);
-            return [...list, next];
-        });
-    }, [h]);
+        const next = makeCamera(objects.filter((o) => o.kind === "camera").length);
+        setObjects((list) => [...list, next]);
+        setActiveCam(next.id);
+        stateRef.current = { ...stateRef.current, activeCam: next.id };
+        selectObject(next.id);
+    }, [h, objects, selectObject]);
 
     const removeSelected = useCallback(() => {
         if (!selected) return;
         h.warn();
         setObjects((list) => list.filter((o) => o.id !== selected.id));
-        setSelectedId(null);
+        selectObject(null);
         setPanel("none");
-    }, [h, selected]);
+    }, [h, selected, selectObject]);
 
     const addKey = useCallback(() => {
         if (!selected) return;
@@ -1321,6 +1971,18 @@ export default function DirectorScreen() {
         h.tap();
         repaint();
     }, [h, repaint]);
+
+    const addLibraryModel = useCallback((uri: string) => {
+        setAddMenu(null);
+        const label = objects.find((o) => o.modelUri === uri)?.name ?? "本地模型";
+        setObjects((list) => {
+            const next = makeProp(list.filter((o) => o.kind === "prop").length, label, uri);
+            setSelectedId(next.id);
+            return [...list, next];
+        });
+        h.tap();
+        repaint();
+    }, [h, objects, repaint]);
 
     const importPanorama = useCallback(async () => {
         try {
@@ -1506,24 +2168,28 @@ export default function DirectorScreen() {
 
     const activeCamObj = objects.find((o) => o.id === activeCam && o.kind === "camera") ?? null;
 
+    /* 底栏：与网页端 lt 数组顺序一致（前三项工具 + 添加角色 + 其余项） */
+    const setTool = (next: "移动" | "旋转" | "缩放") => {
+        setToolMode(next);
+        stateRef.current = { ...stateRef.current, toolMode: next };
+        repaint();
+    };
     const pill = [
-        { key: "translate", icon: MousePointer2, label: "移动", on: () => { setToolMode("移动"); stateRef.current = { ...stateRef.current, toolMode: "移动" }; repaint(); } },
-        { key: "rotate", icon: Rotate3d, label: "旋转", on: () => { setToolMode("旋转"); stateRef.current = { ...stateRef.current, toolMode: "旋转" }; repaint(); } },
-        { key: "scale", icon: Scaling, label: "缩放", on: () => { setToolMode("缩放"); stateRef.current = { ...stateRef.current, toolMode: "缩放" }; repaint(); } },
-        { key: "addActor", icon: UserPlus, label: "添加角色", on: () => setAddMenu((v) => (v ? null : "actor")) },
-        { key: "importPano", icon: ImageIcon, label: "导入全景图", on: () => void importPanorama() },
+        { key: "translate", icon: Move3d, label: "移动", active: toolMode === "移动", on: () => setTool("移动") },
+        { key: "rotate", icon: Rotate3d, label: "旋转", active: toolMode === "旋转", on: () => setTool("旋转") },
+        { key: "scale", icon: Scale3d, label: "缩放", active: toolMode === "缩放", on: () => setTool("缩放") },
+        { key: "addActor", icon: UserPlus, label: "添加角色", active: addMenu === "actor", on: () => setAddMenu((v) => (v ? null : "actor")) },
+        { key: "importPano", icon: ImagePlus, label: "导入全景图", on: () => void importPanorama() },
         { key: "importModel", icon: Box, label: "导入本地模型", on: () => void importModel() },
-        { key: "library", icon: Boxes, label: "模型库", on: () => Alert.alert("模型库", "手机端暂未内置模型库，用「导入本地模型」加载 .glb。") },
-        { key: "addCamera", icon: CameraIcon, label: "添加机位", on: () => addCamera() },
-        { key: "aspect", icon: Frame, label: "选择画幅比例", on: () => setRatioOpen((v) => !v) },
-        { key: "shotCurrent", icon: Aperture, label: "当前视角截图", on: () => void saveShot() },
-        { key: "shotFour", icon: Grid2x2, label: "四方位截图", on: () => void multiShot(4) },
-        { key: "shotTwelve", icon: Grid3x3, label: "十二方位截图", on: () => void multiShot(12) },
-        { key: "fullscreen", icon: Maximize, label: "全屏", on: () => { setLeftOpen(false); setRightOpen(false); setTimelineOpen(false); } },
-        { key: "timeline", icon: List, label: "时间轴", on: () => setTimelineOpen((v) => !v) },
-        { key: "tree", icon: LayoutList, label: "场景", on: () => { setLeftW(null); setLeftOpen((v) => !v); setRightOpen(false); } },
-        { key: "props", icon: SlidersHorizontal, label: "属性", on: () => { setLeftW(null); setRightOpen((v) => !v); setLeftOpen(false); } },
-    ] as { key: string; icon: typeof Play; label: string; on: () => void }[];
+        { key: "library", icon: Boxes, label: "模型库", active: addMenu === "library", on: () => setAddMenu((v) => (v === "library" ? null : "library")) },
+        { key: "addCamera", icon: Video, label: "添加机位", on: () => addCamera() },
+        { key: "aspect", icon: Ratio, label: "选择画幅比例", active: ratioOpen, on: () => setRatioOpen((v) => !v) },
+        { key: "shotCurrent", icon: CameraIcon, label: "当前视角截图", disabled: !selectedId, on: () => void saveShot() },
+        { key: "shotFour", icon: Grid2x2, label: "四方位截图", disabled: !selectedId, on: () => void multiShot(4) },
+        { key: "shotTwelve", icon: Grid3x3, label: "十二方位截图", disabled: !selectedId, on: () => void multiShot(12) },
+        { key: "fullscreen", icon: Expand, label: "全屏", on: () => { setLeftOpen(false); setRightOpen(false); setTimelineOpen(false); } },
+        { key: "timeline", icon: ListTree, label: "时间轴", active: timelineOpen, on: () => setTimelineOpen((v) => !v) },
+    ] as { key: string; icon: typeof Play; label: string; active?: boolean; disabled?: boolean; on: () => void }[];
 
     return (
         <View style={styles.root}>
@@ -1546,6 +2212,28 @@ export default function DirectorScreen() {
                         </Pressable>
                     ))}
                 </View>
+                <Pressable
+                    onPress={() => {
+                        h.tap();
+                        setLeftW(null);
+                        setLeftOpen((v) => !v);
+                        setRightOpen(false);
+                    }}
+                    hitSlop={8}
+                    style={styles.roundIcon}
+                >
+                    <LayoutList size={17} color={leftOpen ? c.accent : c.textDim} strokeWidth={1.9} />
+                </Pressable>
+                <Pressable
+                    onPress={() => {
+                        h.tap();
+                        setRightOpen((v) => !v);
+                    }}
+                    hitSlop={8}
+                    style={styles.roundIcon}
+                >
+                    <SlidersHorizontal size={17} color={rightOpen ? c.accent : c.textDim} strokeWidth={1.9} />
+                </Pressable>
                 <Pressable onPress={() => router.back()} hitSlop={10} style={styles.roundIcon}>
                     <X size={17} color={c.textDim} strokeWidth={2} />
                 </Pressable>
@@ -1757,7 +2445,7 @@ export default function DirectorScreen() {
                     </View>
                 ) : null}
 
-                {addMenu ? (
+                {addMenu === "actor" ? (
                     <View style={styles.addMenuWrap}>
                         <View style={styles.addMenu}>
                             {[
@@ -1801,22 +2489,42 @@ export default function DirectorScreen() {
                     </View>
                 ) : null}
 
+                {addMenu === "library" ? (
+                    <View style={styles.addMenuWrap}>
+                        <View style={styles.addMenu}>
+                            {Object.keys(propMeshes).length === 0 ? (
+                                <Text style={styles.groupEmpty}>还没有导入模型，先点「导入本地模型」</Text>
+                            ) : (
+                                Object.keys(propMeshes).map((uri) => (
+                                    <Pressable key={uri} style={styles.addMenuItem} onPress={() => addLibraryModel(uri)}>
+                                        <Text style={styles.addMenuText} numberOfLines={1}>
+                                            {objects.find((o) => o.modelUri === uri)?.name ?? "本地模型"}
+                                        </Text>
+                                    </Pressable>
+                                ))
+                            )}
+                        </View>
+                    </View>
+                ) : null}
+
                 <View style={[styles.pill, timelineOpen ? { bottom: 196 } : null]}>
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.pillRow}>
                         {pill.map((t) => {
                             const Icon = t.icon;
+                            const tint = t.disabled ? c.textFaint : t.active ? c.accent : c.text;
                             return (
                                 <Pressable
                                     key={t.key}
+                                    disabled={t.disabled}
                                     onPress={() => {
                                         h.tap();
                                         t.on();
                                     }}
-                                    style={styles.pillBtn}
+                                    style={[styles.pillBtn, t.active ? styles.pillBtnOn : null, t.disabled ? { opacity: 0.4 } : null]}
                                     hitSlop={4}
                                 >
-                                    <Icon size={17} color={c.text} strokeWidth={1.9} />
-                                    <Text style={styles.pillLabel} numberOfLines={1}>
+                                    <Icon size={17} color={tint} strokeWidth={1.9} />
+                                    <Text style={[styles.pillLabel, t.active ? { color: c.accent } : null]} numberOfLines={1}>
                                         {t.label}
                                     </Text>
                                 </Pressable>
@@ -1977,7 +2685,8 @@ const useStyles = makeStyles((c) => ({
         shadowOffset: { width: 0, height: 8 },
         elevation: 8,
     },
-    pillBtn: { width: 46, height: 44, alignItems: "center", justifyContent: "center", gap: 1 },
+    pillBtn: { width: 58, height: 44, alignItems: "center", justifyContent: "center", gap: 1, borderRadius: radius.sm },
+    pillBtnOn: { backgroundColor: c.accentSoft },
     timelineStrip: {
         position: "absolute",
         left: 0,

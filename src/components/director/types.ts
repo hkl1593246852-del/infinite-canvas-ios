@@ -102,6 +102,10 @@ export type DObject = {
     locked: boolean;
     pos: [number, number, number];
     ry: number;
+    /** 追加的本地 X/Z 旋转及 Y 基准偏移，旧存档缺省为 [0, 0, 0] */
+    rotation3?: [number, number, number];
+    /** 非均匀轴向缩放倍率，旧存档缺省为 [1, 1, 1] */
+    scale3?: [number, number, number];
     scale: number;
     poseId: string;
     controls: Controls;
@@ -123,6 +127,8 @@ export type DObject = {
     targetId?: string;
     /** 摄像机俯仰角（度），对应「机位旋转 X」 */
     pitch?: number;
+    /** 摄像机横滚角（度），对应「机位旋转 Z」 */
+    roll?: number;
 };
 
 export type SceneSettings = {
@@ -137,29 +143,36 @@ export type SceneSettings = {
     showLabels: boolean;
     snapToGrid: boolean;
     showGround: boolean;
+    /** 地面透明度（网页端「地面 · 透明度」） */
+    groundOpacity: number;
+    /** 地面高度（网页端「地面 · 高度」） */
+    groundHeight: number;
     /** 网格线（网页端「网格显示」） */
     showGrid: boolean;
 };
 
 export const DURATION = 10;
 
-export function defaultScene(light: boolean): SceneSettings {
+export function defaultScene(light = false): SceneSettings {
+    void light;
     return {
         scale: 1,
         position: [0, 0, 0],
         rotation: [0, 0, 0],
-        skyColor: light ? "#e9edf4" : "#12141a",
-        panoramaRadius: 40,
+        skyColor: "#000000",
+        panoramaRadius: 60,
         panoramaYaw: 0,
         panoramaUri: undefined,
         showLabels: true,
-        snapToGrid: true,
+        snapToGrid: false,
         showGround: true,
+        groundOpacity: 0.4,
+        groundHeight: 0,
         showGrid: true,
     };
 }
 
-export const CHARACTER_COLORS = ["#d27b36", "#3c89e8", "#49aa19", "#8b5cf6", "#e05d5d", "#0ea5a5", "#d4a017", "#7c8794"];
+export const CHARACTER_COLORS = ["#4F8EF7", "#E0524D", "#E91E63", "#F2A900", "#9C4DCC", "#12B886", "#00B8D9", "#FF7A45"];
 
 let seq = 0;
 export function nextId(prefix: string) {
