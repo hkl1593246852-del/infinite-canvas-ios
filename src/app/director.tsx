@@ -349,8 +349,8 @@ export default function DirectorScreen() {
     const labelCountRef = useRef(0);
     labelCountRef.current = labels.length;
 
-    const stateRef = useRef({ objects, scene, time, orbit, mode, activeCam, mesh, selectedId, panoramaPath, propMeshes });
-    stateRef.current = { objects, scene, time, orbit, mode, activeCam, mesh, selectedId, panoramaPath, propMeshes };
+    const stateRef = useRef({ objects, scene, time, orbit, mode, activeCam, mesh, selectedId, panoramaPath, propMeshes, toolMode, aspect });
+    stateRef.current = { objects, scene, time, orbit, mode, activeCam, mesh, selectedId, panoramaPath, propMeshes, toolMode, aspect };
 
     useEffect(() => {
         if (activeCam && objects.some((o) => o.id === activeCam)) return;
@@ -628,7 +628,8 @@ export default function DirectorScreen() {
             }
             const vp = mul(proj, view);
             // 画幅：按 aspect 在 GL 表面里取一块居中矩形
-            const ar = aspect === "16:9" ? 16 / 9 : aspect === "9:16" ? 9 / 16 : aspect === "1:1" ? 1 : 4 / 3;
+            const curAspect = stateRef.current.aspect;
+            const ar = curAspect === "16:9" ? 16 / 9 : curAspect === "9:16" ? 9 / 16 : curAspect === "1:1" ? 1 : 4 / 3;
             let vw = w;
             let vh = hh;
             if (w / hh > ar) vw = Math.round(hh * ar);
@@ -867,7 +868,7 @@ export default function DirectorScreen() {
                         const vp2 = mul(perspective(52, w / Math.max(1, hh), 0.05, 200), lookAt(eye, o2.target));
                         const mid = [sel.pos[0], sel.pos[1] + 0.9 * sel.scale, sel.pos[2]];
                         const p = project(mul(vp2, TRS(mid, [0, 0, 0], 1)), [0, 0, 0], w, hh);
-                        if (p.ok && Math.hypot(p.x - e.nativeEvent.locationX, p.y - e.nativeEvent.locationY) < 90) grabbed = sel.id;
+                        if (p.ok && Math.hypot(p.x - e.nativeEvent.locationX, p.y - e.nativeEvent.locationY) < 140) grabbed = sel.id;
                     }
                 }
                 dragRef.current = {
@@ -939,7 +940,7 @@ export default function DirectorScreen() {
                 const snap = stateRef.current;
                 const grabId = d.grab;
                 if (grabId) {
-                    const mode = toolMode;
+                    const mode = stateRef.current.toolMode;
                     setObjects((list) =>
                         list.map((o) => {
                             if (o.id !== grabId) return o;
@@ -1420,20 +1421,22 @@ export default function DirectorScreen() {
     const activeCamObj = objects.find((o) => o.id === activeCam && o.kind === "camera") ?? null;
 
     const pill = [
-        { key: "translate", icon: Move, label: "移动", on: () => setToolMode("移动") },
-        { key: "rotate", icon: RotateCcw, label: "旋转", on: () => setToolMode("旋转") },
-        { key: "scale", icon: Maximize2, label: "缩放", on: () => setToolMode("缩放") },
+        { key: "translate", icon: Move, label: "移动", on: () => { setToolMode("移动"); stateRef.current = { ...stateRef.current, toolMode: "移动" }; repaint(); } },
+        { key: "rotate", icon: RotateCcw, label: "旋转", on: () => { setToolMode("旋转"); stateRef.current = { ...stateRef.current, toolMode: "旋转" }; repaint(); } },
+        { key: "scale", icon: Maximize2, label: "缩放", on: () => { setToolMode("缩放"); stateRef.current = { ...stateRef.current, toolMode: "缩放" }; repaint(); } },
         { key: "addActor", icon: UserPlus, label: "添加角色", on: () => setAddMenu((v) => (v ? null : "actor")) },
         { key: "importPano", icon: ImageIcon, label: "导入全景图", on: () => void importPanorama() },
         { key: "importModel", icon: Box, label: "导入本地模型", on: () => void importModel() },
         { key: "library", icon: Layers, label: "模型库", on: () => Alert.alert("模型库", "手机端暂未内置模型库，用「导入本地模型」加载 .glb。") },
         { key: "addCamera", icon: CameraIcon, label: "添加机位", on: () => addCamera() },
-        { key: "aspect", icon: Square, label: "选择画幅比例", on: () => setAspect((a) => (a === "16:9" ? "9:16" : a === "9:16" ? "1:1" : a === "1:1" ? "4:3" : "16:9")) },
+        { key: "aspect", icon: Square, label: "选择画幅比例", on: () => { setAspect((a) => { const next = a === "16:9" ? "9:16" : a === "9:16" ? "1:1" : a === "1:1" ? "4:3" : "16:9"; stateRef.current = { ...stateRef.current, aspect: next }; repaint(); return next; }); } },
         { key: "shotCurrent", icon: Aperture, label: "当前视角截图", on: () => void saveShot() },
         { key: "shotFour", icon: Grid2x2, label: "四方位截图", on: () => void multiShot(4) },
         { key: "shotTwelve", icon: Grid3x3, label: "十二方位截图", on: () => void multiShot(12) },
         { key: "fullscreen", icon: Maximize, label: "全屏", on: () => { setLeftOpen(false); setRightOpen(false); setTimelineOpen(false); } },
         { key: "timeline", icon: Clock, label: "时间轴", on: () => setTimelineOpen((v) => !v) },
+        { key: "tree", icon: LayoutList, label: "场景", on: () => { setLeftW(null); setLeftOpen((v) => !v); setRightOpen(false); } },
+        { key: "props", icon: SlidersHorizontal, label: "属性", on: () => { setLeftW(null); setRightOpen((v) => !v); setLeftOpen(false); } },
     ] as { key: string; icon: typeof Play; label: string; on: () => void }[];
 
     return (
