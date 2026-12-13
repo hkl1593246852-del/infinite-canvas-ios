@@ -14,7 +14,7 @@ import {
 } from "react-native";
 
 import { generateImages } from "../lib/api";
-import { useAppStore, useImageKey } from "../lib/store";
+import { useAppStore, useImageBase, useImageKey } from "../lib/store";
 import { radius, makeStyles, useColors } from "../lib/theme";
 import { Button, Chip, Field, Input, Section } from "../lib/ui";
 
@@ -130,7 +130,7 @@ function PanoramaViewer({ url, camRef }: { url: string; camRef: React.MutableRef
 export default function SceneScreen() {
     const styles = useStyles();
     const c = useColors();
-    const fitBaseUrl = useAppStore((s) => s.fitBaseUrl);
+    const fitBaseUrl = useImageBase();
     const fitKey = useImageKey();
 
     const [tab, setTab] = useState<"pano" | "cam">("pano");

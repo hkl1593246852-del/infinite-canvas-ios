@@ -26,7 +26,7 @@ import {
     type ChatMessage,
 } from "../lib/api-extra";
 import { useHaptics } from "../lib/haptics";
-import { useAppStore, useCatalogKeys, useImageKey, useTextKey } from "../lib/store";
+import { useAppStore, useCatalogEndpoints, useImageBase, useImageKey, useTextBase, useTextKey } from "../lib/store";
 import { font, gap, makeStyles, radius, useColors } from "../lib/theme";
 import { Button, Chip, Input } from "../lib/ui";
 
@@ -87,10 +87,11 @@ export default function AgentScreen() {
     const h = useHaptics();
     const serverUrl = useAppStore((s) => s.serverUrl);
     const token = useAppStore((s) => s.token);
-    const fitBaseUrl = useAppStore((s) => s.fitBaseUrl);
+    const fitBaseUrl = useTextBase();
+    const imageBaseUrl = useImageBase();
     const fitKey = useTextKey();
     const imageKey = useImageKey();
-    const catalogKeys = useCatalogKeys();
+    const catalogEndpoints = useCatalogEndpoints();
     const customModels = useAppStore((s) => s.customModels);
 
     const [catalog, setCatalog] = useState<Catalog | null>(null);
@@ -123,7 +124,7 @@ export default function AgentScreen() {
     }, [activeId]);
 
     useEffect(() => {
-        fetchCatalog(fitBaseUrl, catalogKeys)
+        fetchCatalog(catalogEndpoints)
             .then((res) => {
                 setCatalog(res);
                 const t = pickTextModels(res);
@@ -334,7 +335,7 @@ export default function AgentScreen() {
             try {
                 const results: string[] = [];
                 for (const p of prompts.slice(0, 3)) {
-                    const items = await generateImages({ fitBaseUrl, fitKey: imageKey, prompt: p, model: imageModel, size: "1024x1024", n: 1 });
+                    const items = await generateImages({ fitBaseUrl: imageBaseUrl, fitKey: imageKey, prompt: p, model: imageModel, size: "1024x1024", n: 1 });
                     for (const item of items) {
                         const uri = item.b64_json ? `data:image/png;base64,${item.b64_json}` : item.url;
                         if (uri) results.push(uri);

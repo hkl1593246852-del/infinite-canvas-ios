@@ -85,7 +85,7 @@ import {
 import { cropRatio, cropSquare, pickImageDataUrl, rotate90 } from "../../lib/image-ops";
 import { imageQualityLabel, imageSizeLabel, resolveRequestSize } from "../../lib/image-settings";
 import { useHaptics } from "../../lib/haptics";
-import { useAppStore, useCatalogKeys, useImageKey, useTextKey, useVideoKey } from "../../lib/store";
+import { useAppStore, useCatalogEndpoints, useImageBase, useImageKey, useTextBase, useTextKey, useVideoBase, useVideoKey } from "../../lib/store";
 import { font, gap, makeStyles, radius, useColors } from "../../lib/theme";
 import { Button, Chip } from "../../lib/ui";
 import {
@@ -249,11 +249,13 @@ export default function CanvasScreen() {
 
     const serverUrl = useAppStore((s) => s.serverUrl);
     const token = useAppStore((s) => s.token);
-    const fitBaseUrl = useAppStore((s) => s.fitBaseUrl);
+    const fitBaseUrl = useImageBase();
+    const videoBaseUrl = useVideoBase();
+    const textBaseUrl = useTextBase();
     const fitKey = useImageKey();
     const videoKey = useVideoKey();
     const textKey = useTextKey();
-    const catalogKeys = useCatalogKeys();
+    const catalogEndpoints = useCatalogEndpoints();
     const user = useAppStore((s) => s.user);
     const setUser = useAppStore((s) => s.setUser);
     const toggleTheme = useAppStore((s) => s.toggleTheme);
@@ -362,7 +364,7 @@ export default function CanvasScreen() {
     }, [miniMapOpen]);
 
     useEffect(() => {
-        fetchCatalog(fitBaseUrl, catalogKeys)
+        fetchCatalog(catalogEndpoints)
             .then((res) => {
                 setCatalog(res);
                 const models = pickImageModels(res);
@@ -374,7 +376,7 @@ export default function CanvasScreen() {
                 setTextModel(textPick);
             })
             .catch(() => undefined);
-    }, [catalogKeys, fitBaseUrl, prefImageModel, prefTextModel]);
+    }, [catalogEndpoints, fitBaseUrl, prefImageModel, prefTextModel]);
 
     useEffect(() => {
         let alive = true;
@@ -1434,7 +1436,7 @@ export default function CanvasScreen() {
                     });
                     patchNodeMeta(nodeId, { status: "success", content: content || "", progress: 100 });
                 } else if (kind === "audio") {
-                    const uri = await generateAudio({ fitBaseUrl, fitKey: textKey, model: opts.model, input: text });
+                    const uri = await generateAudio({ fitBaseUrl: textBaseUrl, fitKey: textKey, model: opts.model, input: text });
                     patchNodeMeta(nodeId, {
                         status: "success",
                         content: uri,
@@ -1445,7 +1447,7 @@ export default function CanvasScreen() {
                 } else if (kind === "video") {
                     const seconds = opts.duration.replace(/[^\d]/g, "") || "5";
                     const submitted = await submitVideo({
-                        fitBaseUrl,
+                        fitBaseUrl: videoBaseUrl,
                         fitKey: videoKey,
                         model: opts.model,
                         prompt: text,
@@ -1461,7 +1463,7 @@ export default function CanvasScreen() {
                             patchNodeMeta(nodeId, { status: "stopped" });
                             return;
                         }
-                        const task = await pollVideo({ fitBaseUrl, fitKey: videoKey, id: taskId, model: opts.model });
+                        const task = await pollVideo({ fitBaseUrl: videoBaseUrl, fitKey: videoKey, id: taskId, model: opts.model });
                         const status = String(task.status ?? "");
                         if (typeof task.progress === "number") patchNodeMeta(nodeId, { progress: task.progress });
                         if (status === "completed" || status === "succeeded" || status === "success") {
@@ -1648,7 +1650,7 @@ export default function CanvasScreen() {
         setPolishing(true);
         try {
             const reply = await chatCompletion({
-                fitBaseUrl,
+                fitBaseUrl: textBaseUrl,
                 fitKey: textKey,
                 model: textModel || prefTextModel || "gpt-4o-mini",
                 messages: [
@@ -2684,8 +2686,8 @@ export default function CanvasScreen() {
                 onOpenAssets={() => { setAgentOpen(false); setListOpen(true); }}
                 availableRefs={nodes.filter((n) => n.type === CanvasNodeType.Image || n.type === CanvasNodeType.Panorama).map((n) => ({ id: n.id, label: n.title || "图片" }))}
                 catalog={catalog}
-                fitBaseUrl={fitBaseUrl}
-                fitKey={fitKey}
+                fitBaseUrl={textBaseUrl}
+                fitKey={textKey}
                 onApply={applyAgentTool}
             />
         </View>

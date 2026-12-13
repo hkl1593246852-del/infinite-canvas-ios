@@ -2,6 +2,8 @@ import { ApiError, apiRequest } from "./api";
 
 const norm = (base: string) => base.trim().replace(/\/+$/, "");
 
+export type CatalogEndpoint = { base: string; key: string };
+
 function qs(params: Record<string, string | number | string[] | undefined>) {
     const usp = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) {
@@ -157,17 +159,23 @@ async function fetchModelIds(baseUrl: string, apiKey: string): Promise<string[]>
 }
 
 /**
- * 模型目录。中转站常按 key 分组（图片 key 只看到图片模型、文本 key 只看到文本模型），
- * 传多个 key 时逐个探测再合并，列表才完整。第一个 key 失败会继续试后面的。
+ * 模型目录。中转站常按分组隔离：图片 key 只看到图片模型、文本 key 只看到对话模型，
+ * 甚至每种能力走不同的地址。传多个 { base, key } 端点时逐个探测再合并。
  */
-export async function fetchCatalog(baseUrl: string, apiKey: string | string[]): Promise<Catalog> {
-    const keys = (Array.isArray(apiKey) ? apiKey : [apiKey]).map((k) => k.trim()).filter(Boolean);
-    const unique = [...new Set(keys)];
-    const buckets = await Promise.all(unique.map((k) => fetchModelIds(baseUrl, k).catch(() => [] as string[])));
+export async function fetchCatalog(endpoints: CatalogEndpoint[] | string, apiKey?: string | string[]): Promise<Catalog> {
+    let rows: CatalogEndpoint[];
+    if (Array.isArray(endpoints)) {
+        rows = endpoints;
+    } else {
+        const list = Array.isArray(apiKey) ? apiKey : apiKey ? [apiKey] : [];
+        rows = [...new Set(list.map((k) => k.trim()).filter(Boolean))].map((key) => ({ base: endpoints, key }));
+        if (!rows.length) rows = [{ base: endpoints, key: "" }];
+    }
+    const buckets = await Promise.all(rows.map((row) => fetchModelIds(row.base, row.key).catch(() => [] as string[])));
     const ids = [...new Set(buckets.flat())];
     if (!ids.length) {
         // 全部失败时把第一个真实错误抛出来，方便判断是地址错还是 key 错
-        if (unique.length) await fetchModelIds(baseUrl, unique[0]);
+        if (rows.length) await fetchModelIds(rows[0].base, rows[0].key);
         return { pricing: [] };
     }
     return {

@@ -13,7 +13,10 @@ type AppState = {
     fitBaseUrl: string;
     /** 默认令牌；分能力令牌留空时回落到它 */
     fitKey: string;
-    /** 分能力令牌：中转站常按 key 分组，图片与文本各自一把 */
+    /** 分能力地址与令牌：中转站常按 key 分组，图片与文本各自一套 */
+    fitBaseImage: string;
+    fitBaseVideo: string;
+    fitBaseText: string;
     fitKeyImage: string;
     fitKeyVideo: string;
     fitKeyText: string;
@@ -32,7 +35,7 @@ type AppState = {
 
     setServerUrl: (url: string) => void;
     setFit: (baseUrl: string, key: string) => void;
-    setFitKeys: (keys: { image?: string; video?: string; text?: string }) => void;
+    setFitKeys: (keys: { image?: string; video?: string; text?: string; imageBase?: string; videoBase?: string; textBase?: string }) => void;
     setSession: (token: string, user: AuthUser) => void;
     setUser: (user: AuthUser | null) => void;
     setCredits: (credits: number) => void;
@@ -55,6 +58,9 @@ export const useAppStore = create<AppState>()(
             serverUrl: DEFAULT_SERVER_URL,
             fitBaseUrl: DEFAULT_FIT_BASE_URL,
             fitKey: "",
+            fitBaseImage: "",
+            fitBaseVideo: "",
+            fitBaseText: "",
             fitKeyImage: "",
             fitKeyVideo: "",
             fitKeyText: "",
@@ -72,6 +78,9 @@ export const useAppStore = create<AppState>()(
                 set({ fitBaseUrl: baseUrl.trim().replace(/\/+$/, "") || DEFAULT_FIT_BASE_URL, fitKey: key.trim() }),
             setFitKeys: (keys) =>
                 set((state) => ({
+                    fitBaseImage: keys.imageBase ?? state.fitBaseImage,
+                    fitBaseVideo: keys.videoBase ?? state.fitBaseVideo,
+                    fitBaseText: keys.textBase ?? state.fitBaseText,
                     fitKeyImage: keys.image ?? state.fitKeyImage,
                     fitKeyVideo: keys.video ?? state.fitKeyVideo,
                     fitKeyText: keys.text ?? state.fitKeyText,
@@ -96,6 +105,9 @@ export const useAppStore = create<AppState>()(
                 serverUrl: state.serverUrl,
                 fitBaseUrl: state.fitBaseUrl,
                 fitKey: state.fitKey,
+                fitBaseImage: state.fitBaseImage,
+                fitBaseVideo: state.fitBaseVideo,
+                fitBaseText: state.fitBaseText,
                 fitKeyImage: state.fitKeyImage,
                 fitKeyVideo: state.fitKeyVideo,
                 fitKeyText: state.fitKeyText,
@@ -126,15 +138,46 @@ export const useImageKey = () => useAppStore((s) => keyFor("image", s));
 export const useVideoKey = () => useAppStore((s) => keyFor("video", s));
 export const useTextKey = () => useAppStore((s) => keyFor("text", s));
 
+/** 取某个能力该用的地址：分能力留空则回落默认地址 */
+export function baseFor(capability: "image" | "video" | "text", state: { fitBaseUrl: string; fitBaseImage: string; fitBaseVideo: string; fitBaseText: string }) {
+    const fallback = (state.fitBaseUrl ?? "").trim().replace(/\/+$/, "");
+    const own =
+        capability === "image" ? state.fitBaseImage : capability === "video" ? state.fitBaseVideo : state.fitBaseText;
+    return (own ?? "").trim().replace(/\/+$/, "") || fallback;
+}
+
+export const useImageBase = () => useAppStore((s) => baseFor("image", s));
+export const useVideoBase = () => useAppStore((s) => baseFor("video", s));
+export const useTextBase = () => useAppStore((s) => baseFor("text", s));
+
+export type CatalogEndpoint = { base: string; key: string };
+
 /**
- * 探测模型目录时要把三把 key 都传进去，合并后列表才完整。
- * 注意：不能直接让 selector 返回数组字面量 —— 每次渲染都是新引用，
+ * 模型目录探测端点：每个能力用自己的地址 + 自己的 key，合并后列表才完整。
+ * 注意：不能直接让 selector 返回数组/对象字面量 —— 每次渲染都是新引用，
  * useSyncExternalStore 判定快照一直在变会导致无限重渲染（接上 key 后直接闪退）。
- * 这里分别订阅三个原始字符串，再用 useMemo 合成稳定数组。
+ * 这里分别订阅六个原始字符串，再用 useMemo 合成稳定数组。
  */
-export const useCatalogKeys = (): string[] => {
+export const useCatalogEndpoints = (): CatalogEndpoint[] => {
+    const base = useAppStore((s) => s.fitBaseUrl);
+    const imageBase = useAppStore((s) => s.fitBaseImage);
+    const videoBase = useAppStore((s) => s.fitBaseVideo);
+    const textBase = useAppStore((s) => s.fitBaseText);
     const image = useAppStore((s) => keyFor("image", s));
     const video = useAppStore((s) => keyFor("video", s));
     const text = useAppStore((s) => keyFor("text", s));
-    return useMemo(() => [...new Set([image, video, text].filter(Boolean))], [image, text, video]);
+    return useMemo(() => {
+        const rows: CatalogEndpoint[] = [
+            { base: (imageBase.trim() || base).replace(/\/+$/, ""), key: image },
+            { base: (videoBase.trim() || base).replace(/\/+$/, ""), key: video },
+            { base: (textBase.trim() || base).replace(/\/+$/, ""), key: text },
+        ];
+        const seen = new Set<string>();
+        return rows.filter((row) => {
+            const id = `${row.base}|${row.key}`;
+            if (!row.base || seen.has(id)) return false;
+            seen.add(id);
+            return true;
+        });
+    }, [base, image, imageBase, text, textBase, video, videoBase]);
 };

@@ -48,6 +48,19 @@ const SYSTEM_CODEX = `你是「无限画布」的 Codex 模式助手。用中文
 
 const uid = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
+/** 把中转站的原始报错翻成人话，至少说明下一步该做什么 */
+function readableError(error: unknown): string {
+    const raw = error instanceof Error ? error.message : String(error);
+    if (/model_not_found|is not supported by any configured account|does not exist|invalid model/i.test(raw)) {
+        const picked = /Model \\"([^"\\]+)\\"/i.exec(raw)?.[1] ?? /model[^a-z0-9]{1,6}([a-z0-9._-]+)/i.exec(raw)?.[1] ?? "当前模型";
+        return `${picked} 在这个 key 的分组里没有可用通道。\\n去设置里点「扫描可用模型」，换一个列表里真实存在的模型；也可能这个模型需要换一把 key。`;
+    }
+    if (/401|invalid_api_key|Unauthorized/i.test(raw)) return `令牌被拒（401）。检查这把 key 是否过期、是否属于这个地址。\n${raw.slice(0, 200)}`;
+    if (/429|rate limit|quota/i.test(raw)) return `被限流或额度用尽（429）。过一会儿再试，或换一把 key。\n${raw.slice(0, 200)}`;
+    if (/timeout|aborted|Network request failed/i.test(raw)) return `网络没连上这个地址。确认手机能访问、地址没有多余路径。\n${raw.slice(0, 200)}`;
+    return raw.slice(0, 400);
+}
+
 export type AgentTool = { tool: string; title?: string; content?: string; prompt?: string };
 
 function extractTools(text: string): AgentTool[] {
@@ -287,7 +300,25 @@ export function CanvasAgentPanel({
         ];
 
         try {
-            const reply = await chatCompletion({ fitBaseUrl, fitKey, model: models.chosen, messages: history });
+            // 模型在当前 key 分组里没通道时，自动按目录顺序换下一个再试一次
+            const candidates = [models.chosen, ...models.list.filter((m) => m !== models.chosen)].filter(Boolean).slice(0, 3);
+            let reply = "";
+            let usedModel = models.chosen;
+            let lastError: unknown = null;
+            for (const candidate of candidates) {
+                try {
+                    reply = await chatCompletion({ fitBaseUrl, fitKey, model: candidate, messages: history });
+                    usedModel = candidate;
+                    lastError = null;
+                    break;
+                } catch (err) {
+                    lastError = err;
+                    const msg = err instanceof Error ? err.message : String(err);
+                    if (!/model_not_found|is not supported by any configured account|does not exist|invalid model/i.test(msg)) break;
+                }
+            }
+            if (lastError) throw lastError;
+            if (usedModel !== models.chosen) setModel(usedModel);
             const tools = extractTools(reply);
             const notes: string[] = [];
             const cards: NodeCard[] = [];
@@ -305,7 +336,7 @@ export function CanvasAgentPanel({
             );
             if (notes.length) h.success();
         } catch (e) {
-            setMsgs((m) => m.map((x) => (x.id === pending.id ? { ...x, text: `失败：${e instanceof Error ? e.message : "未知"}`, busy: false } : x)));
+            setMsgs((m) => m.map((x) => (x.id === pending.id ? { ...x, text: `失败：${readableError(e)}`, busy: false } : x)));
         } finally {
             setBusy(false);
             setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 120);

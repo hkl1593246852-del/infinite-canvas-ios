@@ -16,6 +16,7 @@ import {
 } from "react-native";
 
 import { apiRequest, login } from "../lib/api";
+import { fetchCatalog } from "../lib/api-extra";
 import { DEFAULT_FIT_BASE_URL, useAppStore } from "../lib/store";
 import { APP_VERSION } from "../lib/version";
 import { radius, makeStyles, useColors, gap, font } from "../lib/theme";
@@ -46,12 +47,16 @@ export default function SettingsScreen() {
     const [server, setServer] = useState(serverUrl);
     const [fitBase, setFitBase] = useState(fitBaseUrl || DEFAULT_FIT_BASE_URL);
     const [fitToken, setFitToken] = useState(fitKey);
+    const [fitBaseImg, setFitBaseImg] = useState(useAppStore.getState().fitBaseImage);
+    const [fitBaseVid, setFitBaseVid] = useState(useAppStore.getState().fitBaseVideo);
+    const [fitBaseTxt, setFitBaseTxt] = useState(useAppStore.getState().fitBaseText);
     const [fitKeyImg, setFitKeyImg] = useState(useAppStore.getState().fitKeyImage);
     const [fitKeyVid, setFitKeyVid] = useState(useAppStore.getState().fitKeyVideo);
     const [fitKeyTxt, setFitKeyTxt] = useState(useAppStore.getState().fitKeyText);
     const [username, setUsername] = useState("");
     const [password, setPassword] = useState("");
-    const [busy, setBusy] = useState<null | "probe" | "login" | "save">(null);
+    const [busy, setBusy] = useState<null | "probe" | "login" | "save" | "scan">(null);
+    const [scanResult, setScanResult] = useState<string | null>(null);
     const [probeResult, setProbeResult] = useState<string | null>(null);
     const [remember, setRemember] = useState(true);
     const [modelsText, setModelsText] = useState(customModels);
@@ -67,6 +72,9 @@ export default function SettingsScreen() {
             setServer(serverUrl);
             setFitBase(fitBaseUrl);
             setFitToken(fitKey);
+            setFitBaseImg(useAppStore.getState().fitBaseImage);
+            setFitBaseVid(useAppStore.getState().fitBaseVideo);
+            setFitBaseTxt(useAppStore.getState().fitBaseText);
             setFitKeyImg(useAppStore.getState().fitKeyImage);
             setFitKeyVid(useAppStore.getState().fitKeyVideo);
             setFitKeyTxt(useAppStore.getState().fitKeyText);
@@ -109,16 +117,52 @@ export default function SettingsScreen() {
         }
     }, [password, server, setServerUrl, setSession, username]);
 
+    /** 用三套地址+key 各探一次 /v1/models，把结果摊给用户看 */
+    const scanModels = useCallback(async () => {
+        setBusy("scan");
+        setScanResult(null);
+        try {
+            const rows = [
+                { label: "生图", base: (fitBaseImg.trim() || fitBase).replace(/\/+$/, ""), key: fitKeyImg.trim() || fitToken.trim() },
+                { label: "视频", base: (fitBaseVid.trim() || fitBase).replace(/\/+$/, ""), key: fitKeyVid.trim() || fitToken.trim() },
+                { label: "文本", base: (fitBaseTxt.trim() || fitBase).replace(/\/+$/, ""), key: fitKeyTxt.trim() || fitToken.trim() },
+            ].filter((r) => r.base && r.key);
+            if (!rows.length) {
+                setScanResult("先填地址和至少一把 key。");
+                return;
+            }
+            const lines: string[] = [];
+            for (const row of rows) {
+                try {
+                    const cat = await fetchCatalog([{ base: row.base, key: row.key }]);
+                    const names = cat.pricing.map((m) => m.model_name);
+                    lines.push(`${row.label}：${names.length} 个${names.length ? " — " + names.slice(0, 6).join("、") + (names.length > 6 ? " …" : "") : ""}`);
+                } catch (e) {
+                    lines.push(`${row.label}：失败（${e instanceof Error ? e.message : "未知"}）`);
+                }
+            }
+            setScanResult(lines.join("\n"));
+        } finally {
+            setBusy(null);
+        }
+    }, [fitBase, fitBaseImg, fitBaseTxt, fitBaseVid, fitKeyImg, fitKeyTxt, fitKeyVid, fitToken]);
     const save = useCallback(() => {
         setBusy("save");
         setServerUrl(server);
         setFit(fitBase, fitToken);
-        setFitKeys({ image: fitKeyImg, video: fitKeyVid, text: fitKeyTxt });
+        setFitKeys({
+            imageBase: fitBaseImg,
+            videoBase: fitBaseVid,
+            textBase: fitBaseTxt,
+            image: fitKeyImg,
+            video: fitKeyVid,
+            text: fitKeyTxt,
+        });
         setTimeout(() => {
             setBusy(null);
             Alert.alert("已保存", "地址与令牌已存在本机。");
         }, 200);
-    }, [fitBase, fitKeyImg, fitKeyTxt, fitKeyVid, fitToken, server, setFit, setFitKeys, setServerUrl]);
+    }, [fitBase, fitBaseImg, fitBaseTxt, fitBaseVid, fitKeyImg, fitKeyTxt, fitKeyVid, fitToken, server, setFit, setFitKeys, setServerUrl]);
 
     return (
         <KeyboardAvoidingView
@@ -260,7 +304,17 @@ export default function SettingsScreen() {
                         令牌只存在这台手机上，生图 / 视频 / Agent 的请求由手机直接发往这个地址，画布服务器不经手。
                     </Text>
 
-                    <Text style={[styles.hint, { marginTop: 12, color: c.text }]}>分能力令牌（中转站按 key 分组时用）</Text>
+                    <Text style={[styles.hint, { marginTop: 12, color: c.text }]}>分能力地址与令牌（三种能力可各自走不同中转）</Text>
+                    <TextInput
+                        style={[styles.input, { marginTop: 8 }]}
+                        value={fitBaseImg}
+                        onChangeText={setFitBaseImg}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        keyboardType="url"
+                        placeholder="生图地址（留空用上面的地址）"
+                        placeholderTextColor={c.textFaint}
+                    />
                     <TextInput
                         style={[styles.input, { marginTop: 8 }]}
                         value={fitKeyImg}
@@ -273,12 +327,32 @@ export default function SettingsScreen() {
                     />
                     <TextInput
                         style={[styles.input, { marginTop: 8 }]}
+                        value={fitBaseVid}
+                        onChangeText={setFitBaseVid}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        keyboardType="url"
+                        placeholder="视频地址（留空用上面的地址）"
+                        placeholderTextColor={c.textFaint}
+                    />
+                    <TextInput
+                        style={[styles.input, { marginTop: 8 }]}
                         value={fitKeyVid}
                         onChangeText={setFitKeyVid}
                         autoCapitalize="none"
                         autoCorrect={false}
                         secureTextEntry
                         placeholder="视频 key（留空用上面的令牌）"
+                        placeholderTextColor={c.textFaint}
+                    />
+                    <TextInput
+                        style={[styles.input, { marginTop: 8 }]}
+                        value={fitBaseTxt}
+                        onChangeText={setFitBaseTxt}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        keyboardType="url"
+                        placeholder="文本地址（留空用上面的地址）"
                         placeholderTextColor={c.textFaint}
                     />
                     <TextInput
@@ -295,6 +369,18 @@ export default function SettingsScreen() {
                         很多中转站用不同的 key 分组：生图 key 只看得到图片模型、文本 key 只看得到对话模型。
                         这里分开填，模型列表会自动用三把 key 各探一次再合并；没填的落到上面的默认令牌。
                     </Text>
+                    <Pressable
+                        style={[styles.ghostBtn, { marginTop: 10, alignSelf: "flex-start" }]}
+                        onPress={() => void scanModels()}
+                        disabled={busy !== null}
+                    >
+                        {busy === "scan" ? (
+                            <ActivityIndicator color={c.text} size="small" />
+                        ) : (
+                            <Text style={styles.ghostBtnText}>扫描可用模型</Text>
+                        )}
+                    </Pressable>
+                    {scanResult ? <Text style={styles.probe}>{scanResult}</Text> : null}
                 </View>
 
                 <Pressable style={styles.saveBtn} onPress={save} disabled={busy !== null}>
