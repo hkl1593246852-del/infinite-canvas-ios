@@ -16,7 +16,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { generateImages, type ImageGenItem } from "../lib/api";
-import { useAppStore } from "../lib/store";
+import { useAppStore, useImageKey } from "../lib/store";
 import { radius, makeStyles, useColors, gap, font } from "../lib/theme";
 
 const SIZES = ["1024x1024", "1024x1536", "1536x1024"] as const;
@@ -31,7 +31,7 @@ export default function ImageScreen() {
     const { width } = useWindowDimensions();
     const serverUrl = useAppStore((s) => s.serverUrl);
     const fitBaseUrl = useAppStore((s) => s.fitBaseUrl);
-    const fitKey = useAppStore((s) => s.fitKey);
+    const fitKey = useImageKey();
 
     const [prompt, setPrompt] = useState("");
     const [size, setSize] = useState<(typeof SIZES)[number]>("1024x1024");

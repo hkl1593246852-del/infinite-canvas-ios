@@ -9,7 +9,7 @@ import { VideoView, useVideoPlayer } from "expo-video";
 
 import { fetchCatalog, pickVideoModels, pollVideo, submitVideo, type Catalog } from "../lib/api-extra";
 import { useHaptics } from "../lib/haptics";
-import { useAppStore } from "../lib/store";
+import { useAppStore, useCatalogKeys, useVideoKey } from "../lib/store";
 import { font, gap, makeStyles, radius, useColors } from "../lib/theme";
 import { Button, Chip, Field, Input, Section } from "../lib/ui";
 
@@ -36,7 +36,8 @@ export default function VideoScreen() {
     const c = useColors();
     const h = useHaptics();
     const fitBaseUrl = useAppStore((s) => s.fitBaseUrl);
-    const fitKey = useAppStore((s) => s.fitKey);
+    const fitKey = useVideoKey();
+    const catalogKeys = useCatalogKeys();
     const customModels = useAppStore((s) => s.customModels);
 
     const [catalog, setCatalog] = useState<Catalog | null>(null);
@@ -115,7 +116,7 @@ export default function VideoScreen() {
 
     useEffect(() => {
         stopped.current = false;
-        fetchCatalog(fitBaseUrl, fitKey)
+        fetchCatalog(fitBaseUrl, catalogKeys)
             .then((res) => {
                 setCatalog(res);
                 const models = pickVideoModels(res);

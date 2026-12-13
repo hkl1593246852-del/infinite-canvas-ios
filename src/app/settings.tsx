@@ -35,6 +35,7 @@ export default function SettingsScreen() {
         customModels,
         setServerUrl,
         setFit,
+        setFitKeys,
         setSession,
         setTheme,
         setHaptics,
@@ -45,6 +46,9 @@ export default function SettingsScreen() {
     const [server, setServer] = useState(serverUrl);
     const [fitBase, setFitBase] = useState(fitBaseUrl || DEFAULT_FIT_BASE_URL);
     const [fitToken, setFitToken] = useState(fitKey);
+    const [fitKeyImg, setFitKeyImg] = useState(useAppStore.getState().fitKeyImage);
+    const [fitKeyVid, setFitKeyVid] = useState(useAppStore.getState().fitKeyVideo);
+    const [fitKeyTxt, setFitKeyTxt] = useState(useAppStore.getState().fitKeyText);
     const [username, setUsername] = useState("");
     const [password, setPassword] = useState("");
     const [busy, setBusy] = useState<null | "probe" | "login" | "save">(null);
@@ -63,6 +67,9 @@ export default function SettingsScreen() {
             setServer(serverUrl);
             setFitBase(fitBaseUrl);
             setFitToken(fitKey);
+            setFitKeyImg(useAppStore.getState().fitKeyImage);
+            setFitKeyVid(useAppStore.getState().fitKeyVideo);
+            setFitKeyTxt(useAppStore.getState().fitKeyText);
         }, 0);
         return () => clearTimeout(timer);
     }, [serverUrl, fitBaseUrl, fitKey]);
@@ -106,11 +113,12 @@ export default function SettingsScreen() {
         setBusy("save");
         setServerUrl(server);
         setFit(fitBase, fitToken);
+        setFitKeys({ image: fitKeyImg, video: fitKeyVid, text: fitKeyTxt });
         setTimeout(() => {
             setBusy(null);
             Alert.alert("已保存", "地址与令牌已存在本机。");
         }, 200);
-    }, [fitBase, fitToken, server, setFit, setServerUrl]);
+    }, [fitBase, fitKeyImg, fitKeyTxt, fitKeyVid, fitToken, server, setFit, setFitKeys, setServerUrl]);
 
     return (
         <KeyboardAvoidingView
@@ -250,7 +258,42 @@ export default function SettingsScreen() {
                     <Text style={styles.hint}>
                         地址填任意 OpenAI 兼容中转都行：GouGouAPI、one-api、new-api、你自己的网关（带不带 /v1 都可以）。
                         令牌只存在这台手机上，生图 / 视频 / Agent 的请求由手机直接发往这个地址，画布服务器不经手。
-                        图片、视频、文本三种模型共用这一套地址和 Key。
+                    </Text>
+
+                    <Text style={[styles.hint, { marginTop: 12, color: c.text }]}>分能力令牌（中转站按 key 分组时用）</Text>
+                    <TextInput
+                        style={[styles.input, { marginTop: 8 }]}
+                        value={fitKeyImg}
+                        onChangeText={setFitKeyImg}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        secureTextEntry
+                        placeholder="生图 key（留空用上面的令牌）"
+                        placeholderTextColor={c.textFaint}
+                    />
+                    <TextInput
+                        style={[styles.input, { marginTop: 8 }]}
+                        value={fitKeyVid}
+                        onChangeText={setFitKeyVid}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        secureTextEntry
+                        placeholder="视频 key（留空用上面的令牌）"
+                        placeholderTextColor={c.textFaint}
+                    />
+                    <TextInput
+                        style={[styles.input, { marginTop: 8 }]}
+                        value={fitKeyTxt}
+                        onChangeText={setFitKeyTxt}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        secureTextEntry
+                        placeholder="文本 key（留空用上面的令牌）"
+                        placeholderTextColor={c.textFaint}
+                    />
+                    <Text style={styles.hint}>
+                        很多中转站用不同的 key 分组：生图 key 只看得到图片模型、文本 key 只看得到对话模型。
+                        这里分开填，模型列表会自动用三把 key 各探一次再合并；没填的落到上面的默认令牌。
                     </Text>
                 </View>
 

@@ -85,7 +85,7 @@ import {
 import { cropRatio, cropSquare, pickImageDataUrl, rotate90 } from "../../lib/image-ops";
 import { imageQualityLabel, imageSizeLabel, resolveRequestSize } from "../../lib/image-settings";
 import { useHaptics } from "../../lib/haptics";
-import { useAppStore } from "../../lib/store";
+import { useAppStore, useCatalogKeys, useImageKey, useTextKey, useVideoKey } from "../../lib/store";
 import { font, gap, makeStyles, radius, useColors } from "../../lib/theme";
 import { Button, Chip } from "../../lib/ui";
 import {
@@ -250,7 +250,10 @@ export default function CanvasScreen() {
     const serverUrl = useAppStore((s) => s.serverUrl);
     const token = useAppStore((s) => s.token);
     const fitBaseUrl = useAppStore((s) => s.fitBaseUrl);
-    const fitKey = useAppStore((s) => s.fitKey);
+    const fitKey = useImageKey();
+    const videoKey = useVideoKey();
+    const textKey = useTextKey();
+    const catalogKeys = useCatalogKeys();
     const user = useAppStore((s) => s.user);
     const setUser = useAppStore((s) => s.setUser);
     const toggleTheme = useAppStore((s) => s.toggleTheme);
@@ -322,9 +325,10 @@ export default function CanvasScreen() {
     const prefImageModel = useAppStore((st) => st.modelImage);
     const prefVideoModel = useAppStore((st) => st.modelVideo);
     const prefTextModel = useAppStore((st) => st.modelText);
-    const [imageModel, setImageModel] = useState(prefImageModel || "gpt-image-1");
+    const [imageModel, setImageModel] = useState(prefImageModel);
     const [genMode, setGenMode] = useState<GenKind>("image");
-    const [genModel, setGenModel] = useState(prefImageModel || "gpt-image-1");
+    const [genModel, setGenModel] = useState(prefImageModel);
+    const [textModel, setTextModel] = useState(prefTextModel);
     const [promptText, setPromptText] = useState("");
     // 节点卡片上的就地浮层：与网页端 node prompt panel 的 popover 一致，点一下展开而不是跳页
     const [boardPop, setBoardPop] = useState<null | "model" | "settings">(null);
@@ -358,15 +362,19 @@ export default function CanvasScreen() {
     }, [miniMapOpen]);
 
     useEffect(() => {
-        fetchCatalog(fitBaseUrl, fitKey)
+        fetchCatalog(fitBaseUrl, catalogKeys)
             .then((res) => {
                 setCatalog(res);
                 const models = pickImageModels(res);
                 if (prefImageModel) setImageModel(prefImageModel);
                 else if (models.length) setImageModel(models[0]);
+                const textModels = pickTextModels(res);
+                const textPick = prefTextModel || textModels[0] || "";
+                setGenModel((cur) => cur || models[0] || "");
+                setTextModel(textPick);
             })
             .catch(() => undefined);
-    }, [fitBaseUrl, fitKey]);
+    }, [catalogKeys, fitBaseUrl, prefImageModel, prefTextModel]);
 
     useEffect(() => {
         let alive = true;
@@ -1426,7 +1434,7 @@ export default function CanvasScreen() {
                     });
                     patchNodeMeta(nodeId, { status: "success", content: content || "", progress: 100 });
                 } else if (kind === "audio") {
-                    const uri = await generateAudio({ fitBaseUrl, fitKey, model: opts.model, input: text });
+                    const uri = await generateAudio({ fitBaseUrl, fitKey: textKey, model: opts.model, input: text });
                     patchNodeMeta(nodeId, {
                         status: "success",
                         content: uri,
@@ -1438,7 +1446,7 @@ export default function CanvasScreen() {
                     const seconds = opts.duration.replace(/[^\d]/g, "") || "5";
                     const submitted = await submitVideo({
                         fitBaseUrl,
-                        fitKey,
+                        fitKey: videoKey,
                         model: opts.model,
                         prompt: text,
                         duration: seconds,
@@ -1453,7 +1461,7 @@ export default function CanvasScreen() {
                             patchNodeMeta(nodeId, { status: "stopped" });
                             return;
                         }
-                        const task = await pollVideo({ fitBaseUrl, fitKey, id: taskId, model: opts.model });
+                        const task = await pollVideo({ fitBaseUrl, fitKey: videoKey, id: taskId, model: opts.model });
                         const status = String(task.status ?? "");
                         if (typeof task.progress === "number") patchNodeMeta(nodeId, { progress: task.progress });
                         if (status === "completed" || status === "succeeded" || status === "success") {
@@ -1641,8 +1649,8 @@ export default function CanvasScreen() {
         try {
             const reply = await chatCompletion({
                 fitBaseUrl,
-                fitKey,
-                model: "gpt-4o-mini",
+                fitKey: textKey,
+                model: textModel || prefTextModel || "gpt-4o-mini",
                 messages: [
                     { role: "system", content: "你是图片提示词工程师。把用户的中文想法改写成一条更具体、可出图的中文提示词，只输出提示词本身。" },
                     { role: "user", content: promptText },

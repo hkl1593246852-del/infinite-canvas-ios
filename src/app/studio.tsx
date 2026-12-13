@@ -7,7 +7,7 @@ import { generateImages } from "../lib/api";
 import { fetchCatalog, pickImageModels, type Catalog } from "../lib/api-extra";
 import { useHaptics } from "../lib/haptics";
 import { pickImageDataUrl } from "../lib/image-ops";
-import { useAppStore } from "../lib/store";
+import { useAppStore, useCatalogKeys, useImageKey } from "../lib/store";
 import { font, gap, makeStyles, radius, useColors } from "../lib/theme";
 import { Button, Chip, Empty, Field, Input, Section } from "../lib/ui";
 
@@ -45,7 +45,8 @@ export default function StudioScreen() {
     const c = useColors();
     const h = useHaptics();
     const fitBaseUrl = useAppStore((s) => s.fitBaseUrl);
-    const fitKey = useAppStore((s) => s.fitKey);
+    const fitKey = useImageKey();
+    const catalogKeys = useCatalogKeys();
     const customModels = useAppStore((s) => s.customModels);
 
     const [catalog, setCatalog] = useState<Catalog | null>(null);
@@ -62,7 +63,7 @@ export default function StudioScreen() {
     const [detail, setDetail] = useState<Result | null>(null);
 
     useEffect(() => {
-        fetchCatalog(fitBaseUrl, fitKey)
+        fetchCatalog(fitBaseUrl, catalogKeys)
             .then((res) => {
                 setCatalog(res);
                 const models = pickImageModels(res);

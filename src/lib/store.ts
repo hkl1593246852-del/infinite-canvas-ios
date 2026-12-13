@@ -8,10 +8,14 @@ import type { AuthUser } from "./types";
 type AppState = {
     /** 画布服务器地址，例如 http://172.16.0.46:3000 */
     serverUrl: string;
-    /** GouGouAPI 地址，出图直连用 */
+    /** OpenAI 兼容中转地址，出图 / 视频 / 文本都直连它 */
     fitBaseUrl: string;
-    /** GouGouAPI 令牌，只存本机 */
+    /** 默认令牌；分能力令牌留空时回落到它 */
     fitKey: string;
+    /** 分能力令牌：中转站常按 key 分组，图片与文本各自一把 */
+    fitKeyImage: string;
+    fitKeyVideo: string;
+    fitKeyText: string;
     /** 画布账号登录态 */
     token: string | null;
     user: AuthUser | null;
@@ -27,6 +31,7 @@ type AppState = {
 
     setServerUrl: (url: string) => void;
     setFit: (baseUrl: string, key: string) => void;
+    setFitKeys: (keys: { image?: string; video?: string; text?: string }) => void;
     setSession: (token: string, user: AuthUser) => void;
     setUser: (user: AuthUser | null) => void;
     setCredits: (credits: number) => void;
@@ -49,18 +54,27 @@ export const useAppStore = create<AppState>()(
             serverUrl: DEFAULT_SERVER_URL,
             fitBaseUrl: DEFAULT_FIT_BASE_URL,
             fitKey: "",
+            fitKeyImage: "",
+            fitKeyVideo: "",
+            fitKeyText: "",
             token: null,
             user: null,
             theme: "dark",
             hapticsEnabled: true,
             customModels: "",
-        modelImage: "",
-        modelVideo: "",
-        modelText: "",
+            modelImage: "",
+            modelVideo: "",
+            modelText: "",
 
             setServerUrl: (url) => set({ serverUrl: url.trim().replace(/\/+$/, "") }),
             setFit: (baseUrl, key) =>
                 set({ fitBaseUrl: baseUrl.trim().replace(/\/+$/, "") || DEFAULT_FIT_BASE_URL, fitKey: key.trim() }),
+            setFitKeys: (keys) =>
+                set((state) => ({
+                    fitKeyImage: keys.image ?? state.fitKeyImage,
+                    fitKeyVideo: keys.video ?? state.fitKeyVideo,
+                    fitKeyText: keys.text ?? state.fitKeyText,
+                })),
             setSession: (token, user) => set({ token, user }),
             setUser: (user) => set({ user }),
             setCredits: (credits) =>
@@ -69,9 +83,9 @@ export const useAppStore = create<AppState>()(
             toggleTheme: () => set((state) => ({ theme: state.theme === "dark" ? "light" : "dark" })),
             setHaptics: (on) => set({ hapticsEnabled: on }),
             setCustomModels: (list) => set({ customModels: list }),
-        setModelImage: (v) => set({ modelImage: v }),
-        setModelVideo: (v) => set({ modelVideo: v }),
-        setModelText: (v) => set({ modelText: v }),
+            setModelImage: (v) => set({ modelImage: v }),
+            setModelVideo: (v) => set({ modelVideo: v }),
+            setModelText: (v) => set({ modelText: v }),
             logout: () => set({ token: null, user: null }),
         }),
         {
@@ -81,15 +95,33 @@ export const useAppStore = create<AppState>()(
                 serverUrl: state.serverUrl,
                 fitBaseUrl: state.fitBaseUrl,
                 fitKey: state.fitKey,
+                fitKeyImage: state.fitKeyImage,
+                fitKeyVideo: state.fitKeyVideo,
+                fitKeyText: state.fitKeyText,
                 token: state.token,
                 user: state.user,
                 theme: state.theme,
                 hapticsEnabled: state.hapticsEnabled,
                 customModels: state.customModels,
-            modelImage: state.modelImage,
-            modelVideo: state.modelVideo,
-            modelText: state.modelText,
+                modelImage: state.modelImage,
+                modelVideo: state.modelVideo,
+                modelText: state.modelText,
             }),
         },
     ),
 );
+
+/** 取某个能力该用的令牌：分能力留空则回落默认令牌 */
+export function keyFor(capability: "image" | "video" | "text", state: { fitKey: string; fitKeyImage: string; fitKeyVideo: string; fitKeyText: string }) {
+    if (capability === "image") return state.fitKeyImage.trim() || state.fitKey;
+    if (capability === "video") return state.fitKeyVideo.trim() || state.fitKey;
+    return state.fitKeyText.trim() || state.fitKey;
+}
+
+/** 各能力令牌的 selector：组件里直接 const fitKey = useImageKey() */
+export const useImageKey = () => useAppStore((s) => keyFor("image", s));
+export const useVideoKey = () => useAppStore((s) => keyFor("video", s));
+export const useTextKey = () => useAppStore((s) => keyFor("text", s));
+/** 探测模型目录时要把三把 key 都传进去，合并后列表才完整 */
+export const useCatalogKeys = () =>
+    useAppStore((s) => [keyFor("image", s), keyFor("video", s), keyFor("text", s)] as string[]);

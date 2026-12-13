@@ -14,7 +14,7 @@ import {
 } from "react-native";
 
 import { generateImages } from "../lib/api";
-import { useAppStore } from "../lib/store";
+import { useAppStore, useImageKey } from "../lib/store";
 import { radius, makeStyles, useColors } from "../lib/theme";
 import { Button, Chip, Field, Input, Section } from "../lib/ui";
 
@@ -131,7 +131,7 @@ export default function SceneScreen() {
     const styles = useStyles();
     const c = useColors();
     const fitBaseUrl = useAppStore((s) => s.fitBaseUrl);
-    const fitKey = useAppStore((s) => s.fitKey);
+    const fitKey = useImageKey();
 
     const [tab, setTab] = useState<"pano" | "cam">("pano");
     const [panoUrl, setPanoUrl] = useState("");

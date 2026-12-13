@@ -145,22 +145,40 @@ export type Catalog = {
     fetchedAt?: string;
 };
 
-export async function fetchCatalog(baseUrl: string, apiKey: string): Promise<Catalog> {
+/** 单把 key 探测 /v1/models */
+async function fetchModelIds(baseUrl: string, apiKey: string): Promise<string[]> {
     const response = await fetch(`${norm(baseUrl)}/v1/models`, {
         headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
     });
     const text = await response.text();
     if (!response.ok) throw new ApiError(text.slice(0, 240) || `HTTP ${response.status}`, response.status);
     const payload = JSON.parse(text) as { data?: { id?: string }[] };
+    return (payload.data ?? []).map(({ id }) => id ?? "").filter(Boolean);
+}
+
+/**
+ * 模型目录。中转站常按 key 分组（图片 key 只看到图片模型、文本 key 只看到文本模型），
+ * 传多个 key 时逐个探测再合并，列表才完整。第一个 key 失败会继续试后面的。
+ */
+export async function fetchCatalog(baseUrl: string, apiKey: string | string[]): Promise<Catalog> {
+    const keys = (Array.isArray(apiKey) ? apiKey : [apiKey]).map((k) => k.trim()).filter(Boolean);
+    const unique = [...new Set(keys)];
+    const buckets = await Promise.all(unique.map((k) => fetchModelIds(baseUrl, k).catch(() => [] as string[])));
+    const ids = [...new Set(buckets.flat())];
+    if (!ids.length) {
+        // 全部失败时把第一个真实错误抛出来，方便判断是地址错还是 key 错
+        if (unique.length) await fetchModelIds(baseUrl, unique[0]);
+        return { pricing: [] };
+    }
     return {
-        pricing: (payload.data ?? [])
-            .map(({ id }) => ({
-                model_name: id ?? "",
-                tags: /video|veo|kling|sora|runway|pika|hailuo|wan/i.test(id ?? "")
+        pricing: ids
+            .map((id) => ({
+                model_name: id,
+                tags: /video|veo|kling|sora|runway|pika|hailuo|wan/i.test(id)
                     ? "视频"
-                    : /tts|speech|audio|voice/i.test(id ?? "")
+                    : /tts|speech|audio|voice/i.test(id)
                       ? "音频"
-                      : /image|dall|flux|seedream|qwen-image|gpt-image/i.test(id ?? "")
+                      : /image|dall|flux|seedream|qwen-image|gpt-image/i.test(id)
                         ? "图片"
                         : "文本",
             }))
