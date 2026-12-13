@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useMemo } from "react";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -113,15 +114,27 @@ export const useAppStore = create<AppState>()(
 
 /** 取某个能力该用的令牌：分能力留空则回落默认令牌 */
 export function keyFor(capability: "image" | "video" | "text", state: { fitKey: string; fitKeyImage: string; fitKeyVideo: string; fitKeyText: string }) {
-    if (capability === "image") return state.fitKeyImage.trim() || state.fitKey;
-    if (capability === "video") return state.fitKeyVideo.trim() || state.fitKey;
-    return state.fitKeyText.trim() || state.fitKey;
+    // 旧版本存档里没有分能力字段，这里一律按空串兜底，避免 .trim() 崩在 undefined 上
+    const fallback = (state.fitKey ?? "").trim();
+    if (capability === "image") return (state.fitKeyImage ?? "").trim() || fallback;
+    if (capability === "video") return (state.fitKeyVideo ?? "").trim() || fallback;
+    return (state.fitKeyText ?? "").trim() || fallback;
 }
 
 /** 各能力令牌的 selector：组件里直接 const fitKey = useImageKey() */
 export const useImageKey = () => useAppStore((s) => keyFor("image", s));
 export const useVideoKey = () => useAppStore((s) => keyFor("video", s));
 export const useTextKey = () => useAppStore((s) => keyFor("text", s));
-/** 探测模型目录时要把三把 key 都传进去，合并后列表才完整 */
-export const useCatalogKeys = () =>
-    useAppStore((s) => [keyFor("image", s), keyFor("video", s), keyFor("text", s)] as string[]);
+
+/**
+ * 探测模型目录时要把三把 key 都传进去，合并后列表才完整。
+ * 注意：不能直接让 selector 返回数组字面量 —— 每次渲染都是新引用，
+ * useSyncExternalStore 判定快照一直在变会导致无限重渲染（接上 key 后直接闪退）。
+ * 这里分别订阅三个原始字符串，再用 useMemo 合成稳定数组。
+ */
+export const useCatalogKeys = (): string[] => {
+    const image = useAppStore((s) => keyFor("image", s));
+    const video = useAppStore((s) => keyFor("video", s));
+    const text = useAppStore((s) => keyFor("text", s));
+    return useMemo(() => [...new Set([image, video, text].filter(Boolean))], [image, text, video]);
+};
