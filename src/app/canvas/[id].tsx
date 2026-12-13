@@ -3022,8 +3022,8 @@ const useStyles = makeStyles((c) => ({
         justifyContent: "center",
     },
     connPlus: { fontSize: 13, lineHeight: 15, marginTop: -1 },
-    connDotLeft: { left: -11 },
-    connDotRight: { right: -11 },
+    connDotLeft: { left: -27 },
+    connDotRight: { right: -27 },
     connDotRing: {
         position: "absolute",
         left: -4,
