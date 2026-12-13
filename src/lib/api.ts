@@ -135,9 +135,13 @@ export type ImageGenItem = {
     revised_prompt?: string;
 };
 
-export async function generateImages(req: ImageGenRequest): Promise<ImageGenItem[]> {
+export async function generateImages(req: ImageGenRequest & { timeoutMs?: number }): Promise<ImageGenItem[]> {
     const base = normalizeBase(req.fitBaseUrl);
     const refs = (req.imageUris ?? []).filter(Boolean).slice(0, 4);
+    // 出图是长请求，但必须有上限，否则界面会永远停在 loading
+    const controller = new AbortController();
+    const timeoutMs = req.timeoutMs ?? 240000;
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
 
     // 有参考图：走 OpenAI 兼容的图生图接口
     if (refs.length) {
@@ -152,17 +156,28 @@ export async function generateImages(req: ImageGenRequest): Promise<ImageGenItem
             const name = `ref-${i}.png`;
             form.append("image", { uri, name, type: "image/png" } as unknown as Blob);
         });
+        try {
         const res = await fetch(`${base}/v1/images/edits`, {
             method: "POST",
             headers: { Authorization: `Bearer ${req.fitKey}` },
             body: form,
+            signal: controller.signal,
         });
         const text = await res.text();
         if (!res.ok) throw new ApiError(text.slice(0, 240) || `HTTP ${res.status}`, res.status);
         const json = JSON.parse(text) as { data?: ImageGenItem[] };
         return json.data ?? [];
+        } catch (error) {
+            if (error instanceof ApiError) throw error;
+            const msg = error instanceof Error ? error.message : String(error);
+            if (/abort|cancel/i.test(msg)) throw new ApiError(`出图超时（${Math.round(timeoutMs / 1000)}s 没返回），换个模型或降一档尺寸再试`, 0);
+            throw new ApiError(`出图失败：${msg}`, 0);
+        } finally {
+            clearTimeout(timer);
+        }
     }
 
+    try {
     const res = await fetch(`${base}/v1/images/generations`, {
         method: "POST",
         headers: {
@@ -178,11 +193,20 @@ export async function generateImages(req: ImageGenRequest): Promise<ImageGenItem
             ...(req.format ? { output_format: req.format } : {}),
             response_format: "b64_json",
         }),
+        signal: controller.signal,
     });
     const text = await res.text();
     if (!res.ok) throw new ApiError(text.slice(0, 240) || `HTTP ${res.status}`, res.status);
     const json = JSON.parse(text) as { data?: ImageGenItem[] };
     return json.data ?? [];
+    } catch (error) {
+        if (error instanceof ApiError) throw error;
+        const msg = error instanceof Error ? error.message : String(error);
+        if (/abort|cancel/i.test(msg)) throw new ApiError(`出图超时（${Math.round(timeoutMs / 1000)}s 没返回），换个模型或降一档尺寸再试`, 0);
+        throw new ApiError(`出图失败：${msg}`, 0);
+    } finally {
+        clearTimeout(timer);
+    }
 }
 
 export type AudioGenRequest = {

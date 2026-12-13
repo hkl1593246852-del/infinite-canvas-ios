@@ -1541,6 +1541,7 @@ export default function CanvasScreen() {
             }
             cancelledTasks.current.delete(nodeId);
             setBusy(true);
+            const startedAt = Date.now();
             patchNodeMeta(nodeId, {
                 status: "loading",
                 prompt: text,
@@ -1549,7 +1550,22 @@ export default function CanvasScreen() {
                 content: undefined,
                 references: [],
                 errorDetails: undefined,
+                startedAt,
             });
+            // 接口是一次性请求，拿不到真实的中间进度：按尺寸档位预估总时长，
+            // 用渐近曲线把百分比推到 95%，节点上就能看到数字在走，而不是死转圈。
+            const estSeconds =
+                kind === "video" ? 90 : kind === "text" ? 12 : kind === "audio" ? 20 : /4k/i.test(opts.size ?? "") ? 110 : /2k/i.test(opts.size ?? "") ? 60 : 30;
+            let ticker: ReturnType<typeof setInterval> | null = setInterval(() => {
+                const pct = Math.min(95, Math.round(((Date.now() - startedAt) / (estSeconds * 1000)) * 100));
+                patchNodeMeta(nodeId, { progress: pct, elapsedSec: Math.round((Date.now() - startedAt) / 1000) });
+            }, 500);
+            const stopTicker = () => {
+                if (ticker) {
+                    clearInterval(ticker);
+                    ticker = null;
+                }
+            };
             try {
                 if (kind === "text") {
                     const content = await chatCompletion({
@@ -1569,6 +1585,8 @@ export default function CanvasScreen() {
                         progress: 100,
                     });
                 } else if (kind === "video") {
+                    // 视频有真实 progress，停掉预估 ticker 避免两边打架
+                    stopTicker();
                     const seconds = opts.duration.replace(/[^\d]/g, "") || "5";
                     const submitted = await submitVideo({
                         fitBaseUrl: videoBaseUrl,
@@ -1629,6 +1647,7 @@ export default function CanvasScreen() {
                 h.error();
                 Alert.alert("生成失败", msg);
             } finally {
+                stopTicker();
                 setBusy(false);
             }
         },
@@ -3034,7 +3053,8 @@ function NodeCard(props: NodeCardProps) {
             {node.metadata?.status === "loading" ? (
                 <View style={styles.progressOverlay} pointerEvents="none">
                     <Text style={[styles.progressText, { color: c.text }]}>
-                        {Number(node.metadata?.progress ?? 0) > 0 ? `${Math.round(Number(node.metadata?.progress ?? 0))}%` : "生成中…"}
+                        {Math.round(Number(node.metadata?.progress ?? 0))}%
+                        {Number(node.metadata?.elapsedSec ?? 0) > 0 ? ` · ${Number(node.metadata?.elapsedSec)}s` : ""}
                     </Text>
                     <View style={[styles.progressTrack, { backgroundColor: c.border }]}>
                         <View
