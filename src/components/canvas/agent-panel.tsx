@@ -137,8 +137,8 @@ export function CanvasAgentPanel({
     const offsetY = useRef(new Animated.Value(0)).current;
     const gestureStart = useRef({ w: 0, x: 0, y: 0 });
     const clampW = (v: number) => Math.min(maxW, Math.max(260, v));
-    /** 四角 / 左边缘拉伸：拖动中只改 Animated，松手才写回 state 与存储 */
-    const makeResize = (edge: "left" | "topleft" | "topright" | "bottomleft" | "bottomright") =>
+    /** 左边缘拉伸：拖动中只改 Animated，松手才写回 state 与存储 */
+    const makeResize = (edge: "left") =>
         PanResponder.create({
             onStartShouldSetPanResponder: () => true,
             onMoveShouldSetPanResponder: () => true,
@@ -146,28 +146,19 @@ export function CanvasAgentPanel({
                 gestureStart.current = { w: liveW.current.w, x: 0, y: 0 };
             },
             onPanResponderMove: (_, g) => {
-                const leftward = edge === "left" || edge === "topleft" || edge === "bottomleft";
-                const next = clampW(gestureStart.current.w + (leftward ? -g.dx : g.dx));
-                widthAnim.setValue(next);
-                if (edge === "topleft" || edge === "topright") offsetY.setValue(Math.max(0, g.dy));
+                // 左边缘：往左拖变宽
+                widthAnim.setValue(clampW(gestureStart.current.w - g.dx));
             },
             onPanResponderRelease: () => {
                 // @ts-expect-error 读取 Animated.Value 的当前值
-                const finalW = clampW(Number(widthAnim._value));
-                setPanelW(finalW);
-                offsetY.setValue(0);
+                setPanelW(clampW(Number(widthAnim._value)));
             },
             onPanResponderTerminate: () => {
                 // @ts-expect-error 读取 Animated.Value 的当前值
                 setPanelW(clampW(Number(widthAnim._value)));
-                offsetY.setValue(0);
             },
         });
     const resizeLeft = useRef(makeResize("left")).current;
-    const resizeTopLeft = useRef(makeResize("topleft")).current;
-    const resizeTopRight = useRef(makeResize("topright")).current;
-    const resizeBottomLeft = useRef(makeResize("bottomleft")).current;
-    const resizeBottomRight = useRef(makeResize("bottomright")).current;
     /** 顶部标题条拖动整块面板移动 */
     const moveDrag = useRef(
         PanResponder.create({
@@ -331,17 +322,17 @@ export function CanvasAgentPanel({
                 kbHeight > 0 ? { bottom: kbHeight } : null,
             ]}
         >
-            {/* 四边可拉伸：左边缘一条 + 四角手柄，拖动中走 Animated 不重渲染 */}
-            <View style={styles.edgeLeft} {...resizeLeft.panHandlers} />
-            <View style={[styles.corner, styles.cornerTL]} {...resizeTopLeft.panHandlers} />
-            <View style={[styles.corner, styles.cornerBL]} {...resizeBottomLeft.panHandlers} />
-            <View style={[styles.corner, styles.cornerTR]} {...resizeTopRight.panHandlers} />
-            <View style={[styles.corner, styles.cornerBR]} {...resizeBottomRight.panHandlers} />
-            {/* 头部：Bot + 标题 + 切换按钮 | 设置 + 收起 */}
+            {/* 左边缘一条可拉伸（手机上四角够不着，只留一条捏取区），拖动中走 Animated 不重渲染 */}
+            <View style={styles.edgeLeft} {...resizeLeft.panHandlers}>
+                <View style={styles.edgeLeftGrip} />
+            </View>
+            {/* 头部：Bot + 标题 + 切换按钮 | 历史/新对话/设置/收起 */}
             <View style={[styles.head, { paddingTop: insets.top + 12 }]} {...moveDrag.panHandlers}>
                 <View style={styles.headLeft}>
                     <Bot size={16} color={c.text} strokeWidth={2} />
-                    <Text style={styles.headTitle}>{codex ? "Codex" : "创作 Agent"}</Text>
+                    <Text style={styles.headTitle} numberOfLines={1}>
+                        {codex ? "Codex" : "创作 Agent"}
+                    </Text>
                     <Pressable
                         style={styles.swapBtn}
                         onPress={() => {
@@ -351,7 +342,11 @@ export function CanvasAgentPanel({
                         disabled={busy}
                     >
                         <ArrowLeftRight size={13} color={c.text} strokeWidth={2} />
-                        <Text style={styles.swapText}>{codex ? "创作 Agent" : "Codex"}</Text>
+                        {compact ? null : (
+                            <Text style={styles.swapText} numberOfLines={1}>
+                                {codex ? "创作 Agent" : "Codex"}
+                            </Text>
+                        )}
                     </Pressable>
                 </View>
                 <View style={styles.headRight}>
@@ -778,7 +773,8 @@ const useStyles = makeStyles((c) => ({
         borderLeftWidth: 1,
         borderLeftColor: c.border,
     },
-    edgeLeft: { position: "absolute", left: -7, top: 40, bottom: 40, width: 16, zIndex: 30 },
+    edgeLeft: { position: "absolute", left: -11, top: 72, bottom: 72, width: 24, zIndex: 30 },
+    edgeLeftGrip: { position: "absolute", left: 8, top: "35%", width: 4, height: 56, borderRadius: 2, backgroundColor: c.border },
     corner: { position: "absolute", width: 26, height: 26, zIndex: 31 },
     cornerTL: { left: -8, top: -8 },
     cornerBL: { left: -8, bottom: -8 },
@@ -795,8 +791,8 @@ const useStyles = makeStyles((c) => ({
         borderBottomWidth: 1,
         borderBottomColor: c.borderSoft,
     },
-    headLeft: { flexDirection: "row", alignItems: "center", gap: 8, flex: 1, minWidth: 0 },
-    headTitle: { color: c.text, fontSize: font.md, fontWeight: "600" },
+    headLeft: { flexDirection: "row", alignItems: "center", gap: 6, flex: 1, minWidth: 0, flexShrink: 1, overflow: "hidden" },
+    headTitle: { color: c.text, fontSize: font.md, fontWeight: "600", flexShrink: 1 },
     swapBtn: {
         flexDirection: "row",
         alignItems: "center",
@@ -808,7 +804,7 @@ const useStyles = makeStyles((c) => ({
         borderColor: c.border,
     },
     swapText: { color: c.text, fontSize: font.xs },
-    headRight: { flexDirection: "row", alignItems: "center", gap: 4 },
+    headRight: { flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0 },
     iconBtn: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", flexShrink: 0 },
     body: { flexGrow: 1, paddingHorizontal: 16, paddingVertical: 16, gap: gap.sm },
     empty: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 24, paddingTop: 120 },
