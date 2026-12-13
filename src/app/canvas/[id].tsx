@@ -101,6 +101,7 @@ import { NodeListDrawer, PromptSheet } from "../../components/canvas/panels";
 import { CanvasSidePanel } from "../../components/canvas/side-panel";
 import { CanvasAgentPanel, type AgentTool } from "../../components/canvas/agent-panel";
 import { ImageSettingsContent, VideoSettingsContent } from "../../components/canvas/gen-settings";
+import { MediaViewer, type ViewerAction } from "../../components/canvas/media-viewer";
 import { CanvasNodeToolbar, type NodeTool } from "../../components/canvas/node-toolbar";
 import { BottomSheet, NodeTypeSheet, SheetList, type SheetItem } from "../../components/canvas/sheets";
 
@@ -339,6 +340,10 @@ export default function CanvasScreen() {
     const [boardFormat, setBoardFormat] = useState("");
     const [boardSnap16, setBoardSnap16] = useState(true);
     const [boardCount, setBoardCount] = useState(1);
+    /** 参考内容选择器：为哪个节点挑参考图 */
+    const [refPickFor, setRefPickFor] = useState<string | null>(null);
+    /** 双击节点后的全屏查看器 */
+    const [viewerId, setViewerId] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
     const [polishing, setPolishing] = useState(false);
 
@@ -1393,6 +1398,125 @@ export default function CanvasScreen() {
         [h, nodes, patch],
     );
 
+    /* ---------- 双击查看器：数据与动作 ---------- */
+    const viewerNode = useMemo(() => nodes.find((n) => n.id === viewerId) ?? null, [nodes, viewerId]);
+    const viewerKind: "image" | "video" | "audio" =
+        viewerNode?.type === CanvasNodeType.Video ? "video" : viewerNode?.type === CanvasNodeType.Audio ? "audio" : "image";
+    const viewerUri = useMemo(
+        () => (viewerNode ? imageUriOf(viewerNode, serverUrl) ?? mediaUriOf(viewerNode, serverUrl) : null),
+        [serverUrl, viewerNode],
+    );
+
+    /** 视频截帧：用 expo-video-thumbnails 取中点帧，落成图片节点 */
+    const captureVideoFrame = useCallback(
+        async (node: CanvasNodeData) => {
+            const uri = mediaUriOf(node, serverUrl);
+            if (!uri) {
+                Alert.alert("这个节点还没有视频", "先生成或上传视频。");
+                return;
+            }
+            try {
+                const VideoThumbs = await import("expo-video-thumbnails");
+                const { uri: frameUri } = await VideoThumbs.getThumbnailAsync(uri, { time: 1000 });
+                const spot = nextSpot(nodes, { x: node.position.x, y: node.position.y + node.height + 60 });
+                const id = uid("image");
+                patch((p) => ({
+                    ...p,
+                    nodes: [
+                        ...p.nodes,
+                        {
+                            id,
+                            type: CanvasNodeType.Image,
+                            title: `${node.title || "视频"} 截帧`,
+                            position: spot,
+                            width: 168,
+                            height: 168,
+                            metadata: { status: "success", content: frameUri, references: [frameUri], source: "frame" },
+                        },
+                    ],
+                }));
+                setSelectedIds([id]);
+                setViewerId(null);
+                h.success();
+            } catch (e) {
+                Alert.alert("截帧失败", e instanceof Error ? e.message : "未知错误");
+            }
+        },
+        [h, nodes, patch, serverUrl],
+    );
+    /** 网关没提供的编辑能力，点按给出明确说明而不是假装能用 */
+    const notWired = useCallback((label: string) => {
+        Alert.alert(
+            label,
+            "这一步需要服务端的图片/视频编辑接口。当前只接了 OpenAI 兼容的生图、对话、视频与 TTS，网关没有对应能力，先在网页端完成再导回来。",
+        );
+    }, []);
+
+    const viewerActions = useMemo<ViewerAction[]>(() => {
+        if (!viewerNode) return [];
+        const anchorNode = viewerNode;
+        const spawnSibling = (type: CanvasNodeType, title: string, meta: Record<string, unknown> = {}) => {
+            const spot = nextSpot(nodes, { x: anchorNode.position.x, y: anchorNode.position.y + anchorNode.height + 60 });
+            const id = uid(type);
+            patch((p) => ({
+                ...p,
+                nodes: [
+                    ...p.nodes,
+                    { id, type, title, position: spot, width: 168, height: 168, metadata: { status: "idle", ...meta } },
+                ],
+            }));
+            setSelectedIds([id]);
+            setViewerId(null);
+        };
+        const common: ViewerAction[] = [
+            {
+                key: "spawn",
+                label: "新建节点",
+                glyph: "＋",
+                onPress: () => spawnSibling(anchorNode.type, `${NODE_LABEL[anchorNode.type]} ${nodes.length + 1}`),
+            },
+            {
+                key: "reverse",
+                label: "提示词反推",
+                glyph: "⌁",
+                onPress: () => {
+                    const text = String(anchorNode.metadata?.prompt ?? "");
+                    if (text) setPromptText(text);
+                    setViewerId(null);
+                    setPromptOpen(true);
+                },
+            },
+        ];
+        if (viewerKind === "video") {
+            return [
+                common[0],
+                {
+                    key: "frame",
+                    label: "截取帧",
+                    glyph: "▣",
+                    onPress: () => void captureVideoFrame(anchorNode),
+                },
+                { key: "clip", label: "截取片段", glyph: "✂", onPress: () => notWired("截取片段") },
+                { key: "hd", label: "视频高清", glyph: "◈", onPress: () => notWired("视频高清") },
+                common[1],
+                { key: "audio", label: "音频分离", glyph: "♫", onPress: () => notWired("音频分离") },
+                { key: "crop", label: "画面裁剪", glyph: "⬚", onPress: () => notWired("画面裁剪") },
+            ];
+        }
+        if (viewerKind === "audio") {
+            return [common[0], common[1]];
+        }
+        return [
+            common[0],
+            { key: "upscale", label: "图片高清", glyph: "◈", onPress: () => notWired("图片高清") },
+            common[1],
+            { key: "matte", label: "抠图", glyph: "◍", onPress: () => notWired("抠图") },
+            { key: "crop", label: "裁剪", glyph: "⬚", onPress: () => void nodeImageOps(anchorNode.id, "crop") },
+            { key: "erase", label: "擦除", glyph: "⌫", onPress: () => notWired("擦除") },
+            { key: "expand", label: "扩图", glyph: "⤢", onPress: () => notWired("扩图") },
+        ];
+    }, [nodes, notWired, nodeImageOps, patch, viewerKind, viewerNode]);
+
     const resetView = useCallback(() => {
         h.select();
         setVp({ tx: 16, ty: 16, k: 0.6 });
@@ -1870,6 +1994,7 @@ export default function CanvasScreen() {
                                 );
                             }}
                             onOpen={() => setEditorId(node.id)}
+                            onOpenViewer={() => setViewerId(node.id)}
                             onLongPress={(e) => {
                                 setSelectedIds([node.id]);
                                 h.longPress();
@@ -2182,7 +2307,7 @@ export default function CanvasScreen() {
                                           style={styles.promptRefTile}
                                       />
                                   ))}
-                                  <Pressable style={styles.promptRefAddTile} onPress={() => void uploadAsset()} hitSlop={6}>
+                                  <Pressable style={styles.promptRefAddTile} onPress={() => setRefPickFor(n.id)} hitSlop={6}>
                                       <Plus size={18} color={c.textDim} strokeWidth={1.8} />
                                   </Pressable>
                               </ScrollView>
@@ -2451,6 +2576,66 @@ export default function CanvasScreen() {
 
             <NodeTypeSheet visible={addOpen} onClose={() => setAddOpen(false)} onPick={onPickNodeType} />
 
+            {/* 双击节点：图片 / 视频全屏查看 */}
+            <MediaViewer
+                visible={viewerId !== null}
+                node={viewerNode}
+                uri={viewerUri}
+                kind={viewerKind}
+                prompt={String(viewerNode?.metadata?.prompt ?? "")}
+                onClose={() => setViewerId(null)}
+                onEditPrompt={() => {
+                    const text = String(viewerNode?.metadata?.prompt ?? "");
+                    if (text) setPromptText(text);
+                    setViewerId(null);
+                    setPromptOpen(true);
+                }}
+                actions={viewerActions}
+            />
+            {/* 参考内容：可以上传，也可以直接引用画布上已有的图片 / 视频 / 音频节点 */}
+            <BottomSheet visible={refPickFor !== null} onClose={() => setRefPickFor(null)} title="添加参考内容">
+                <SheetList
+                    onClose={() => setRefPickFor(null)}
+                    items={[
+                        {
+                            key: "upload",
+                            label: "上传图片",
+                            subtitle: "从相册选一张",
+                            onPress: () => {
+                                void uploadAsset();
+                            },
+                        },
+                        ...nodes
+                            .filter((n) => n.id !== refPickFor)
+                            .map((n) => {
+                                const uri = imageUriOf(n, serverUrl) ?? mediaUriOf(n, serverUrl);
+                                return {
+                                    key: `ref-${n.id}`,
+                                    label: n.title || NODE_LABEL[n.type],
+                                    subtitle: uri ? NODE_LABEL[n.type] : "还没有内容",
+                                    disabled: !uri,
+                                    onPress: () => {
+                                        if (!uri || !refPickFor) return;
+                                        const target = refPickFor;
+                                        patch((prev) => ({
+                                            ...prev,
+                                            nodes: prev.nodes.map((item) => {
+                                                if (item.id !== target) return item;
+                                                const list = Array.isArray(item.metadata?.references)
+                                                    ? (item.metadata?.references as string[])
+                                                    : [];
+                                                if (list.includes(uri)) return item;
+                                                return { ...item, metadata: { ...item.metadata, references: [...list, uri] } };
+                                            }),
+                                        }));
+                                        setRefPickFor(null);
+                                        h.success();
+                                    },
+                                };
+                            }),
+                    ]}
+                />
+            </BottomSheet>
             {/* 顶栏 ≡ 菜单：锚定在按钮下方的下拉卡片，与官方 Dropdown 同序 */}
             {menuOpen ? (
                 <>
@@ -2706,6 +2891,7 @@ type NodeCardProps = {
     onSelect: () => void;
     onOpen: () => void;
     onLongPress: (event: GestureResponderEvent) => void;
+    onOpenViewer: () => void;
     onOpenDirector: () => void;
     onDragStart: () => void;
     onDragMove: (dx: number, dy: number, positions: Record<string, { x: number; y: number }>) => void;
@@ -2759,6 +2945,18 @@ function NodeCard(props: NodeCardProps) {
         live.current.onDragMove(dx / scaleNow, dy / scaleNow, dragPositions.current);
     }, []);
     const dragEnd = useCallback(() => live.current.onDragEnd(), []);
+    const lastTap = useRef(0);
+    /** 单击选中，300ms 内再点一次进全屏查看器 */
+    const handleTap = useCallback(() => {
+        const now = Date.now();
+        if (now - lastTap.current < 300) {
+            lastTap.current = 0;
+            live.current.onOpenViewer();
+            return;
+        }
+        lastTap.current = now;
+        live.current.onSelect();
+    }, []);
     const drag = useMemo(
         () => ({
             onTouchStart,
@@ -2815,7 +3013,7 @@ function NodeCard(props: NodeCardProps) {
                     transformOrigin: "top left",
                 }}
             >
-            <Pressable style={{ flex: 1 }} onPress={props.onSelect} onLongPress={props.onLongPress} delayLongPress={320}>
+            <Pressable style={{ flex: 1 }} onPress={handleTap} onLongPress={props.onLongPress} delayLongPress={320}>
                 {node.type === CanvasNodeType.Director ? (
                     <View style={styles.directorBody}>
                         <Layers3 size={44} color={c.textDim} strokeWidth={1.8} />
@@ -2832,7 +3030,25 @@ function NodeCard(props: NodeCardProps) {
                     </View>
                 )}
             </Pressable>
-            <View style={styles.cardTitleBar} pointerEvents="none">
+            {/* 生成中：节点上直接显示百分比进度 */}
+            {node.metadata?.status === "loading" ? (
+                <View style={styles.progressOverlay} pointerEvents="none">
+                    <Text style={[styles.progressText, { color: c.text }]}>
+                        {Number(node.metadata?.progress ?? 0) > 0 ? `${Math.round(Number(node.metadata?.progress ?? 0))}%` : "生成中…"}
+                    </Text>
+                    <View style={[styles.progressTrack, { backgroundColor: c.border }]}>
+                        <View
+                            style={[
+                                styles.progressFill,
+                                {
+                                    backgroundColor: c.accent,
+                                    width: `${Math.max(3, Math.min(100, Number(node.metadata?.progress ?? 0)))}%`,
+                                },
+                            ]}
+                        />
+                    </View>
+                </View>
+            ) : null}            <View style={styles.cardTitleBar} pointerEvents="none">
                 <Text style={styles.cardTitleText} numberOfLines={1}>
                     {node.title || NODE_LABEL[node.type]}
                 </Text>
@@ -2975,12 +3191,23 @@ const useStyles = makeStyles((c) => ({
     cardWrap: {
         position: "absolute",
         borderRadius: radius.md,
-        overflow: "hidden",
         backgroundColor: c.surface,
         borderWidth: 1,
         borderColor: c.border,
     },
-    cardImage: { width: "100%", height: "100%" },
+    cardImage: { width: "100%", height: "100%", borderRadius: radius.md },
+    progressOverlay: {
+        position: "absolute",
+        left: 0,
+        right: 0,
+        bottom: 18,
+        paddingHorizontal: 8,
+        gap: 4,
+        alignItems: "center",
+    },
+    progressText: { fontSize: 11, fontWeight: "700" },
+    progressTrack: { width: "80%", height: 3, borderRadius: 2, overflow: "hidden" },
+    progressFill: { height: 3, borderRadius: 2 },
     cardEmpty: { flex: 1, alignItems: "center", justifyContent: "center" },
     cardEmptyText: { fontSize: font.sm },
     star: { position: "absolute", right: 4, top: 2, color: "#fadb14", fontSize: font.xs },

@@ -57,13 +57,13 @@ export async function apiRequest<T>(baseUrl: string, path: string, options: Requ
         return payload.data;
     } catch (error) {
         if (error instanceof ApiError) throw error;
-        if (error instanceof Error && error.name === "AbortError") {
-            throw new ApiError("请求超时，检查服务器地址与网络", 0);
+        const message = error instanceof Error ? error.message : String(error);
+        const name = error instanceof Error ? error.name : "";
+        // Expo 的原生 fetch 被打断时报的是 FetchRequestCanceledException，不是 AbortError
+        if (name === "AbortError" || /abort|cancel/i.test(message)) {
+            throw new ApiError("请求超时或被打断，检查服务器地址与网络", 0);
         }
-        throw new ApiError(
-            error instanceof Error ? `连接失败：${error.message}` : "连接失败，检查服务器地址",
-            0,
-        );
+        throw new ApiError(error instanceof Error ? `连接失败：${message}` : "连接失败，检查服务器地址", 0);
     } finally {
         clearTimeout(timer);
     }
@@ -81,7 +81,8 @@ export function fetchCurrentUser(baseUrl: string, token: string) {
 }
 
 export function listCanvasProjects(baseUrl: string, token: string) {
-    return apiRequest<CanvasProject[]>(baseUrl, "/api/v1/canvas/projects", { token });
+    // 画布列表要拉全部节点，弱网下 20s 容易被打断，单独放宽到 45s
+    return apiRequest<CanvasProject[]>(baseUrl, "/api/v1/canvas/projects", { token, timeoutMs: 45000 });
 }
 
 /** 画布图片/音视频经服务端存储时，前端用这个路径取回二进制。 */
