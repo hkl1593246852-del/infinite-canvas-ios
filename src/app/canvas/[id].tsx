@@ -1042,6 +1042,19 @@ export default function CanvasScreen() {
         [nodes],
     );
 
+    /** 连线锚点：源取右边缘中点，目标取左边缘中点（与官方 handle 位置一致，多条入边汇聚） */
+    const edgeAnchor = useCallback(
+        (nodeId: string, side: "left" | "right") => {
+            const n = nodes.find((x) => x.id === nodeId);
+            if (!n) return null;
+            return {
+                x: side === "right" ? n.position.x + n.width : n.position.x,
+                y: n.position.y + n.height / 2,
+            };
+        },
+        [nodes],
+    );
+
     const startLink = useCallback(
         (nodeId: string) => {
             setLinkSource((prev) => (prev === nodeId ? null : nodeId));
@@ -1777,14 +1790,15 @@ export default function CanvasScreen() {
 
                     {!hideConnections
                         ? connections.map((cc) => {
-                              const a = centerOf(cc.fromNodeId);
-                              const b = centerOf(cc.toNodeId);
+                              // 官方锚点：源节点右边缘中点 → 目标节点左边缘中点，多条入边自然汇聚到同一点
+                              const a = edgeAnchor(cc.fromNodeId, "right");
+                              const b = edgeAnchor(cc.toNodeId, "left");
                               if (!a || !b) return null;
                               const x1 = a.x * vp.k + vp.tx;
                               const y1 = a.y * vp.k + vp.ty;
                               const x2 = b.x * vp.k + vp.tx;
                               const y2 = b.y * vp.k + vp.ty;
-                              const dx = Math.max(24, Math.abs(x2 - x1) * 0.5);
+                              const dx = Math.max(36, Math.abs(x2 - x1) * 0.55);
                               const active = selectedSet.has(cc.fromNodeId) || selectedSet.has(cc.toNodeId);
                               const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
                               return (
@@ -2813,14 +2827,21 @@ function NodeCard(props: NodeCardProps) {
                     {node.title || NODE_LABEL[node.type]}
                 </Text>
             </View>
-            <Pressable style={[styles.connDot, styles.connDotLeft]} hitSlop={12} onPress={() => props.onLinkEnd(node.id)}>
-                {props.linkSource && props.linkSource !== node.id ? <View style={[styles.connDotRing, { borderColor: c.accent }]} /> : null}
+            {/* 连接手柄：白底细边圆圈 + 灰加号，与官方 node handle 一致 */}
+            <Pressable
+                style={[styles.connDot, styles.connDotLeft, props.linkSource && props.linkSource !== node.id ? { borderColor: c.accent } : null]}
+                hitSlop={14}
+                onPress={() => props.onLinkEnd(node.id)}
+            >
+                <Text style={[styles.connPlus, { color: props.linkSource ? c.accent : c.textFaint }]}>＋</Text>
             </Pressable>
             <Pressable
-                style={[styles.connDot, styles.connDotRight, props.linkSource === node.id ? { backgroundColor: c.accent } : null]}
-                hitSlop={12}
+                style={[styles.connDot, styles.connDotRight, props.linkSource === node.id ? { borderColor: c.accent, backgroundColor: c.accentSoft } : null]}
+                hitSlop={14}
                 onPress={() => props.onLinkStart(node.id)}
-            />
+            >
+                <Text style={[styles.connPlus, { color: props.linkSource === node.id ? c.accent : c.textFaint }]}>＋</Text>
+            </Pressable>
             {node.metadata?.starred ? <Text style={styles.star}>★</Text> : null}
             {(node.metadata?.references?.length ?? 0) > 1 ? (
                 <View style={[styles.batchBadge, { backgroundColor: c.accent }]}>
@@ -2981,16 +3002,20 @@ const useStyles = makeStyles((c) => ({
     cardTitleText: { color: "#fff", fontSize: 9 },
     connDot: {
         position: "absolute",
-        top: "48%",
-        width: 9,
-        height: 9,
-        borderRadius: 5,
+        top: "50%",
+        marginTop: -11,
+        width: 22,
+        height: 22,
+        borderRadius: 11,
         backgroundColor: c.surface,
-        borderWidth: 1.5,
-        borderColor: c.edge,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: c.borderSoft,
+        alignItems: "center",
+        justifyContent: "center",
     },
-    connDotLeft: { left: -5 },
-    connDotRight: { right: -5 },
+    connPlus: { fontSize: 13, lineHeight: 15, marginTop: -1 },
+    connDotLeft: { left: -11 },
+    connDotRight: { right: -11 },
     connDotRing: {
         position: "absolute",
         left: -4,
