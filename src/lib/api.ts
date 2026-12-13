@@ -22,6 +22,9 @@ function normalizeBase(base: string) {
 
 export async function apiRequest<T>(baseUrl: string, path: string, options: RequestOptions = {}): Promise<T> {
     const { method = "GET", body, token, timeoutMs = 20000 } = options;
+    if (!baseUrl.trim()) {
+        throw new ApiError("还没填画布服务器地址，去「设置 → 画布服务器」填一个手机能访问的地址", 0);
+    }
     const url = `${normalizeBase(baseUrl)}${path.startsWith("/") ? path : `/${path}`}`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);

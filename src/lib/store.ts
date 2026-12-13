@@ -49,7 +49,8 @@ type AppState = {
     logout: () => void;
 };
 
-export const DEFAULT_SERVER_URL = "http://172.16.0.46:3000";
+/** 画布服务器默认留空：内网 IP 在蜂窝网络下不可达，强制用户填一个手机能访问的地址 */
+export const DEFAULT_SERVER_URL = "";
 export const DEFAULT_FIT_BASE_URL = "https://gougouapi.com";
 
 export const useAppStore = create<AppState>()(

@@ -421,13 +421,10 @@ export default function CanvasScreen() {
         return () => clearTimeout(timer);
     }, [isLandscape]);
     useEffect(() => {
-        if (selectedIds.length !== 1) return;
-        const sel = (project?.nodes ?? []).find((n) => n.id === selectedIds[0]);
-        if (!sel) return;
-        const text = String(sel.metadata?.prompt ?? sel.metadata?.content ?? "");
-        const timer = setTimeout(() => {
-            if (text) setPromptText(text);
-        }, 0);
+        // 选中变化时同步输入框：新节点没有提示词就清空，避免上一个节点的文字残留成「自带提示词」
+        const sel = selectedIds.length === 1 ? (project?.nodes ?? []).find((n) => n.id === selectedIds[0]) : undefined;
+        const text = sel ? String(sel.metadata?.prompt ?? sel.metadata?.content ?? "") : "";
+        const timer = setTimeout(() => setPromptText(text), 0);
         return () => clearTimeout(timer);
     }, [selectedIds, project?.nodes]);
 
@@ -967,11 +964,30 @@ export default function CanvasScreen() {
     );
 
     const uploadAsset = useCallback(
-        async (kind: "image" | "video" | "audio" = "image") => {
+        /**
+         * targetNodeId 有值时，选中的图只追加成该节点的参考图，不新建节点；
+         * 参考内容面板的「+」走这条，对应网页端 reference bar 的上传行为。
+         */
+        async (kind: "image" | "video" | "audio" = "image", targetNodeId?: string) => {
             try {
                 if (kind === "image") {
                     const uri = await pickImageDataUrl();
                     if (!uri) return;
+                    if (targetNodeId) {
+                        patch((prev) => ({
+                            ...prev,
+                            nodes: prev.nodes.map((n) => {
+                                if (n.id !== targetNodeId) return n;
+                                const list = Array.isArray(n.metadata?.references)
+                                    ? (n.metadata?.references as string[])
+                                    : [];
+                                return { ...n, metadata: { ...n.metadata, references: [...list, uri] } };
+                            }),
+                        }));
+                        setRefPickFor(null);
+                        h.success();
+                        return;
+                    }
                     const spot = nextSpot(project?.nodes ?? []);
                     patch((prev) => ({
                         ...prev,
@@ -984,7 +1000,7 @@ export default function CanvasScreen() {
                                 position: spot,
                                 width: 150,
                                 height: 168,
-                                metadata: { status: "success", references: [uri], source: "upload" },
+                                metadata: { status: "success", references: [uri], content: uri, source: "upload" },
                             },
                         ],
                     }));
@@ -2647,9 +2663,9 @@ export default function CanvasScreen() {
                         {
                             key: "upload",
                             label: "上传图片",
-                            subtitle: "从相册选一张",
+                            subtitle: "追加到当前节点的参考图",
                             onPress: () => {
-                                void uploadAsset();
+                                void uploadAsset("image", refPickFor ?? undefined);
                             },
                         },
                         ...nodes

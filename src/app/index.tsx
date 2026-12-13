@@ -101,6 +101,12 @@ export default function HomeScreen() {
     const load = useCallback(
         async (isRefresh = false) => {
             if (!token) return;
+            if (!serverUrl.trim()) {
+                setError("还没填画布服务器地址，去右上「我的 → 设置」填一个手机能访问的地址");
+                setLoading(false);
+                setRefreshing(false);
+                return;
+            }
             isRefresh ? setRefreshing(true) : setLoading(true);
             setError(null);
             try {
