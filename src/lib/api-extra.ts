@@ -283,25 +283,123 @@ export async function pollVideo(params: {
 
 export type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
 
-export async function chatCompletion(params: {
+export type ChatOptions = {
     fitBaseUrl: string;
     fitKey: string;
     model: string;
     messages: ChatMessage[];
     temperature?: number;
-}): Promise<string> {
-    const res = await fetch(`${norm(params.fitBaseUrl)}/v1/chat/completions`, {
+    /** 官方 Agent 设置：chat = /v1/chat/completions，responses = /v1/responses */
+    apiMode?: "chat" | "responses";
+    /** 流式读取；onDelta 会在每个增量到达时被调用 */
+    stream?: boolean;
+    onDelta?: (chunk: string, full: string) => void;
+};
+
+function flattenMessageText(messages: ChatMessage[]) {
+    return messages.map((m) => ({ role: m.role, content: m.content }));
+}
+
+/** /v1/responses 的返回形状：output[].content[].text */
+function readResponsesText(json: unknown): string {
+    const payload = json as {
+        output_text?: string;
+        output?: { content?: { type?: string; text?: string }[] }[];
+    };
+    if (typeof payload.output_text === "string" && payload.output_text) return payload.output_text;
+    const parts: string[] = [];
+    (payload.output ?? []).forEach((item) => {
+        (item.content ?? []).forEach((part) => {
+            if (typeof part.text === "string") parts.push(part.text);
+        });
+    });
+    return parts.join("");
+}
+
+/** 读取 SSE 流，把增量拼起来；解析不了的行直接跳过 */
+async function readSse(res: Response, onDelta?: (chunk: string, full: string) => void): Promise<string> {
+    const reader = res.body?.getReader?.();
+    if (!reader) return (await res.text()).trim();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let full = "";
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const raw of lines) {
+            const line = raw.trim();
+            if (!line.startsWith("data:")) continue;
+            const data = line.slice(5).trim();
+            if (!data || data === "[DONE]") continue;
+            try {
+                const evt = JSON.parse(data) as {
+                    choices?: { delta?: { content?: string } }[];
+                    delta?: string;
+                    type?: string;
+                    text?: string;
+                };
+                const chunk = evt.choices?.[0]?.delta?.content ?? evt.delta ?? (evt.type === "response.output_text.delta" ? evt.text : "");
+                if (chunk) {
+                    full += chunk;
+                    onDelta?.(chunk, full);
+                }
+            } catch {
+                /* 忽略非 JSON 行 */
+            }
+        }
+    }
+    return full;
+}
+
+/**
+ * 文本对话。按官方 CanvasAgentConfig 的 textApiMode / textStreaming 走：
+ * chat → /v1/chat/completions，responses → /v1/responses；stream 打开时逐字回调。
+ */
+export async function chatCompletion(params: ChatOptions): Promise<string> {
+    const base = norm(params.fitBaseUrl);
+    const apiMode = params.apiMode ?? "chat";
+    const stream = params.stream === true;
+    const headers = { "Content-Type": "application/json", Authorization: `Bearer ${params.fitKey}` };
+
+    if (apiMode === "responses") {
+        const body: Record<string, unknown> = {
+            model: params.model,
+            input: flattenMessageText(params.messages),
+            stream,
+        };
+        const res = await fetch(`${base}/v1/responses`, {
+            method: "POST",
+            headers,
+            body: JSON.stringify(body),
+        });
+        if (!res.ok) {
+            const text = await res.text();
+            throw new ApiError(text.slice(0, 240) || `HTTP ${res.status}`, res.status);
+        }
+        if (stream) return readSse(res, params.onDelta);
+        const text = await res.text();
+        return readResponsesText(JSON.parse(text)) || "";
+    }
+
+    const res = await fetch(`${base}/v1/chat/completions`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${params.fitKey}` },
+        headers,
         body: JSON.stringify({
             model: params.model,
             messages: params.messages,
             temperature: params.temperature ?? 0.7,
-            stream: false,
+            stream,
         }),
     });
+    if (!res.ok) {
+        const text = await res.text();
+        throw new ApiError(text.slice(0, 240) || `HTTP ${res.status}`, res.status);
+    }
+    if (stream) return readSse(res, params.onDelta);
     const text = await res.text();
-    if (!res.ok) throw new ApiError(text.slice(0, 240) || `HTTP ${res.status}`, res.status);
     const json = JSON.parse(text) as { choices?: { message?: { content?: string } }[] };
     return json.choices?.[0]?.message?.content ?? "";
 }

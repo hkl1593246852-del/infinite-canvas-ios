@@ -20,7 +20,7 @@ import {
     Video as VideoIcon,
 } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Animated, Keyboard, Modal, PanResponder, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Alert, Animated, Keyboard, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { chatCompletion, fetchAgentSkills, pickImageModels, pickTextModels, type AgentSkill, type Catalog, type ChatMessage } from "../../lib/api-extra";
@@ -35,6 +35,8 @@ type Msg = { id: string; role: "user" | "assistant"; text: string; busy?: boolea
 type ChatSession = { id: string; title: string; updatedAt: string; msgs: Msg[] };
 
 const CHAT_KEY = "infinite-canvas-agent-chats-v1";
+const AGENT_CFG_KEY = "infinite-canvas-agent-config-v1";
+type AgentSettings = { textApiMode: "chat" | "responses"; textStreaming: boolean; autoGenerateMedia: boolean };
 
 const SYSTEM_AGENT = `你是「无限画布」的创作 Agent，运行在手机里。规则：
 1. 用中文回答，先给方案，再给英文图片提示词（每条以 PROMPT: 开头）；
@@ -189,6 +191,16 @@ export function CanvasAgentPanel({
     ).current;
     const [kbHeight, setKbHeight] = useState(0);
     const [picker, setPicker] = useState<null | "image" | "video" | "model">(null);
+    const [settingsOpen, setSettingsOpen] = useState(false);
+    // 官方 CanvasAgentConfig 的三项：文本接口 / 流式响应 / 自动生成媒体
+    const [cfg, setCfg] = useState<AgentSettings>({ textApiMode: "chat", textStreaming: false, autoGenerateMedia: false });
+    const patchCfg = useCallback((patch: Partial<AgentSettings>) => {
+        setCfg((prev) => {
+            const next = { ...prev, ...patch };
+            void AsyncStorage.setItem(AGENT_CFG_KEY, JSON.stringify(next)).catch(() => undefined);
+            return next;
+        });
+    }, []);
     const [sessions, setSessions] = useState<ChatSession[]>([]);
     const [refs, setRefs] = useState<{ id: string; label: string }[]>([]);
     const [skills, setSkills] = useState<string[]>([]);
@@ -245,7 +257,7 @@ export function CanvasAgentPanel({
     const [skillList, setSkillList] = useState<AgentSkill[]>([]);
     // 官方：面板窄到 440px 以下时参数 chip 只留图标
     const compact = panelW < 480;
-    const popOpen = picker !== null || skillOpen || contextOpen;
+    const popOpen = picker !== null || skillOpen || contextOpen || settingsOpen;
     const scrollRef = useRef<ScrollView>(null);
 
     const models = useMemo(() => {
@@ -323,6 +335,12 @@ export function CanvasAgentPanel({
             const notes: string[] = [];
             const cards: NodeCard[] = [];
             for (const t of tools) {
+                const needsMedia = t.tool === "insert_image";
+                if (needsMedia && !cfg.autoGenerateMedia) {
+                    // 官方 autoGenerateMedia 关闭时：Agent 只能提议，不能直接提交生成
+                    notes.push(`已跳过「${t.title || "生成图片"}」：Agent 设置里「自动生成图片/视频/音频」是关闭的。`);
+                    continue;
+                }
                 try {
                     await onApply(t);
                     cards.push({ kind: t.tool === "insert_image" ? "image" : "text", title: t.title || (t.tool === "insert_image" ? "未命名图片" : "未命名文本") });
@@ -341,7 +359,7 @@ export function CanvasAgentPanel({
             setBusy(false);
             setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 120);
         }
-    }, [busy, codex, fitBaseUrl, fitKey, h, imageSize, input, models.chosen, msgs, onApply, videoSize]);
+    }, [busy, cfg, codex, fitBaseUrl, fitKey, h, imageSize, input, models.chosen, msgs, onApply, videoSize]);
 
     if (!visible) return null;
 
@@ -663,7 +681,7 @@ export function CanvasAgentPanel({
 
             {/* 面板内浮层：点按钮向上展开，点面板空白收起（官方 Popover placement=topLeft） */}
             {popOpen ? (
-                <Pressable style={styles.popScrim} onPress={() => { setPicker(null); setSkillOpen(false); setContextOpen(false); }} />
+                <Pressable style={styles.popScrim} onPress={() => { setPicker(null); setSkillOpen(false); setContextOpen(false); setSettingsOpen(false); }} />
             ) : null}
 
             {picker === "model" ? (
@@ -782,7 +800,84 @@ export function CanvasAgentPanel({
 
             {contextOpen ? (
                 <View style={styles.popCard}>
-                    <Text style={styles.popTitle}>上下文预算占用</Text>
+                {/* Agent 设置：官方 CanvasAgentConfig 的三项 + 文本模型 */}
+            {settingsOpen ? (
+                <View style={[styles.popCard, { maxHeight: 460 }]}>
+                    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
+                        <Text style={styles.popTitle}>Agent 设置</Text>
+                        <Pressable onPress={() => setSettingsOpen(false)} hitSlop={10}>
+                            <X size={18} color={c.text} strokeWidth={2} />
+                        </Pressable>
+                    </View>
+                    <ScrollView contentContainerStyle={{ gap: 14 }} keyboardShouldPersistTaps="handled">
+                        <View>
+                            <Text style={styles.settingLabel}>文本接口</Text>
+                            <Text style={styles.settingHint}>选择使用 Chat Completions 或 Responses 接口</Text>
+                            <View style={styles.segment}>
+                                {(["chat", "responses"] as const).map((m) => (
+                                    <Pressable
+                                        key={m}
+                                        onPress={() => patchCfg({ textApiMode: m })}
+                                        style={[styles.segmentItem, cfg.textApiMode === m ? { backgroundColor: c.surface, borderColor: c.border } : null]}
+                                    >
+                                        <Text style={[styles.segmentText, cfg.textApiMode === m ? { color: c.text, fontWeight: "700" } : null]}>
+                                            {m === "chat" ? "Chat" : "Responses"}
+                                        </Text>
+                                    </Pressable>
+                                ))}
+                            </View>
+                        </View>
+
+                        <View style={styles.settingRow}>
+                            <View style={{ flex: 1, minWidth: 0 }}>
+                                <Text style={styles.settingLabel}>流式响应</Text>
+                                <Text style={styles.settingHint}>开启后以流式读取文本模型回复</Text>
+                            </View>
+                            <Switch
+                                value={cfg.textStreaming}
+                                onValueChange={(v) => patchCfg({ textStreaming: v })}
+                                trackColor={{ true: c.accent, false: c.border }}
+                                thumbColor="#fff"
+                            />
+                        </View>
+
+                        <View style={styles.settingRow}>
+                            <View style={{ flex: 1, minWidth: 0 }}>
+                                <Text style={styles.settingLabel}>自动生成图片/视频/音频</Text>
+                                <Text style={styles.settingHint}>开启后，Agent 可直接提交媒体生成，无需再次确认</Text>
+                            </View>
+                            <Switch
+                                value={cfg.autoGenerateMedia}
+                                onValueChange={(v) => patchCfg({ autoGenerateMedia: v })}
+                                trackColor={{ true: c.accent, false: c.border }}
+                                thumbColor="#fff"
+                            />
+                        </View>
+
+                        <View>
+                            <Text style={styles.settingLabel}>文本模型</Text>
+                            <Text style={styles.settingHint}>当前 {models.chosen || "未选择"}</Text>
+                            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
+                                {models.list.slice(0, 12).map((m) => (
+                                    <Pressable
+                                        key={m}
+                                        onPress={() => setModel(m)}
+                                        style={[styles.modelChip, models.chosen === m ? { borderColor: c.accent, backgroundColor: c.accentSoft } : null]}
+                                    >
+                                        <Text style={[styles.modelChipText, models.chosen === m ? { color: c.accent } : null]} numberOfLines={1}>
+                                            {m}
+                                        </Text>
+                                    </Pressable>
+                                ))}
+                            </View>
+                        </View>
+                    </ScrollView>
+                    <Pressable style={[styles.doneBtn, { backgroundColor: c.text }]} onPress={() => setSettingsOpen(false)}>
+                        <Text style={[styles.doneText, { color: c.bg }]}>完成</Text>
+                    </Pressable>
+                </View>
+            ) : null}
+                <Text style={styles.popTitle}>上下文预算占用</Text>
                     <Text style={styles.contextHero}>{contextTokens} / 8192 Token</Text>
                     <Text style={styles.skillDesc}>剩余 {Math.max(0, 8192 - contextTokens)} · 会话估算，不是计费 Token</Text>
                     <View style={{ height: 8, borderRadius: 4, backgroundColor: c.border, marginTop: 10, overflow: "hidden" }}>
@@ -1023,6 +1118,32 @@ const useStyles = makeStyles((c) => ({
         elevation: 14,
     },
     popTitle: { color: c.text, fontSize: font.md, fontWeight: "700" },
+    settingLabel: { color: c.text, fontSize: font.sm, fontWeight: "600" },
+    settingHint: { color: c.textFaint, fontSize: 11, marginTop: 2 },
+    settingRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+    segment: {
+        flexDirection: "row",
+        alignSelf: "flex-start",
+        marginTop: 8,
+        padding: 3,
+        borderRadius: 10,
+        backgroundColor: c.surfaceAlt,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: c.border,
+    },
+    segmentItem: { paddingHorizontal: 16, paddingVertical: 6, borderRadius: 8, borderWidth: StyleSheet.hairlineWidth, borderColor: "transparent" },
+    segmentText: { color: c.textDim, fontSize: font.xs },
+    modelChip: {
+        maxWidth: 200,
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+        borderRadius: 999,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: c.border,
+    },
+    modelChipText: { color: c.textDim, fontSize: 11 },
+    doneBtn: { marginTop: 12, height: 42, borderRadius: 999, alignItems: "center", justifyContent: "center" },
+    doneText: { fontSize: font.md, fontWeight: "700" },
     sendBtn: {
         width: 40,
         height: 40,
