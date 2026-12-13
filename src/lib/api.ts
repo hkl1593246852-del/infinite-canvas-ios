@@ -97,12 +97,51 @@ export function storageUrl(baseUrl: string, storageKey: string) {
 }
 
 /** 新建 / 覆盖保存一张画布（后端只认 id、createdAt、updatedAt，其余原样存 JSON）。 */
+/** 把内联图片/视频上传到画布服务器的 /api/v1/files，换成 storageKey，避免项目 JSON 里塞 base64 */
+export async function uploadFileToServer(baseUrl: string, token: string, uri: string, fileName?: string): Promise<string | null> {
+    try {
+        const FileSystem = await import("expo-file-system/legacy");
+        const form = new FormData();
+        const suggested = fileName || `canvas-${Date.now()}`;
+        const name = /\.[a-z0-9]{2,5}$/i.test(suggested) ? suggested : `${suggested}.png`;
+        const mime = /\.mp4$/i.test(name)
+            ? "video/mp4"
+            : /\.(mp3|m4a|wav|ogg)$/i.test(name)
+              ? "audio/mpeg"
+              : /\.webp$/i.test(name)
+                ? "image/webp"
+                : /\.jpe?g$/i.test(name)
+                  ? "image/jpeg"
+                  : "image/png";
+        if (uri.startsWith("data:")) {
+            const base64 = uri.slice(uri.indexOf(",") + 1);
+            const path = `${FileSystem.cacheDirectory}${name}`;
+            await FileSystem.writeAsStringAsync(path, base64, { encoding: FileSystem.EncodingType.Base64 });
+            form.append("file", { uri: path, name, type: mime } as unknown as Blob);
+        } else {
+            form.append("file", { uri, name, type: mime } as unknown as Blob);
+        }
+        const res = await fetch(`${normalizeBase(baseUrl)}/api/v1/files`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${token}` },
+            body: form,
+        });
+        if (!res.ok) return null;
+        const text = await res.text();
+        const payload = JSON.parse(text) as { data?: { id?: string; storageKey?: string } };
+        const id = payload.data?.id ?? payload.data?.storageKey?.replace(/^server:/, "");
+        return id ? `server:${id}` : null;
+    } catch {
+        return null;
+    }
+}
+
 export function saveCanvasProject<T extends { id: string }>(baseUrl: string, token: string, project: T) {
     return apiRequest<T>(baseUrl, "/api/v1/canvas/projects", {
         method: "POST",
         body: { data: project },
         token,
-        timeoutMs: 30000,
+        timeoutMs: 45000,
     });
 }
 

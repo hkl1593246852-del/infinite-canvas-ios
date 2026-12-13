@@ -69,7 +69,7 @@ import { VideoView, useVideoPlayer } from "expo-video";
 import Svg, { Circle, Defs, Line, Path, Pattern, Rect } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { deleteCanvasProjects, fetchCurrentUser, generateAudio, generateImages, listCanvasProjects, saveCanvasProject, storageUrl } from "../../lib/api";
+import { deleteCanvasProjects, fetchCurrentUser, generateAudio, generateImages, listCanvasProjects, saveCanvasProject, storageUrl, uploadFileToServer } from "../../lib/api";
 import {
     chatCompletion,
     fetchCatalog,
@@ -861,11 +861,19 @@ export default function CanvasScreen() {
                 prev
                     ? {
                           ...prev,
-                          nodes: prev.nodes.map((n) =>
-                              n.id === nodeId
-                                  ? { ...n, width: Math.max(MIN_SIZE, width), height: Math.max(MIN_SIZE, height) }
-                                  : n,
-                          ),
+                          nodes: prev.nodes.map((n) => {
+                              if (n.id !== nodeId) return n;
+                              const w = Math.max(MIN_SIZE, width);
+                              const h = Math.max(MIN_SIZE, height);
+                              // 图片 / 视频 / 全景保持原始比例，只按宽度推高度（与网页端同一约束）
+                              const keepRatio =
+                                  n.type === CanvasNodeType.Image ||
+                                  n.type === CanvasNodeType.Video ||
+                                  n.type === CanvasNodeType.Panorama;
+                              if (!keepRatio) return { ...n, width: w, height: h };
+                              const ratio = n.width > 0 && n.height > 0 ? n.width / n.height : 1;
+                              return { ...n, width: w, height: Math.max(MIN_SIZE, w / ratio) };
+                          }),
                       }
                     : prev,
             );
@@ -873,7 +881,6 @@ export default function CanvasScreen() {
         },
         [],
     );
-
     const deleteSelected = useCallback(() => {
         if (!selectedIds.length) return;
         const ids = new Set(selectedIds);
@@ -1638,7 +1645,28 @@ export default function CanvasScreen() {
                         .map((it) => (it.b64_json ? `data:image/png;base64,${it.b64_json}` : it.url))
                         .filter((u): u is string => !!u);
                     if (!uris.length) throw new Error("接口没返回图片");
-                    patchNodeMeta(nodeId, { status: "success", references: uris, size: geo.size, progress: 100 });
+                    // 关键：base64 不进项目 JSON，先传到画布服务器换成 storageKey，否则保存请求体几十 MB 必超时
+                    let stored: string[] = uris;
+                    let storageKey: string | undefined;
+                    if (token) {
+                        const uploaded: string[] = [];
+                        for (const uri of uris) {
+                            const key = await uploadFileToServer(serverUrl, token, uri, `gen-${Date.now()}`);
+                            uploaded.push(key ?? uri);
+                        }
+                        stored = uploaded;
+                        storageKey = uploaded.find((u) => u.startsWith("server:"));
+                        if (!storageKey) stored = uris;
+                    }
+                    patchNodeMeta(nodeId, {
+                        status: "success",
+                        references: stored,
+                        content: stored[0],
+                        storageKey,
+                        size: geo.size,
+                        progress: 100,
+                        elapsedSec: undefined,
+                    });
                 }
                 h.success();
             } catch (e) {
@@ -3015,14 +3043,21 @@ function NodeCard(props: NodeCardProps) {
     );
 
     return (
+        /* 外壳比卡片左右各宽 28px，把两颗连接手柄包进触摸范围内（贴父容器外侧会被裁掉点不到） */
         <View
             style={[
-                styles.cardWrap,
-                { left: screen.left, top: screen.top, width: screen.width, height: screen.height },
-                selected && { borderColor: c.info, borderWidth: 2 },
+                styles.cardShell,
+                { left: screen.left - 28, top: screen.top, width: screen.width + 56, height: screen.height },
             ]}
             {...drag}
         >
+            <View
+                style={[
+                    styles.cardWrap,
+                    { left: 28, top: 0, width: screen.width, height: screen.height },
+                    selected && { borderColor: c.info, borderWidth: 2 },
+                ]}
+            >
             {/* 节点内容按世界坐标排布，再整体 scale，保证文字/图标跟着画布缩放 */}
             <View
                 style={{
@@ -3073,21 +3108,7 @@ function NodeCard(props: NodeCardProps) {
                     {node.title || NODE_LABEL[node.type]}
                 </Text>
             </View>
-            {/* 连接手柄：白底细边圆圈 + 灰加号，与官方 node handle 一致 */}
-            <Pressable
-                style={[styles.connDot, styles.connDotLeft, props.linkSource && props.linkSource !== node.id ? { borderColor: c.accent } : null]}
-                hitSlop={14}
-                onPress={() => props.onLinkEnd(node.id)}
-            >
-                <Text style={[styles.connPlus, { color: props.linkSource ? c.accent : c.textFaint }]}>＋</Text>
-            </Pressable>
-            <Pressable
-                style={[styles.connDot, styles.connDotRight, props.linkSource === node.id ? { borderColor: c.accent, backgroundColor: c.accentSoft } : null]}
-                hitSlop={14}
-                onPress={() => props.onLinkStart(node.id)}
-            >
-                <Text style={[styles.connPlus, { color: props.linkSource === node.id ? c.accent : c.textFaint }]}>＋</Text>
-            </Pressable>
+
             {node.metadata?.starred ? <Text style={styles.star}>★</Text> : null}
             {(node.metadata?.references?.length ?? 0) > 1 ? (
                 <View style={[styles.batchBadge, { backgroundColor: c.accent }]}>
@@ -3101,6 +3122,22 @@ function NodeCard(props: NodeCardProps) {
                 </View>
             ) : null}
             </View>
+        </View>
+            {/* 连接手柄放在外壳层，左右各留 28px 触摸带，贴在卡片外侧也点得到 */}
+            <Pressable
+                style={[styles.connDot, styles.connDotLeft, props.linkSource && props.linkSource !== node.id ? { borderColor: c.accent } : null]}
+                hitSlop={12}
+                onPress={() => props.onLinkEnd(node.id)}
+            >
+                <Text style={[styles.connPlus, { color: props.linkSource ? c.accent : c.textFaint }]}>＋</Text>
+            </Pressable>
+            <Pressable
+                style={[styles.connDot, styles.connDotRight, props.linkSource === node.id ? { borderColor: c.accent, backgroundColor: c.accentSoft } : null]}
+                hitSlop={12}
+                onPress={() => props.onLinkStart(node.id)}
+            >
+                <Text style={[styles.connPlus, { color: props.linkSource === node.id ? c.accent : c.textFaint }]}>＋</Text>
+            </Pressable>
         </View>
     );
 }
@@ -3208,6 +3245,7 @@ const useStyles = makeStyles((c) => ({
     zoomBtn: { color: c.text, fontSize: font.lg, paddingHorizontal: 4 },
     zoomPct: { color: c.textDim, fontSize: font.xs, paddingHorizontal: 4, minWidth: 38, textAlign: "right" },
     stage: { flex: 1, overflow: "hidden" },
+    cardShell: { position: "absolute" },
     cardWrap: {
         position: "absolute",
         borderRadius: radius.md,
@@ -3271,8 +3309,8 @@ const useStyles = makeStyles((c) => ({
         justifyContent: "center",
     },
     connPlus: { fontSize: 13, lineHeight: 15, marginTop: -1 },
-    connDotLeft: { left: -27 },
-    connDotRight: { right: -27 },
+    connDotLeft: { left: 3 },
+    connDotRight: { right: 3 },
     connDotRing: {
         position: "absolute",
         left: -4,
