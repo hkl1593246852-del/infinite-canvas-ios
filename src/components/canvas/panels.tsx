@@ -308,7 +308,6 @@ export function PromptSheet({
                 <Pressable style={styles.voiceBar} onPress={() => notify("语音输入需要系统听写，长按键盘上的麦克风即可")}>
                     <Text style={styles.voiceText}>🎙 长按说话</Text>
                 </Pressable>
-            </View>
 
             {/* 浮层：点按钮向上展开，点外部收起（对齐官方 Popover placement=topLeft） */}
             {modelOpen || settingsOpen || libraryOpen ? (
@@ -384,6 +383,7 @@ export function PromptSheet({
                 </View>
             ) : null}
 
+            </View>
             {/* 放大编辑 */}
             <Modal visible={expanded} animationType="slide" onRequestClose={() => setExpanded(false)}>
                 <View style={[styles.settingsRoot, { paddingTop: insets.top + 6, paddingBottom: insets.bottom + 8 }]}>

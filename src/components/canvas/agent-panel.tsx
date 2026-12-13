@@ -20,7 +20,7 @@ import {
     Video as VideoIcon,
 } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Keyboard, Modal, PanResponder, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Alert, Animated, Keyboard, Modal, PanResponder, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { chatCompletion, fetchAgentSkills, pickImageModels, pickTextModels, type AgentSkill, type Catalog, type ChatMessage } from "../../lib/api-extra";
@@ -129,14 +129,57 @@ export function CanvasAgentPanel({
         }, 400);
         return () => clearTimeout(id);
     }, [panelW]);
+    // 拉伸/拖动期间用 Animated 值直出，避免每次 move 都重渲染整棵面板（原来的卡顿来源）
     const liveW = useRef({ w: panelW });
     liveW.current = { w: panelW };
-    const resizeDrag = useRef(
+    const widthAnim = useRef(new Animated.Value(panelW)).current;
+    const offsetX = useRef(new Animated.Value(0)).current;
+    const offsetY = useRef(new Animated.Value(0)).current;
+    const gestureStart = useRef({ w: 0, x: 0, y: 0 });
+    const clampW = (v: number) => Math.min(maxW, Math.max(260, v));
+    /** 四角 / 左边缘拉伸：拖动中只改 Animated，松手才写回 state 与存储 */
+    const makeResize = (edge: "left" | "topleft" | "topright" | "bottomleft" | "bottomright") =>
         PanResponder.create({
             onStartShouldSetPanResponder: () => true,
             onMoveShouldSetPanResponder: () => true,
+            onPanResponderGrant: () => {
+                gestureStart.current = { w: liveW.current.w, x: 0, y: 0 };
+            },
             onPanResponderMove: (_, g) => {
-                setPanelW(Math.min(maxW, Math.max(280, liveW.current.w - g.dx)));
+                const leftward = edge === "left" || edge === "topleft" || edge === "bottomleft";
+                const next = clampW(gestureStart.current.w + (leftward ? -g.dx : g.dx));
+                widthAnim.setValue(next);
+                if (edge === "topleft" || edge === "topright") offsetY.setValue(Math.max(0, g.dy));
+            },
+            onPanResponderRelease: () => {
+                // @ts-expect-error 读取 Animated.Value 的当前值
+                const finalW = clampW(Number(widthAnim._value));
+                setPanelW(finalW);
+                offsetY.setValue(0);
+            },
+            onPanResponderTerminate: () => {
+                // @ts-expect-error 读取 Animated.Value 的当前值
+                setPanelW(clampW(Number(widthAnim._value)));
+                offsetY.setValue(0);
+            },
+        });
+    const resizeLeft = useRef(makeResize("left")).current;
+    const resizeTopLeft = useRef(makeResize("topleft")).current;
+    const resizeTopRight = useRef(makeResize("topright")).current;
+    const resizeBottomLeft = useRef(makeResize("bottomleft")).current;
+    const resizeBottomRight = useRef(makeResize("bottomright")).current;
+    /** 顶部标题条拖动整块面板移动 */
+    const moveDrag = useRef(
+        PanResponder.create({
+            onStartShouldSetPanResponder: () => false,
+            onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) + Math.abs(g.dy) > 6,
+            onPanResponderMove: (_, g) => {
+                offsetX.setValue(Math.min(0, Math.max(-win.width + 200, g.dx)));
+                offsetY.setValue(Math.max(0, g.dy));
+            },
+            onPanResponderRelease: () => {
+                offsetX.setValue(0);
+                offsetY.setValue(0);
             },
         }),
     ).current;
@@ -197,7 +240,7 @@ export function CanvasAgentPanel({
     const [skillQuery, setSkillQuery] = useState("");
     const [skillList, setSkillList] = useState<AgentSkill[]>([]);
     // 官方：面板窄到 440px 以下时参数 chip 只留图标
-    const compact = panelW < 440;
+    const compact = panelW < 480;
     const popOpen = picker !== null || skillOpen || contextOpen;
     const scrollRef = useRef<ScrollView>(null);
 
@@ -281,12 +324,21 @@ export function CanvasAgentPanel({
     if (!visible) return null;
 
     return (
-        <View style={[styles.root, { width: panelW }, kbHeight > 0 ? { bottom: kbHeight } : null]}>
-            <View style={styles.leftResize} {...resizeDrag.panHandlers}>
-                <View style={styles.leftResizeBar} />
-            </View>
+        <Animated.View
+            style={[
+                styles.root,
+                { width: widthAnim, transform: [{ translateX: offsetX }, { translateY: offsetY }] },
+                kbHeight > 0 ? { bottom: kbHeight } : null,
+            ]}
+        >
+            {/* 四边可拉伸：左边缘一条 + 四角手柄，拖动中走 Animated 不重渲染 */}
+            <View style={styles.edgeLeft} {...resizeLeft.panHandlers} />
+            <View style={[styles.corner, styles.cornerTL]} {...resizeTopLeft.panHandlers} />
+            <View style={[styles.corner, styles.cornerBL]} {...resizeBottomLeft.panHandlers} />
+            <View style={[styles.corner, styles.cornerTR]} {...resizeTopRight.panHandlers} />
+            <View style={[styles.corner, styles.cornerBR]} {...resizeBottomRight.panHandlers} />
             {/* 头部：Bot + 标题 + 切换按钮 | 设置 + 收起 */}
-            <View style={[styles.head, { paddingTop: insets.top + 12 }]}>
+            <View style={[styles.head, { paddingTop: insets.top + 12 }]} {...moveDrag.panHandlers}>
                 <View style={styles.headLeft}>
                     <Bot size={16} color={c.text} strokeWidth={2} />
                     <Text style={styles.headTitle}>{codex ? "Codex" : "创作 Agent"}</Text>
@@ -712,7 +764,7 @@ export function CanvasAgentPanel({
                     </View>
                 </View>
             ) : null}
-        </View>
+        </Animated.View>
     );
 }
 
@@ -726,8 +778,13 @@ const useStyles = makeStyles((c) => ({
         borderLeftWidth: 1,
         borderLeftColor: c.border,
     },
-    leftResize: { position: "absolute", left: -6, top: 0, bottom: 0, width: 16, alignItems: "center", justifyContent: "center", zIndex: 30 },
-    leftResizeBar: { width: 3, height: 48, borderRadius: 2, backgroundColor: c.border },
+    edgeLeft: { position: "absolute", left: -7, top: 40, bottom: 40, width: 16, zIndex: 30 },
+    corner: { position: "absolute", width: 26, height: 26, zIndex: 31 },
+    cornerTL: { left: -8, top: -8 },
+    cornerBL: { left: -8, bottom: -8 },
+    cornerTR: { right: -8, top: -8 },
+    cornerBR: { right: -8, bottom: -8 },
+
     head: {
         flexDirection: "row",
         alignItems: "center",
@@ -752,7 +809,7 @@ const useStyles = makeStyles((c) => ({
     },
     swapText: { color: c.text, fontSize: font.xs },
     headRight: { flexDirection: "row", alignItems: "center", gap: 4 },
-    iconBtn: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
+    iconBtn: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", flexShrink: 0 },
     body: { flexGrow: 1, paddingHorizontal: 16, paddingVertical: 16, gap: gap.sm },
     empty: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 24, paddingTop: 120 },
     emptyIcon: {
@@ -843,8 +900,8 @@ const useStyles = makeStyles((c) => ({
         paddingHorizontal: 4,
         paddingVertical: 0,
     },
-    composerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 8 },
-    composerLeft: { flexDirection: "row", alignItems: "center", gap: 4, flex: 1, minWidth: 0 },
+    composerRow: { flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", gap: 8, marginTop: 8, flexWrap: "wrap" },
+    composerLeft: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4, flex: 1, minWidth: 0, rowGap: 4 },
     composerRight: { flexDirection: "row", alignItems: "center", gap: 4 },
     paramChip: {
         flexDirection: "row",

@@ -62,6 +62,7 @@ import {
     Type,
     Upload,
     Video as VideoIcon,
+    X,
 } from "lucide-react-native";
 import * as DocumentPicker from "expo-document-picker";
 import { VideoView, useVideoPlayer } from "expo-video";
@@ -82,7 +83,7 @@ import {
     type Catalog,
 } from "../../lib/api-extra";
 import { cropRatio, cropSquare, pickImageDataUrl, rotate90 } from "../../lib/image-ops";
-import { resolveRequestSize } from "../../lib/image-settings";
+import { imageQualityLabel, imageSizeLabel, resolveRequestSize } from "../../lib/image-settings";
 import { useHaptics } from "../../lib/haptics";
 import { useAppStore } from "../../lib/store";
 import { font, gap, makeStyles, radius, useColors } from "../../lib/theme";
@@ -99,6 +100,7 @@ import { NodeEditorModal } from "../../components/canvas/editor";
 import { NodeListDrawer, PromptSheet } from "../../components/canvas/panels";
 import { CanvasSidePanel } from "../../components/canvas/side-panel";
 import { CanvasAgentPanel, type AgentTool } from "../../components/canvas/agent-panel";
+import { ImageSettingsContent, VideoSettingsContent } from "../../components/canvas/gen-settings";
 import { CanvasNodeToolbar, type NodeTool } from "../../components/canvas/node-toolbar";
 import { BottomSheet, NodeTypeSheet, SheetList, type SheetItem } from "../../components/canvas/sheets";
 
@@ -324,6 +326,13 @@ export default function CanvasScreen() {
     const [genMode, setGenMode] = useState<GenKind>("image");
     const [genModel, setGenModel] = useState(prefImageModel || "gpt-image-1");
     const [promptText, setPromptText] = useState("");
+    // 节点卡片上的就地浮层：与网页端 node prompt panel 的 popover 一致，点一下展开而不是跳页
+    const [boardPop, setBoardPop] = useState<null | "model" | "settings">(null);
+    const [boardQuality, setBoardQuality] = useState("auto");
+    const [boardSize, setBoardSize] = useState("auto");
+    const [boardFormat, setBoardFormat] = useState("");
+    const [boardSnap16, setBoardSnap16] = useState(true);
+    const [boardCount, setBoardCount] = useState(1);
     const [busy, setBusy] = useState(false);
     const [polishing, setPolishing] = useState(false);
 
@@ -1536,9 +1545,18 @@ export default function CanvasScreen() {
             }
             const kind = KIND_OF_NODE[node.type] ?? "image";
             const model = (node.metadata?.model as string) || genModel || imageModel;
-            await runTask(nodeId, kind, text, { ratio: "自动", duration: "5s", count: 1, model });
+            // 用卡片浮层里选的图像设置（官方 node prompt panel 的同一套字段）
+            await runTask(nodeId, kind, text, {
+                ratio: "自动",
+                duration: "5s",
+                count: boardCount,
+                model,
+                quality: boardQuality,
+                size: boardSize,
+                format: boardFormat,
+            });
         },
-        [genModel, h, imageModel, project?.nodes, promptText, runTask],
+        [boardCount, boardFormat, boardQuality, boardSize, genModel, h, imageModel, project?.nodes, promptText, runTask],
     );
     const applyAgentTool = useCallback(
         async (tool: AgentTool) => {
@@ -2177,7 +2195,10 @@ export default function CanvasScreen() {
                                           <BookOpen size={15} color={c.textDim} strokeWidth={1.9} />
                                       </Pressable>
                                       {isText ? null : (
-                                          <Pressable style={styles.promptChip} onPress={() => setPromptOpen(true)}>
+                                          <Pressable
+                                              style={styles.promptChip}
+                                              onPress={() => setBoardPop((v) => (v === "model" ? null : "model"))}
+                                          >
                                               <Text style={styles.promptChipText} numberOfLines={1}>
                                                   {imageModel}
                                               </Text>
@@ -2185,8 +2206,14 @@ export default function CanvasScreen() {
                                           </Pressable>
                                       )}
                                       {isText ? null : (
-                                          <Pressable style={styles.promptChip} onPress={() => setPromptOpen(true)}>
-                                              <Text style={styles.promptChipText}>自动 · 1:1 · 1 张</Text>
+                                          <Pressable
+                                              style={styles.promptChip}
+                                              onPress={() => setBoardPop((v) => (v === "settings" ? null : "settings"))}
+                                          >
+                                              <Text style={styles.promptChipText} numberOfLines={1}>
+                                                  {imageQualityLabel(boardQuality)} · {imageSizeLabel(boardSize)}
+                                                  {boardCount > 1 ? ` · ${boardCount} 张` : ""}
+                                              </Text>
                                           </Pressable>
                                       )}
                                       {isText ? null : (
@@ -2209,6 +2236,67 @@ export default function CanvasScreen() {
                                       )}
                                   </Pressable>
                               </View>
+
+                              {/* 就地浮层：模型 / 图像设置，向上展开，点卡片外收起 */}
+                              {boardPop ? (
+                                  <>
+                                      <Pressable style={styles.boardScrim} onPress={() => setBoardPop(null)} />
+                                      <View style={styles.boardPop}>
+                                          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+                                              <Text style={styles.boardPopTitle}>{boardPop === "model" ? "选择模型" : "图像设置"}</Text>
+                                              <Pressable onPress={() => setBoardPop(null)} hitSlop={10}>
+                                                  <X size={16} color={c.textDim} strokeWidth={2} />
+                                              </Pressable>
+                                          </View>
+                                          {boardPop === "model" ? (
+                                              <ScrollView style={{ maxHeight: 240 }} keyboardShouldPersistTaps="handled">
+                                                  {genModels.map((m) => (
+                                                      <Pressable
+                                                          key={m}
+                                                          style={styles.boardRow}
+                                                          onPress={() => {
+                                                              setGenModel(m);
+                                                              setImageModel(m);
+                                                              setBoardPop(null);
+                                                          }}
+                                                      >
+                                                          <Text style={[styles.boardRowText, m === imageModel ? { color: c.accent } : null]} numberOfLines={1}>
+                                                              {m}
+                                                          </Text>
+                                                          {m === imageModel ? <Text style={{ color: c.accent }}>✓</Text> : null}
+                                                      </Pressable>
+                                                  ))}
+                                              </ScrollView>
+                                          ) : isVideo ? (
+                                              <ScrollView style={{ maxHeight: 400 }} keyboardShouldPersistTaps="handled">
+                                                  <VideoSettingsContent
+                                                      quality={String((n.metadata as { vquality?: string } | undefined)?.vquality ?? "720p")}
+                                                      size={String((n.metadata as { size?: string } | undefined)?.size ?? "1280x720")}
+                                                      onQuality={(v) => patchNodeMeta(n.id, { vquality: v })}
+                                                      onSize={(v) => patchNodeMeta(n.id, { size: v })}
+                                                  />
+                                              </ScrollView>
+                                          ) : (
+                                              <ScrollView style={{ maxHeight: 420 }} keyboardShouldPersistTaps="handled">
+                                                  <ImageSettingsContent
+                                                      quality={boardQuality}
+                                                      size={boardSize}
+                                                      count={boardCount}
+                                                      format={boardFormat}
+                                                      snap16={boardSnap16}
+                                                      showSize={!isPanorama}
+                                                      showCount={!isVideo && !isAudio}
+                                                      onQuality={setBoardQuality}
+                                                      onSize={setBoardSize}
+                                                      onCount={setBoardCount}
+                                                      onFormat={setBoardFormat}
+                                                      onSnap16={setBoardSnap16}
+                                                  />
+                                              </ScrollView>
+                                          )}
+                                      </View>
+                                  </>
+                              ) : null}
                           </View>
                       );
                   })()
@@ -3178,6 +3266,28 @@ const useStyles = makeStyles((c) => ({
     promptToolRow: { flexDirection: "row", alignItems: "center", gap: gap.sm, marginTop: 8 },
     promptTools: { flexDirection: "row", alignItems: "center", gap: gap.sm, paddingRight: gap.sm },
     promptIconBtn: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
+    boardScrim: { position: "absolute", top: -2000, left: -2000, right: -2000, bottom: -2000, zIndex: 60 },
+    boardPop: {
+        position: "absolute",
+        left: 0,
+        right: 0,
+        bottom: "100%",
+        marginBottom: 8,
+        zIndex: 61,
+        padding: 14,
+        borderRadius: radius.lg,
+        backgroundColor: c.surface,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: c.border,
+        shadowColor: "#000",
+        shadowOpacity: 0.16,
+        shadowRadius: 24,
+        shadowOffset: { width: 0, height: 10 },
+        elevation: 16,
+    },
+    boardPopTitle: { color: c.text, fontSize: font.md, fontWeight: "700" },
+    boardRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.borderSoft },
+    boardRowText: { color: c.text, fontSize: font.sm, flex: 1 },
     promptChip: {
         flexDirection: "row",
         alignItems: "center",
