@@ -61,6 +61,7 @@ import {
     Trash2,
     Type,
     Upload,
+    Square,
     Video as VideoIcon,
     X,
 } from "lucide-react-native";
@@ -1119,6 +1120,57 @@ export default function CanvasScreen() {
         [h, linkSource, patch],
     );
 
+    /* ---------- 拖拽连线：从节点右边缘手柄按住拖到目标节点松手 ---------- */
+    const stageRef = useRef<View>(null);
+    const stageOrigin = useRef({ x: 0, y: 0 });
+    const linkDragState = useRef<{ fromId: string } | null>(null);
+    const [linkDrag, setLinkDrag] = useState<{ fromId: string; x: number; y: number } | null>(null);
+
+    const startLinkDrag = useCallback(
+        (nodeId: string, pageX: number, pageY: number) => {
+            linkDragState.current = { fromId: nodeId };
+            setLinkSource(nodeId);
+            setLinkDrag({ fromId: nodeId, x: pageX - stageOrigin.current.x, y: pageY - stageOrigin.current.y });
+            h.tap();
+        },
+        [h],
+    );
+
+    const moveLinkDrag = useCallback((pageX: number, pageY: number) => {
+        const st = linkDragState.current;
+        if (!st) return;
+        setLinkDrag({ fromId: st.fromId, x: pageX - stageOrigin.current.x, y: pageY - stageOrigin.current.y });
+    }, []);
+
+    const endLinkDrag = useCallback(
+        (pageX: number, pageY: number) => {
+            const st = linkDragState.current;
+            linkDragState.current = null;
+            setLinkDrag(null);
+            setLinkSource(null);
+            if (!st) return;
+            // page 坐标 → 世界坐标，看松手点落在哪个节点矩形里
+            const wx = (pageX - stageOrigin.current.x - vpRef.current.tx) / vpRef.current.k;
+            const wy = (pageY - stageOrigin.current.y - vpRef.current.ty) / vpRef.current.k;
+            const fromId = st.fromId;
+            const target = nodesRef.current.find(
+                (n) =>
+                    n.id !== fromId &&
+                    wx >= n.position.x &&
+                    wx <= n.position.x + n.width &&
+                    wy >= n.position.y &&
+                    wy <= n.position.y + n.height,
+            );
+            if (!target) return;
+            patch((p) =>
+                p.connections.some((cc) => cc.fromNodeId === fromId && cc.toNodeId === target.id)
+                    ? p
+                    : { ...p, connections: [...p.connections, { id: uid("edge"), fromNodeId: fromId, toNodeId: target.id }] },
+            );
+            h.success();
+        },
+        [h, patch],
+    );
     const removeConnection = useCallback(
         (edgeId: string) => {
             Alert.alert("删除连线", "确定删掉这条连线吗？", [
@@ -1554,6 +1606,15 @@ export default function CanvasScreen() {
         );
         setDirty(true);
     }, []);
+    /** 停止某个节点的生成：标记取消 + 状态归位（按钮回调里调，避免在渲染期直接碰 ref） */
+    const stopNode = useCallback(
+        (nodeId: string) => {
+            cancelledTasks.current.add(nodeId);
+            patchNodeMeta(nodeId, { status: "stopped", progress: 0, elapsedSec: undefined });
+            h.warn();
+        },
+        [h, patchNodeMeta],
+    );
 
     const runTask = useCallback(
         async (nodeId: string, kind: GenKind, text: string, opts: { ratio: string; duration: string; count: number; model: string; quality?: string; size?: string; format?: string }) => {
@@ -1767,6 +1828,19 @@ export default function CanvasScreen() {
             });
         },
         [boardCount, boardFormat, boardQuality, boardSize, genModel, h, imageModel, project?.nodes, promptText, runTask],
+    );
+    /** 节点卡片右下那颗按钮：生成中=停止，空闲=提交 */
+    /** 节点卡片右下那颗按钮：生成中=停止，空闲=提交（柯里化成 () => void，避免渲染期读 ref） */
+    const onSendPressFor = useCallback(
+        (nodeId: string) =>
+            () => {
+                if (busy) {
+                    stopNode(nodeId);
+                    return;
+                }
+                void generateIntoNode(nodeId);
+            },
+        [busy, generateIntoNode, stopNode],
     );
     const applyAgentTool = useCallback(
         async (tool: AgentTool) => {
@@ -2008,6 +2082,23 @@ export default function CanvasScreen() {
                           })
                         : null}
 
+                    {linkDrag
+                        ? (() => {
+                              const anchor = edgeAnchor(linkDrag.fromId, "right");
+                              if (!anchor) return null;
+                              return (
+                                  <Line
+                                      x1={anchor.x * vp.k + vp.tx}
+                                      y1={anchor.y * vp.k + vp.ty}
+                                      x2={linkDrag.x}
+                                      y2={linkDrag.y}
+                                      stroke={c.accent}
+                                      strokeWidth={2}
+                                      strokeDasharray="6 4"
+                                  />
+                              );
+                          })()
+                        : null}
                     {guides.x !== null ? (
                         <Line
                             x1={guides.x * vp.k + vp.tx}
@@ -2072,6 +2163,9 @@ export default function CanvasScreen() {
                             linkSource={linkSource}
                             onLinkStart={startLink}
                             onLinkEnd={finishLink}
+                            onLinkDragStart={(px, py) => startLinkDrag(node.id, px, py)}
+                            onLinkDragMove={moveLinkDrag}
+                            onLinkDragEnd={endLinkDrag}
                         />
                     );
                 })}
@@ -2436,13 +2530,11 @@ export default function CanvasScreen() {
                                       )}
                                   </ScrollView>
                                   <Pressable
-                                      style={[styles.promptSend, busy && { opacity: 0.5 }]}
-                                      // eslint-disable-next-line react-hooks/refs -- 发送按钮只在点按时调用
-                                      onPress={() => void generateIntoNode(n.id)}
-                                      disabled={busy}
+                                      style={[styles.promptSend, busy && { backgroundColor: c.danger }]}
+                                      onPress={onSendPressFor(n.id)}
                                   >
                                       {busy ? (
-                                          <ActivityIndicator size="small" color={c.accentText} />
+                                          <Square size={14} color={c.accentText} strokeWidth={2.4} fill={c.accentText} />
                                       ) : (
                                           <ArrowUp size={17} color={c.accentText} strokeWidth={2.4} />
                                       )}
@@ -2955,6 +3047,9 @@ type NodeCardProps = {
     onOpen: () => void;
     onLongPress: (event: GestureResponderEvent) => void;
     onOpenViewer: () => void;
+    onLinkDragStart: (pageX: number, pageY: number) => void;
+    onLinkDragMove: (pageX: number, pageY: number) => void;
+    onLinkDragEnd: (pageX: number, pageY: number) => void;
     onOpenDirector: () => void;
     onDragStart: () => void;
     onDragMove: (dx: number, dy: number, positions: Record<string, { x: number; y: number }>) => void;
@@ -3139,7 +3234,7 @@ function NodeCard(props: NodeCardProps) {
             ) : null}
             </View>
         </View>
-            {/* 连接手柄放在外壳层，左右各留 28px 触摸带，贴在卡片外侧也点得到 */}
+            {/* 连接手柄：从右边这颗直接拖到目标节点松手即可连线（与网页端一致） */}
             <Pressable
                 style={[styles.connDot, styles.connDotLeft, props.linkSource && props.linkSource !== node.id ? { borderColor: c.accent } : null]}
                 hitSlop={12}
@@ -3147,13 +3242,18 @@ function NodeCard(props: NodeCardProps) {
             >
                 <Text style={[styles.connPlus, { color: props.linkSource ? c.accent : c.textFaint }]}>＋</Text>
             </Pressable>
-            <Pressable
+            <View
                 style={[styles.connDot, styles.connDotRight, props.linkSource === node.id ? { borderColor: c.accent, backgroundColor: c.accentSoft } : null]}
-                hitSlop={12}
-                onPress={() => props.onLinkStart(node.id)}
+                onStartShouldSetResponder={() => true}
+                onMoveShouldSetResponder={() => true}
+                onResponderTerminationRequest={() => false}
+                onResponderGrant={(e) => props.onLinkDragStart(e.nativeEvent.pageX, e.nativeEvent.pageY)}
+                onResponderMove={(e) => props.onLinkDragMove(e.nativeEvent.pageX, e.nativeEvent.pageY)}
+                onResponderRelease={(e) => props.onLinkDragEnd(e.nativeEvent.pageX, e.nativeEvent.pageY)}
+                onResponderTerminate={(e) => props.onLinkDragEnd(e.nativeEvent.pageX, e.nativeEvent.pageY)}
             >
                 <Text style={[styles.connPlus, { color: props.linkSource === node.id ? c.accent : c.textFaint }]}>＋</Text>
-            </Pressable>
+            </View>
         </View>
     );
 }
