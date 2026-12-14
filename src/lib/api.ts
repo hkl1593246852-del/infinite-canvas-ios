@@ -14,13 +14,15 @@ type RequestOptions = {
     body?: unknown;
     token?: string | null;
     timeoutMs?: number;
+    /** 网络类错误的重试次数（服务端明确返回错误时不重试） */
+    retries?: number;
 };
 
 function normalizeBase(base: string) {
     return base.trim().replace(/\/+$/, "");
 }
 
-export async function apiRequest<T>(baseUrl: string, path: string, options: RequestOptions = {}): Promise<T> {
+async function apiRequestOnce<T>(baseUrl: string, path: string, options: RequestOptions = {}): Promise<T> {
     const { method = "GET", body, token, timeoutMs = 20000 } = options;
     if (!baseUrl.trim()) {
         throw new ApiError("还没填画布服务器地址，去「设置 → 画布服务器」填一个手机能访问的地址", 0);
@@ -72,6 +74,26 @@ export async function apiRequest<T>(baseUrl: string, path: string, options: Requ
     }
 }
 
+/**
+ * 统一入口：网络抖动时自动重试（WARP / 隧道刚连上时首批请求常被重置）。
+ * 服务端有明确响应的错误（status > 0）不重试，避免重复提交。
+ */
+export async function apiRequest<T>(baseUrl: string, path: string, options: RequestOptions = {}): Promise<T> {
+    const attempts = Math.max(1, (options.retries ?? 0) + 1);
+    let lastError: unknown;
+    for (let i = 0; i < attempts; i++) {
+        try {
+            return await apiRequestOnce<T>(baseUrl, path, options);
+        } catch (error) {
+            lastError = error;
+            if (error instanceof ApiError && error.status > 0) throw error;
+            if (i < attempts - 1) {
+                await new Promise((resolve) => setTimeout(resolve, 700));
+            }
+        }
+    }
+    throw lastError instanceof Error ? lastError : new Error("连接失败");
+}
 export function login(baseUrl: string, username: string, password: string) {
     return apiRequest<AuthSession>(baseUrl, "/api/auth/login", {
         method: "POST",
@@ -145,6 +167,7 @@ export function saveCanvasProject<T extends { id: string }>(baseUrl: string, tok
         body: { data: project },
         token,
         timeoutMs: 15000,
+        retries: 2,
     });
 }
 
