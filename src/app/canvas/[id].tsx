@@ -66,6 +66,7 @@ import {
     X,
 } from "lucide-react-native";
 import * as DocumentPicker from "expo-document-picker";
+import * as ImageManipulator from "expo-image-manipulator";
 import { VideoView, useVideoPlayer } from "expo-video";
 import Svg, { Circle, Defs, Line, Path, Pattern, Rect } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -140,6 +141,25 @@ const KIND_OF_NODE: Record<string, GenKind> = {
     [CanvasNodeType.Config]: "image",
 };
 
+/**
+ * 内联 base64 太大时先压成 JPEG（宽 1280、质量 0.8）。
+ * 服务端没开对象存储时这是唯一能把项目从十几 MB 降到几百 KB 的办法。
+ */
+async function shrinkInlineImage(uri: string): Promise<string> {
+    if (!uri.startsWith("data:image/") || uri.length <= 400_000) return uri;
+    try {
+        const out = await ImageManipulator.manipulateAsync(uri, [{ resize: { width: 1280 } }], {
+            compress: 0.8,
+            format: ImageManipulator.SaveFormat.JPEG,
+            base64: true,
+        });
+        if (!out.base64) return uri;
+        const next = `data:image/jpeg;base64,${out.base64}`;
+        return next.length < uri.length ? next : uri;
+    } catch {
+        return uri;
+    }
+}
 function imageUriOf(node: CanvasNodeData, baseUrl: string): string | null {
     const meta = node.metadata ?? {};
     const content = typeof meta.content === "string" ? meta.content : "";
@@ -563,14 +583,22 @@ export default function CanvasScreen() {
                 snapshot.nodes.map(async (node) => {
                     const meta = { ...(node.metadata ?? {}) } as Record<string, unknown>;
                     let changed = false;
-                    const tryUpload = async (value: unknown): Promise<string | null> => {
-                        if (typeof value !== "string" || !value.startsWith("data:")) return null;
-                        return uploadFileToServer(serverUrl, token, value, `node-${node.id}`);
+                    // 优先进服务器存储；服务端没开对象存储时退而以压缩后的 JPEG 内联保存
+                    const handleMedia = async (value: unknown): Promise<{ value: unknown; changed: boolean }> => {
+                        if (typeof value !== "string" || !value.startsWith("data:")) return { value, changed: false };
+                        const key = await uploadFileToServer(serverUrl, token, value, `node-${node.id}`);
+                        if (key) return { value: key, changed: true };
+                        const shrunk = await shrinkInlineImage(value);
+                        return { value: shrunk, changed: shrunk !== value };
                     };
-                    const contentKey = await tryUpload(meta.content);
-                    if (contentKey) {
-                        meta.content = "";
-                        meta.storageKey = contentKey;
+                    const contentResult = await handleMedia(meta.content);
+                    if (contentResult.changed) {
+                        if (typeof contentResult.value === "string" && contentResult.value.startsWith("server:")) {
+                            meta.content = "";
+                            meta.storageKey = contentResult.value;
+                        } else {
+                            meta.content = contentResult.value;
+                        }
                         changed = true;
                     }
                     for (const field of ["references", "referenceImages"] as const) {
@@ -578,9 +606,9 @@ export default function CanvasScreen() {
                         if (!Array.isArray(list)) continue;
                         const next: unknown[] = [];
                         for (const item of list) {
-                            const key = await tryUpload(item);
-                            next.push(key ?? item);
-                            if (key) changed = true;
+                            const result = await handleMedia(item);
+                            next.push(result.value);
+                            if (result.changed) changed = true;
                         }
                         meta[field] = next;
                     }
