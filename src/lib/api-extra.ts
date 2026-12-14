@@ -1,3 +1,5 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+
 import { ApiError, apiRequest } from "./api";
 
 const norm = (base: string) => base.trim().replace(/\/+$/, "");
@@ -174,7 +176,6 @@ async function readCatalogCache(hash: string): Promise<Catalog | null> {
     const hit = catalogMemory.get(hash);
     if (hit && Date.now() - hit.at < CATALOG_TTL_MS) return hit.catalog;
     try {
-        const AsyncStorage = (await import("@react-native-async-storage/async-storage")).default;
         const raw = await AsyncStorage.getItem(`infinite-canvas:catalog:${hash}`);
         if (!raw) return null;
         const parsed = JSON.parse(raw) as { at: number; catalog: Catalog };
@@ -189,7 +190,6 @@ async function readCatalogCache(hash: string): Promise<Catalog | null> {
 async function writeCatalogCache(hash: string, catalog: Catalog) {
     catalogMemory.set(hash, { at: Date.now(), catalog });
     try {
-        const AsyncStorage = (await import("@react-native-async-storage/async-storage")).default;
         await AsyncStorage.setItem(`infinite-canvas:catalog:${hash}`, JSON.stringify({ at: Date.now(), catalog }));
     } catch {
         /* 缓存写失败不影响主流程 */
