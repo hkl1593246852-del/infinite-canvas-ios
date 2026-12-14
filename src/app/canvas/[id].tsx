@@ -1,5 +1,6 @@
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+/* eslint-disable react-hooks/immutability -- Reanimated 共享值（SharedValue）本来就是命令式写入的对象 */
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import {
     type GestureResponderEvent,
@@ -19,6 +20,7 @@ import {
     View,
 } from "react-native";
 import Slider from "@react-native-community/slider";
+import Animated, { useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import {
     Aperture,
     Bot,
@@ -290,6 +292,18 @@ export default function CanvasScreen() {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [vp, setVp] = useState<Viewport>({ tx: 16, ty: 16, k: 0.6 });
+    /** 手势期间的“临时变换”：直接作用在画布内容层上（UI 线程），松手才写回 vp 状态 */
+    const gestureX = useSharedValue(0);
+    const gestureY = useSharedValue(0);
+    const gestureScale = useSharedValue(1);
+    const stageContentStyle = useAnimatedStyle(() => ({
+        transformOrigin: "top left",
+        transform: [
+            { translateX: gestureX.value },
+            { translateY: gestureY.value },
+            { scale: gestureScale.value },
+        ],
+    }));
     const [selectedIds, setSelectedIds] = useState<string[]>([]);
     const [boxArmed, setBoxArmed] = useState(false);
     const [moveMode, setMoveMode] = useState(false);
@@ -380,7 +394,19 @@ export default function CanvasScreen() {
         vpRef.current = vp;
     }, [vp]);
     const selectedIdsAtBoxStart = useRef<string[]>([]);
-    const stage = useRef({ startTx: 0, startTy: 0, pinch: 0, box: null as null | { x: number; y: number }, selAtBoxStart: [] as string[] });
+    const stage = useRef({
+        startTx: 0,
+        startTy: 0,
+        pinch: 0,
+        box: null as null | { x: number; y: number },
+        selAtBoxStart: [] as string[],
+        pinched: false,
+        pinchStartDist: 0,
+        pinchBaseK: 0,
+        pinchBaseTx: 0,
+        pinchBaseTy: 0,
+        pinchK: 0,
+    });
     const lastPan = useRef({ dx: 0, dy: 0 });
     // 抓手模式要放行浮动按钮：尺寸用 ref 读，避免手势闭包拿到旧值
     const stageSizeRef = useRef({ w: 0, h: 0 });
@@ -706,27 +732,28 @@ export default function CanvasScreen() {
                 onMoveShouldSetPanResponderCapture: () => moveMode,
                 onStartShouldSetPanResponder: () => true,
                 onMoveShouldSetPanResponder: () => true,
-                onPanResponderGrant: (evt, g) => {
+                onPanResponderGrant: (evt) => {
                     lastPan.current = { dx: 0, dy: 0 };
                     stage.current.startTx = vpRef.current.tx;
                     stage.current.startTy = vpRef.current.ty;
                     stage.current.pinch = 0;
+                    stage.current.pinched = false;
+                    stage.current.pinchStartDist = 0;
+                    stage.current.pinchK = 0;
                     stage.current.box = { x: evt.nativeEvent.locationX, y: evt.nativeEvent.locationY };
                     setPanelNodeId(null);
                     stage.current.selAtBoxStart = selectedIdsAtBoxStart.current;
-                    boxingRef.current = moveMode ? false : true;
-                    setBox(null);
                     boxingRef.current = !moveMode;
+                    setBox(null);
+                    // 清掉上一次可能残留的手势位移
+                    gestureX.value = 0;
+                    gestureY.value = 0;
+                    gestureScale.value = 1;
                 },
                 onPanResponderTerminationRequest: () => false,
                 onPanResponderMove: (evt, g) => {
                     const touches = evt.nativeEvent.touches;
-                    // 双指缩放后抬起一根手指：重新校准平移基准，避免画布跳回原位
-                    if (touches.length < 2 && stage.current.pinch !== 0) {
-                        stage.current.pinch = 0;
-                        stage.current.startTx = vpRef.current.tx - g.dx;
-                        stage.current.startTy = vpRef.current.ty - g.dy;
-                    }
+                    // 双指缩放：把整层内容在 UI 线程里缩放，等价于 setVp(k*ratio)，但不会触发 React 重渲染
                     if (touches.length >= 2) {
                         if (longPressTimer.current) clearTimeout(longPressTimer.current);
                         boxingRef.current = false;
@@ -734,13 +761,26 @@ export default function CanvasScreen() {
                         const dx = touches[0].pageX - touches[1].pageX;
                         const dy = touches[0].pageY - touches[1].pageY;
                         const dist = Math.sqrt(dx * dx + dy * dy);
-                        if (stage.current.pinch > 0) {
-                            const ratio = dist / stage.current.pinch;
-                            setVp((prev) => ({ ...prev, k: clamp(prev.k * ratio, MIN_ZOOM, MAX_ZOOM) }));
+                        if (!stage.current.pinched) {
+                            stage.current.pinched = true;
+                            stage.current.pinchBaseK = vpRef.current.k;
+                            stage.current.pinchBaseTx = vpRef.current.tx;
+                            stage.current.pinchBaseTy = vpRef.current.ty;
+                            stage.current.pinchStartDist = dist || 1;
                         }
-                        stage.current.pinch = dist;
+                        if (stage.current.pinchStartDist > 0) {
+                            const ratio = dist / stage.current.pinchStartDist;
+                            const nextK = clamp(stage.current.pinchBaseK * ratio, MIN_ZOOM, MAX_ZOOM);
+                            const s = nextK / stage.current.pinchBaseK;
+                            stage.current.pinchK = nextK;
+                            gestureScale.value = s;
+                            gestureX.value = stage.current.pinchBaseTx * (1 - s);
+                            gestureY.value = stage.current.pinchBaseTy * (1 - s);
+                        }
                         return;
                     }
+                    // 双指抬起一根手指后，剩下的手指不再继续平移，避免画布跳动
+                    if (stage.current.pinched) return;
                     if (moveMode) boxingRef.current = false;
                     if (boxingRef.current && stage.current.box) {
                         setBox({
@@ -751,19 +791,23 @@ export default function CanvasScreen() {
                         });
                         return;
                     }
-                    const ddx = g.dx - lastPan.current.dx;
-                    const ddy = g.dy - lastPan.current.dy;
-                    lastPan.current = { dx: g.dx, dy: g.dy };
-                    setVp((prev) => ({ ...prev, tx: prev.tx + ddx, ty: prev.ty + ddy }));
+                    // 抓手模式：只更新共享值，松手才写回 vp
+                    gestureX.value = g.dx;
+                    gestureY.value = g.dy;
                 },
                 onPanResponderRelease: (_, g) => {
                     const moved = Math.abs(g.dx) + Math.abs(g.dy);
-                    if (boxingRef.current && stage.current.box && moved > 10) {
+                    const pinched = stage.current.pinched;
+                    const pinchK = stage.current.pinchK;
+                    if (pinched) {
+                        if (pinchK > 0) setVp((prev) => ({ ...prev, k: pinchK }));
+                    } else if (boxingRef.current && stage.current.box && moved > 10) {
+                        const boxStart = stage.current.box;
                         const v = vpRef.current;
-                        const x1 = (Math.min(stage.current.box.x, stage.current.box.x + g.dx) - v.tx) / v.k;
-                        const y1 = (Math.min(stage.current.box.y, stage.current.box.y + g.dy) - v.ty) / v.k;
-                        const x2 = (Math.max(stage.current.box.x, stage.current.box.x + g.dx) - v.tx) / v.k;
-                        const y2 = (Math.max(stage.current.box.y, stage.current.box.y + g.dy) - v.ty) / v.k;
+                        const x1 = (Math.min(boxStart.x, boxStart.x + g.dx) - v.tx) / v.k;
+                        const y1 = (Math.min(boxStart.y, boxStart.y + g.dy) - v.ty) / v.k;
+                        const x2 = (Math.max(boxStart.x, boxStart.x + g.dx) - v.tx) / v.k;
+                        const y2 = (Math.max(boxStart.y, boxStart.y + g.dy) - v.ty) / v.k;
                         const hit = nodesRef.current
                             .filter(
                                 (n) =>
@@ -781,11 +825,19 @@ export default function CanvasScreen() {
                         // 点空白：取消选中 + 关面板（不管当前是不是框选模式）
                         setSelectedIds([]);
                         setPanelNodeId(null);
+                    } else {
+                        // 平移手势结束：把位移提交到 vp，随后把共享值复位
+                        setVp((prev) => ({ ...prev, tx: prev.tx + g.dx, ty: prev.ty + g.dy }));
                     }
+                    gestureX.value = 0;
+                    gestureY.value = 0;
+                    gestureScale.value = 1;
                     boxingRef.current = false;
                     setBoxArmed(false);
                     setBox(null);
                     stage.current.pinch = 0;
+                    stage.current.pinched = false;
+                    stage.current.pinchStartDist = 0;
                     stage.current.box = null;
                 },
                 onPanResponderTerminate: () => {
@@ -796,9 +848,14 @@ export default function CanvasScreen() {
                     boxingRef.current = false;
                     setBox(null);
                     stage.current.pinch = 0;
+                    stage.current.pinched = false;
+                    stage.current.pinchStartDist = 0;
+                    gestureX.value = 0;
+                    gestureY.value = 0;
+                    gestureScale.value = 1;
                 },
             }),
-        [h, moveMode],
+        [gestureScale, gestureX, gestureY, h, moveMode],
     );
 
     /* ---------- 节点操作 ---------- */
@@ -2161,9 +2218,12 @@ export default function CanvasScreen() {
                                 <Rect width={4} height={4} fill="transparent" />
                             </Pattern>
                         )}
-                    </Defs>
-                    <Rect width="100%" height="100%" fill="url(#bg)" />
+                    </Defs>                    <Rect width="100%" height="100%" fill="url(#bg)" />
+                </Svg>
 
+                {/* 画布内容：平移/缩放在手势期间直接作用在这一层（UI 线程），松手才写回 vp */}
+                <Animated.View style={[StyleSheet.absoluteFill, stageContentStyle]} pointerEvents="box-none">
+                    <Svg style={StyleSheet.absoluteFill} pointerEvents="none">
                     {!hideConnections
                         ? connections.map((cc) => {
                               // 官方锚点：源节点右边缘中点 → 目标节点左边缘中点，多条入边自然汇聚到同一点
@@ -2398,6 +2458,7 @@ export default function CanvasScreen() {
                         />
                     );
                 })()}
+                </Animated.View>
 
                 <View style={[styles.zoomWrap, sideOpen ? { left: sideWidth + 12 } : null]}>
                     <Pressable
@@ -3217,6 +3278,19 @@ function NodeCard(props: NodeCardProps) {
     const start = useRef({ x: 0, y: 0, w: 0, h: 0 });
     const dragPositions = useRef<Record<string, { x: number; y: number }>>({});
     const touchOrigin = useRef({ x: 0, y: 0 });
+    /** 单节点拖动：共享值在 UI 线程平移卡片，松手才提交坐标 */
+    const dragOffsetX = useSharedValue(0);
+    const dragOffsetY = useSharedValue(0);
+    const dragCurrent = useRef({ dx: 0, dy: 0 });
+    const localDrag = useRef(true);
+    const dragStyle = useAnimatedStyle(() => ({
+        transform: [{ translateX: dragOffsetX.value }, { translateY: dragOffsetY.value }],
+    }));
+    useLayoutEffect(() => {
+        // 父组件把新坐标渲染下来之后再复位共享值，避免“双重位移”的一帧
+        dragOffsetX.value = 0;
+        dragOffsetY.value = 0;
+    }, [props.screen.left, props.screen.top, dragOffsetX, dragOffsetY]);
 
     const onTouchStart = useCallback((e: GestureResponderEvent) => {
         touchOrigin.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
@@ -3239,14 +3313,32 @@ function NodeCard(props: NodeCardProps) {
             if (p) picked[nid] = { x: p.x, y: p.y };
         });
         dragPositions.current = picked;
+        localDrag.current = ids.size <= 1;
     }, []);
     const dragMove = useCallback((e: GestureResponderEvent) => {
         const dx = e.nativeEvent.pageX - touchOrigin.current.x;
         const dy = e.nativeEvent.pageY - touchOrigin.current.y;
+        if (localDrag.current) {
+            // 单节点：只在 UI 线程平移卡片，不触发整个画布重渲染
+            dragCurrent.current = { dx, dy };
+            dragOffsetX.value = dx;
+            dragOffsetY.value = dy;
+            return;
+        }
         const scaleNow = live.current.scale;
         live.current.onDragMove(dx / scaleNow, dy / scaleNow, dragPositions.current);
+    }, [dragOffsetX, dragOffsetY]);
+    const dragEnd = useCallback(() => {
+        if (localDrag.current) {
+            const { dx, dy } = dragCurrent.current;
+            if (dx !== 0 || dy !== 0) {
+                const scaleNow = live.current.scale;
+                live.current.onDragMove(dx / scaleNow, dy / scaleNow, dragPositions.current);
+            }
+            dragCurrent.current = { dx: 0, dy: 0 };
+        }
+        live.current.onDragEnd();
     }, []);
-    const dragEnd = useCallback(() => live.current.onDragEnd(), []);
     const lastTap = useRef(0);
     const linking = useRef(false);
     /** 单击选中，300ms 内再点一次进全屏查看器 */
@@ -3300,10 +3392,11 @@ function NodeCard(props: NodeCardProps) {
 
     return (
         /* 外壳比卡片左右各宽 28px，把两颗连接手柄包进触摸范围内（贴父容器外侧会被裁掉点不到） */
-        <View
+        <Animated.View
             style={[
                 styles.cardShell,
                 { left: screen.left - 28, top: screen.top, width: screen.width + 56, height: screen.height },
+                dragStyle,
             ]}
             {...drag}
             onStartShouldSetResponderCapture={(e) => {
@@ -3427,7 +3520,7 @@ function NodeCard(props: NodeCardProps) {
             >
                 <Text style={[styles.connPlus, { color: props.linkSource === node.id ? c.accent : c.textFaint }]}>＋</Text>
             </View>
-        </View>
+        </Animated.View>
     );
 }
 
