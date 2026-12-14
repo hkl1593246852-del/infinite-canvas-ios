@@ -1,11 +1,10 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import {
     type GestureResponderEvent,
     ActivityIndicator,
     Alert,
-    Image,
     Modal,
     PanResponder,
     Pressable,
@@ -67,6 +66,7 @@ import {
 } from "lucide-react-native";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImageManipulator from "expo-image-manipulator";
+import { Image as ExpoImage } from "expo-image";
 import { VideoView, useVideoPlayer } from "expo-video";
 import Svg, { Circle, Defs, Line, Path, Pattern, Rect } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -639,6 +639,8 @@ export default function CanvasScreen() {
     const nodes = project?.nodes ?? [];
     const connections = project?.connections ?? [];
     const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+    /** 拖动时给所有节点用的一份位置表；节点数组不变就不重新算 */
+    const allPositionsForDrag = useMemo(() => Object.fromEntries(nodes.map((n) => [n.id, n.position])), [nodes]);
     const nodesRef = useRef(nodes);
     useEffect(() => {
         nodesRef.current = nodes;
@@ -2239,7 +2241,7 @@ export default function CanvasScreen() {
                             multi={selectedSet.size > 1}
                             scale={vp.k}
                             selection={selectedSet}
-                            allPositions={Object.fromEntries(nodes.map((n) => [n.id, n.position]))}
+                            allPositions={allPositionsForDrag}
                             onSelect={() => {
                                 setSelectedIds([node.id]);
                                 setPanelNodeId(
@@ -2574,10 +2576,7 @@ export default function CanvasScreen() {
                                               }}
                                               style={[styles.promptRefWrap, cited ? { borderColor: c.accent } : null]}
                                           >
-                                              <Image
-                                                  source={{ uri: /^(https?:|data:)/i.test(uri) ? uri : storageUrl(serverUrl, uri) }}
-                                                  style={styles.promptRefTile}
-                                              />
+                                              <ExpoImage source={{ uri: /^(https?:|data:)/i.test(uri) ? uri : storageUrl(serverUrl, uri) }} style={styles.promptRefTile} contentFit="cover" cachePolicy="memory-disk" />
                                               <View style={[styles.promptRefBadge, { backgroundColor: cited ? c.accent : "rgba(0,0,0,0.55)" }]}>
                                                   <Text style={styles.promptRefBadgeText}>@{label}</Text>
                                               </View>
@@ -2677,10 +2676,7 @@ export default function CanvasScreen() {
                                                           setMentionOpen(false);
                                                       }}
                                                   >
-                                                      <Image
-                                                          source={{ uri: /^(https?:|data:)/i.test(uri) ? uri : storageUrl(serverUrl, uri) }}
-                                                          style={styles.mentionThumb}
-                                                      />
+                                                      <ExpoImage source={{ uri: /^(https?:|data:)/i.test(uri) ? uri : storageUrl(serverUrl, uri) }} style={styles.mentionThumb} contentFit="cover" cachePolicy="memory-disk" />
                                                       <Text style={styles.boardRowText}>图片 {ri + 1}</Text>
                                                   </Pressable>
                                               ))}
@@ -3117,7 +3113,7 @@ export default function CanvasScreen() {
 
             <Modal visible={!!previewUri} transparent animationType="fade" onRequestClose={() => setPreviewUri(null)}>
                 <Pressable style={styles.previewBackdrop} onPress={() => setPreviewUri(null)}>
-                    {previewUri ? <Image source={{ uri: previewUri }} style={styles.previewImage} resizeMode="contain" /> : null}
+                    {previewUri ? <ExpoImage source={{ uri: previewUri }} style={styles.previewImage} contentFit="contain" cachePolicy="memory-disk" /> : null}
                 </Pressable>
             </Modal>
 
@@ -3372,7 +3368,7 @@ function NodeCard(props: NodeCardProps) {
                         </Pressable>
                     </View>
                 ) : props.uri ? (
-                    <Image source={{ uri: props.uri }} style={styles.cardImage} resizeMode="cover" />
+                    <ExpoImage source={{ uri: props.uri }} style={styles.cardImage} contentFit="cover" cachePolicy="memory-disk" />
                 ) : (
                     <View style={styles.cardEmpty}>
                         <Text style={[styles.cardEmptyText, { color: c.textDim }]}>{NODE_LABEL[node.type]?.[0] ?? "N"}</Text>
@@ -3434,6 +3430,23 @@ function NodeCard(props: NodeCardProps) {
         </View>
     );
 }
+
+
+/** 只有节点本身、选中态、缩放、屏幕位置或连线源变化时才重渲染，拖动时其它节点保持不动 */
+const NodeCardMemo = memo(NodeCard, (a, b) =>
+    a.node === b.node &&
+    a.uri === b.uri &&
+    a.selected === b.selected &&
+    a.multi === b.multi &&
+    a.scale === b.scale &&
+    a.selection === b.selection &&
+    a.allPositions === b.allPositions &&
+    a.linkSource === b.linkSource &&
+    a.screen.left === b.screen.left &&
+    a.screen.top === b.screen.top &&
+    a.screen.width === b.screen.width &&
+    a.screen.height === b.screen.height,
+);
 
 const useStyles = makeStyles((c) => ({
     root: { flex: 1, backgroundColor: c.canvasBg },

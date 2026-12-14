@@ -2,13 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocalSearchParams } from "expo-router";
 import * as Clipboard from "expo-clipboard";
 import * as MediaLibrary from "expo-media-library";
+import { Image as ExpoImage } from "expo-image";
+import { FlashList } from "@shopify/flash-list";
 import {
     Alert,
-    FlatList,
-    Image,
+    RefreshControl,
     Modal,
     Pressable,
-    RefreshControl,
     ScrollView,
     StyleSheet,
     Text,
@@ -335,7 +335,7 @@ export default function LibraryScreen() {
                 </Pressable>
             ) : null}
 
-            <FlatList
+            <FlashList
                 data={data as (PromptItem | AssetLibraryItem | MyAsset)[]}
                 keyExtractor={(item, index) => `${(item as { id?: string }).id ?? index}`}
                 contentContainerStyle={{ padding: 14, paddingBottom: 40, gap: 10 }}
@@ -378,7 +378,7 @@ export default function LibraryScreen() {
                                 else if (cover) void saveToAlbum(cover);
                             }}
                         >
-                            {isImage ? <Image source={{ uri: cover }} style={styles.cover} resizeMode="cover" /> : null}
+                            {isImage ? <ExpoImage source={{ uri: cover }} style={styles.cover} contentFit="cover" cachePolicy="memory-disk" /> : null}
                             <View style={{ flex: 1, gap: 4 }}>
                                 <Text style={styles.cardTitle} numberOfLines={2}>
                                     {anyItem.title || (anyItem as { name?: string }).name || "未命名"}
@@ -438,7 +438,7 @@ export default function LibraryScreen() {
                         </Pressable>
                     </View>
                     <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
-                        {detail?.coverUrl ? <Image source={{ uri: detail.coverUrl }} style={styles.bigCover} resizeMode="cover" /> : null}
+                        {detail?.coverUrl ? <ExpoImage source={{ uri: detail.coverUrl }} style={styles.bigCover} contentFit="cover" cachePolicy="memory-disk" /> : null}
                         {detail && "prompt" in detail ? (
                             <Text style={styles.detailText}>{detail.prompt}</Text>
                         ) : detail ? (

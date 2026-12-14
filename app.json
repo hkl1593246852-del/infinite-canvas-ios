@@ -54,7 +54,8 @@
       "expo-status-bar",
       "expo-sharing",
       "expo-video",
-      "expo-asset"
+      "expo-asset",
+      "expo-image"
     ]
   }
 }
