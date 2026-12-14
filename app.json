@@ -15,8 +15,7 @@
       "infoPlist": {
         "CFBundleDisplayName": "无限画布",
         "NSAppTransportSecurity": {
-          "NSAllowsArbitraryLoads": true,
-          "NSAllowsLocalNetworking": true
+          "NSAllowsArbitraryLoads": true
         },
         "NSCameraUsageDescription": "拍摄参考图并上传到你的画布服务器",
         "NSPhotoLibraryUsageDescription": "从相册选择参考图",
