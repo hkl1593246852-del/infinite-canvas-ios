@@ -341,6 +341,8 @@ export default function CanvasScreen() {
     const [boardCount, setBoardCount] = useState(1);
     /** 参考内容选择器：为哪个节点挑参考图 */
     const [refPickFor, setRefPickFor] = useState<string | null>(null);
+    /** 输入 @ 时弹出的参考引用列表 */
+    const [mentionOpen, setMentionOpen] = useState(false);
     /** 双击节点后的全屏查看器 */
     const [viewerId, setViewerId] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
@@ -2601,6 +2603,34 @@ export default function CanvasScreen() {
                                   </Pressable>
                               </View>
 
+                              {/* 输入 @ 时的参考引用列表：点一条就把 @ 换成 @图片N */}
+                              {mentionOpen ? (
+                                  <>
+                                      <Pressable style={styles.boardScrim} onPress={() => setMentionOpen(false)} />
+                                      <View style={[styles.boardPop, { maxHeight: 260, bottom: 132 }]}>
+                                          <Text style={styles.boardPopTitle}>引用参考</Text>
+                                          <ScrollView keyboardShouldPersistTaps="handled">
+                                              {refs.map((uri, ri) => (
+                                                  <Pressable
+                                                      key={`m-${n.id}-${ri}`}
+                                                      style={styles.boardRow}
+                                                      onPress={() => {
+                                                          setPromptText((prev) => prev.replace(/@$/, `@图片${ri + 1} `));
+                                                          setMentionOpen(false);
+                                                      }}
+                                                  >
+                                                      <Image
+                                                          source={{ uri: /^(https?:|data:)/i.test(uri) ? uri : storageUrl(serverUrl, uri) }}
+                                                          style={styles.mentionThumb}
+                                                      />
+                                                      <Text style={styles.boardRowText}>图片 {ri + 1}</Text>
+                                                  </Pressable>
+                                              ))}
+                                          </ScrollView>
+                                      </View>
+                                  </>
+                              ) : null}
+
                               {/* 就地浮层：模型 / 图像设置，向上展开，点卡片外收起 */}
                               {boardPop ? (
                                   <>
@@ -3769,6 +3799,7 @@ const useStyles = makeStyles((c) => ({
     promptRefLabel: { color: c.textDim, fontSize: 11, fontWeight: "500", marginBottom: 6 },
     promptRefRow: { flexDirection: "row", gap: gap.sm, alignItems: "center", minHeight: 48, paddingBottom: 4, paddingRight: gap.sm },
     promptRefTile: { width: 48, height: 48, borderRadius: radius.sm, backgroundColor: c.surfaceAlt },
+    mentionThumb: { width: 36, height: 36, borderRadius: 6, marginRight: 8, backgroundColor: c.surfaceAlt },
     promptRefWrap: { borderWidth: 2, borderColor: "transparent", borderRadius: radius.md },
     promptRefBadge: { position: "absolute", left: 3, bottom: 3, paddingHorizontal: 5, paddingVertical: 1, borderRadius: 4 },
     promptRefBadgeText: { color: "#fff", fontSize: 9, fontWeight: "700" },
