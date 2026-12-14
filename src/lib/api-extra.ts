@@ -162,6 +162,40 @@ async function fetchModelIds(baseUrl: string, apiKey: string): Promise<string[]>
  * 模型目录。中转站常按分组隔离：图片 key 只看到图片模型、文本 key 只看到对话模型，
  * 甚至每种能力走不同的地址。传多个 { base, key } 端点时逐个探测再合并。
  */
+/** 模型目录缓存：中转站每次都要打 3 个 /v1/models，往返很慢，这里内存 + 磁盘各存一份 */
+const CATALOG_TTL_MS = 10 * 60 * 1000;
+const catalogMemory = new Map<string, { at: number; catalog: Catalog }>();
+
+function endpointsHash(rows: CatalogEndpoint[]) {
+    return rows.map((r) => `${r.base}|${r.key.slice(-6)}`).join(",");
+}
+
+async function readCatalogCache(hash: string): Promise<Catalog | null> {
+    const hit = catalogMemory.get(hash);
+    if (hit && Date.now() - hit.at < CATALOG_TTL_MS) return hit.catalog;
+    try {
+        const AsyncStorage = (await import("@react-native-async-storage/async-storage")).default;
+        const raw = await AsyncStorage.getItem(`infinite-canvas:catalog:${hash}`);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw) as { at: number; catalog: Catalog };
+        if (Date.now() - parsed.at > CATALOG_TTL_MS) return null;
+        catalogMemory.set(hash, parsed);
+        return parsed.catalog;
+    } catch {
+        return null;
+    }
+}
+
+async function writeCatalogCache(hash: string, catalog: Catalog) {
+    catalogMemory.set(hash, { at: Date.now(), catalog });
+    try {
+        const AsyncStorage = (await import("@react-native-async-storage/async-storage")).default;
+        await AsyncStorage.setItem(`infinite-canvas:catalog:${hash}`, JSON.stringify({ at: Date.now(), catalog }));
+    } catch {
+        /* 缓存写失败不影响主流程 */
+    }
+}
+
 export async function fetchCatalog(endpoints: CatalogEndpoint[] | string, apiKey?: string | string[]): Promise<Catalog> {
     let rows: CatalogEndpoint[];
     if (Array.isArray(endpoints)) {
@@ -171,6 +205,9 @@ export async function fetchCatalog(endpoints: CatalogEndpoint[] | string, apiKey
         rows = [...new Set(list.map((k) => k.trim()).filter(Boolean))].map((key) => ({ base: endpoints, key }));
         if (!rows.length) rows = [{ base: endpoints, key: "" }];
     }
+    const hash = endpointsHash(rows);
+    const cached = await readCatalogCache(hash);
+    if (cached) return cached;
     const buckets = await Promise.all(rows.map((row) => fetchModelIds(row.base, row.key).catch(() => [] as string[])));
     const ids = [...new Set(buckets.flat())];
     if (!ids.length) {
@@ -178,7 +215,7 @@ export async function fetchCatalog(endpoints: CatalogEndpoint[] | string, apiKey
         if (rows.length) await fetchModelIds(rows[0].base, rows[0].key);
         return { pricing: [] };
     }
-    return {
+    const result: Catalog = {
         pricing: ids
             .map((id) => ({
                 model_name: id,
@@ -192,6 +229,8 @@ export async function fetchCatalog(endpoints: CatalogEndpoint[] | string, apiKey
             }))
             .filter((model) => model.model_name),
     };
+    void writeCatalogCache(hash, result);
+    return result;
 }
 
 export function pickVideoModels(catalog: Catalog | null): string[] {

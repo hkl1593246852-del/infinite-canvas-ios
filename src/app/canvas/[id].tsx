@@ -1123,23 +1123,39 @@ export default function CanvasScreen() {
     /* ---------- 拖拽连线：从节点右边缘手柄按住拖到目标节点松手 ---------- */
     const stageRef = useRef<View>(null);
     const stageOrigin = useRef({ x: 0, y: 0 });
-    const linkDragState = useRef<{ fromId: string } | null>(null);
-    const [linkDrag, setLinkDrag] = useState<{ fromId: string; x: number; y: number } | null>(null);
+    const linkDragState = useRef<{ fromId: string; pageX: number; pageY: number; startX: number; startY: number } | null>(null);
+    const [linkDrag, setLinkDrag] = useState<{ fromId: string; x: number; y: number; x1: number; y1: number } | null>(null);
 
+    /**
+     * 拖拽连线用「增量」：起点取手柄在画布上的屏幕位置，之后每帧只叠加手指相对
+     * 按下点的位移。绝对换算（page 减 measureInWindow 原点）会被顶栏高度、安全区
+     * 和测量时序误差带偏，表现就是线头跑到手指前面。
+     */
     const startLinkDrag = useCallback(
         (nodeId: string, pageX: number, pageY: number) => {
-            linkDragState.current = { fromId: nodeId };
+            const anchor = edgeAnchor(nodeId, "right");
+            if (!anchor) return;
+            const vpNow = vpRef.current;
+            const startX = anchor.x * vpNow.k + vpNow.tx;
+            const startY = anchor.y * vpNow.k + vpNow.ty;
+            linkDragState.current = { fromId: nodeId, pageX, pageY, startX, startY };
             setLinkSource(nodeId);
-            setLinkDrag({ fromId: nodeId, x: pageX - stageOrigin.current.x, y: pageY - stageOrigin.current.y });
+            setLinkDrag({ fromId: nodeId, x: startX, y: startY, x1: startX, y1: startY });
             h.tap();
         },
-        [h],
+        [edgeAnchor, h],
     );
 
     const moveLinkDrag = useCallback((pageX: number, pageY: number) => {
         const st = linkDragState.current;
         if (!st) return;
-        setLinkDrag({ fromId: st.fromId, x: pageX - stageOrigin.current.x, y: pageY - stageOrigin.current.y });
+        setLinkDrag({
+            fromId: st.fromId,
+            x: st.startX + (pageX - st.pageX),
+            y: st.startY + (pageY - st.pageY),
+            x1: st.startX,
+            y1: st.startY,
+        });
     }, []);
 
     const endLinkDrag = useCallback(
@@ -1149,18 +1165,20 @@ export default function CanvasScreen() {
             setLinkDrag(null);
             setLinkSource(null);
             if (!st) return;
-            // page 坐标 → 世界坐标，看松手点落在哪个节点矩形里
-            const wx = (pageX - stageOrigin.current.x - vpRef.current.tx) / vpRef.current.k;
-            const wy = (pageY - stageOrigin.current.y - vpRef.current.ty) / vpRef.current.k;
+            // 松手点与连线用同一套画布局部坐标，命中测试也用它，不再经过 world 换算
+            const x = st.startX + (pageX - st.pageX);
+            const y = st.startY + (pageY - st.pageY);
+            const vpNow = vpRef.current;
+            const pad = 28;
             const fromId = st.fromId;
-            const target = nodesRef.current.find(
-                (n) =>
-                    n.id !== fromId &&
-                    wx >= n.position.x &&
-                    wx <= n.position.x + n.width &&
-                    wy >= n.position.y &&
-                    wy <= n.position.y + n.height,
-            );
+            const target = nodesRef.current.find((n) => {
+                if (n.id === fromId) return false;
+                const left = n.position.x * vpNow.k + vpNow.tx;
+                const top = n.position.y * vpNow.k + vpNow.ty;
+                const right = left + n.width * vpNow.k;
+                const bottom = top + n.height * vpNow.k;
+                return x >= left - pad && x <= right + pad && y >= top - pad && y <= bottom + pad;
+            });
             if (!target) return;
             patch((p) =>
                 p.connections.some((cc) => cc.fromNodeId === fromId && cc.toNodeId === target.id)
@@ -2084,18 +2102,18 @@ export default function CanvasScreen() {
 
                     {linkDrag
                         ? (() => {
-                              const anchor = edgeAnchor(linkDrag.fromId, "right");
-                              if (!anchor) return null;
+                              // 和实际连线同一套贝塞尔规则，拖的时候就能看出连上去是什么形状
+                              const x1 = linkDrag.x1;
+                              const y1 = linkDrag.y1;
+                              const x2 = linkDrag.x;
+                              const y2 = linkDrag.y;
+                              const bend = Math.max(36, Math.abs(x2 - x1) * 0.55);
+                              const d = `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`;
                               return (
-                                  <Line
-                                      x1={anchor.x * vp.k + vp.tx}
-                                      y1={anchor.y * vp.k + vp.ty}
-                                      x2={linkDrag.x}
-                                      y2={linkDrag.y}
-                                      stroke={c.accent}
-                                      strokeWidth={2}
-                                      strokeDasharray="6 4"
-                                  />
+                                  <>
+                                      <Path d={d} stroke={c.accent} strokeWidth={2} fill="none" strokeDasharray="6 4" />
+                                      <Circle cx={x2} cy={y2} r={5} fill={c.accent} />
+                                  </>
                               );
                           })()
                         : null}
