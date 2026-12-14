@@ -1633,6 +1633,23 @@ export default function CanvasScreen() {
         setDirty(true);
     }, []);
     /** 停止某个节点的生成：标记取消 + 状态归位（按钮回调里调，避免在渲染期直接碰 ref） */
+    /** 当前节点自己的参考图，按正文里的 @图片N 过滤；没有 @ 就全带上 */
+    const nodeRefsFor = useCallback(
+        (nodeId: string, text: string) => {
+            const proj = projectRef.current;
+            const node = proj?.nodes.find((n) => n.id === nodeId);
+            const list = ((node?.metadata?.references ?? []) as string[]).filter(Boolean);
+            const cited = [...text.matchAll(/@图片(\\d+)/g)]
+                .map((m) => Number(m[1]) - 1)
+                .filter((i) => i >= 0 && i < list.length);
+            const picked = cited.length ? [...new Set(cited)].map((i) => list[i]) : list;
+            return picked
+                .map((uri) => (/^(https?:|data:)/i.test(uri) ? uri : storageUrl(serverUrl, uri)))
+                .filter((uri): uri is string => Boolean(uri) && /^(https?:|data:)/i.test(uri));
+        },
+        [serverUrl],
+    );
+
     const stopNode = useCallback(
         (nodeId: string) => {
             cancelledTasks.current.add(nodeId);
@@ -1742,7 +1759,7 @@ export default function CanvasScreen() {
                         quality: opts.quality && opts.quality !== "auto" ? opts.quality : undefined,
                         format: opts.format || undefined,
                         n: Math.max(1, Math.min(10, opts.count)),
-                        imageUris: incomingRefs(nodeId),
+                        imageUris: [...nodeRefsFor(nodeId, text), ...incomingRefs(nodeId)],
                     });
                     const uris = items
                         .map((it) => (it.b64_json ? `data:image/png;base64,${it.b64_json}` : it.url))
@@ -1782,7 +1799,7 @@ export default function CanvasScreen() {
                 setBusy(false);
             }
         },
-        [fitBaseUrl, fitKey, h, incomingRefs, patchNodeMeta],
+        [fitBaseUrl, fitKey, h, incomingRefs, nodeRefsFor, patchNodeMeta],
     );
 
     const generate = useCallback(
@@ -2483,13 +2500,30 @@ export default function CanvasScreen() {
                           <View style={styles.promptCard}>
                               <Text style={styles.promptRefLabel}>参考内容</Text>
                               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.promptRefRow}>
-                                  {refs.map((uri, i) => (
-                                      <Image
-                                          key={n.id + "-ref-" + String(i)}
-                                          source={{ uri: /^(https?:|data:)/i.test(uri) ? uri : storageUrl(serverUrl, uri) }}
-                                          style={styles.promptRefTile}
-                                      />
-                                  ))}
+                                  {refs.map((uri, i) => {
+                                      const label = `图片${i + 1}`;
+                                      const cited = promptText.includes(`@${label}`);
+                                      return (
+                                          <Pressable
+                                              key={n.id + "-ref-" + String(i)}
+                                              onPress={() => {
+                                                  // 点缩略图把 @图片N 插进正文，明确指定用哪张参考
+                                                  if (cited) return;
+                                                  setPromptText((prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}@${label} `);
+                                                  h.tap();
+                                              }}
+                                              style={[styles.promptRefWrap, cited ? { borderColor: c.accent } : null]}
+                                          >
+                                              <Image
+                                                  source={{ uri: /^(https?:|data:)/i.test(uri) ? uri : storageUrl(serverUrl, uri) }}
+                                                  style={styles.promptRefTile}
+                                              />
+                                              <View style={[styles.promptRefBadge, { backgroundColor: cited ? c.accent : "rgba(0,0,0,0.55)" }]}>
+                                                  <Text style={styles.promptRefBadgeText}>@{label}</Text>
+                                              </View>
+                                          </Pressable>
+                                      );
+                                  })}
                                   <Pressable style={styles.promptRefAddTile} onPress={() => setRefPickFor(n.id)} hitSlop={6}>
                                       <Plus size={18} color={c.textDim} strokeWidth={1.8} />
                                   </Pressable>
@@ -3735,6 +3769,9 @@ const useStyles = makeStyles((c) => ({
     promptRefLabel: { color: c.textDim, fontSize: 11, fontWeight: "500", marginBottom: 6 },
     promptRefRow: { flexDirection: "row", gap: gap.sm, alignItems: "center", minHeight: 48, paddingBottom: 4, paddingRight: gap.sm },
     promptRefTile: { width: 48, height: 48, borderRadius: radius.sm, backgroundColor: c.surfaceAlt },
+    promptRefWrap: { borderWidth: 2, borderColor: "transparent", borderRadius: radius.md },
+    promptRefBadge: { position: "absolute", left: 3, bottom: 3, paddingHorizontal: 5, paddingVertical: 1, borderRadius: 4 },
+    promptRefBadgeText: { color: "#fff", fontSize: 9, fontWeight: "700" },
     promptRefAddTile: {
         width: 48,
         height: 48,
