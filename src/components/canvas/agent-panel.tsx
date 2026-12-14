@@ -376,7 +376,7 @@ export function CanvasAgentPanel({
                 <View style={styles.edgeLeftGrip} />
             </View>
             {/* 头部：Bot + 标题 + 切换按钮 | 历史/新对话/设置/收起 */}
-            <View style={[styles.head, { paddingTop: insets.top + 12 }]} {...moveDrag.panHandlers}>
+            <View style={[styles.head, { paddingTop: insets.top + 12 }]}>
                 <View style={styles.headLeft}>
                     <Bot size={16} color={c.text} strokeWidth={2} />
                     <Text style={styles.headTitle} numberOfLines={1}>
