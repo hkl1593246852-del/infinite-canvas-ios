@@ -1,5 +1,13 @@
 import { useAppStore } from "./store";
 
+/** 补协议：用户常直接粘域名，缺 https:// 时 fetch 会直接失败 */
+export function normalizeServerUrl(raw: string, fallbackScheme: "http" | "https" = "https"): string {
+    const value = (raw ?? "").trim();
+    if (!value) return "";
+    if (/^https?:\/\//i.test(value)) return value.replace(/\/+$/, "");
+    return `${fallbackScheme}://${value.replace(/\/+$/, "")}`;
+}
+
 /** 局域网探测结果缓存：避免每个请求都 ping 一次 */
 let cachedAt = 0;
 let cachedUrl = "";
@@ -26,9 +34,9 @@ async function canReach(base: string): Promise<boolean> {
  */
 export async function syncServerUrl(force = false): Promise<string> {
     const state = useAppStore.getState();
-    const lan = (state.serverUrlLan ?? "").trim().replace(/\/+$/, "");
-    const wan = (state.serverUrlWan ?? "").trim().replace(/\/+$/, "");
-    const legacy = (state.serverUrl ?? "").trim().replace(/\/+$/, "");
+    const lan = normalizeServerUrl(state.serverUrlLan ?? "", "http");
+    const wan = normalizeServerUrl(state.serverUrlWan ?? "", "https");
+    const legacy = normalizeServerUrl(state.serverUrl ?? "", "http");
 
     let picked: string;
     if (state.serverMode === "lan") {

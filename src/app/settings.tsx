@@ -17,6 +17,7 @@ import {
 
 import { apiRequest, login } from "../lib/api";
 import { fetchCatalog } from "../lib/api-extra";
+import { normalizeServerUrl, syncServerUrl } from "../lib/server-select";
 import { DEFAULT_FIT_BASE_URL, useAppStore } from "../lib/store";
 import { APP_VERSION } from "../lib/version";
 import { radius, makeStyles, useColors, gap, font } from "../lib/theme";
@@ -158,9 +159,13 @@ export default function SettingsScreen() {
     }, [fitBase, fitBaseImg, fitBaseTxt, fitBaseVid, fitKeyImg, fitKeyTxt, fitKeyVid, fitToken]);
     const save = useCallback(() => {
         setBusy("save");
-        setServerUrl(server || serverLan || serverWan);
-        setServerUrls(serverLan, serverWan, serverModeDraft);
+        // 地址统一补协议，再交给 resolve 立即选出当前生效的那个
+        const lan = normalizeServerUrl(serverLan, "http");
+        const wan = normalizeServerUrl(serverWan, "https");
+        setServerUrls(lan, wan, serverModeDraft);
         setServerMode(serverModeDraft);
+        setServerLan(lan);
+        setServerWan(wan);
         setFit(fitBase, fitToken);
         setFitKeys({
             imageBase: fitBaseImg,
@@ -170,11 +175,28 @@ export default function SettingsScreen() {
             video: fitKeyVid,
             text: fitKeyTxt,
         });
-        setTimeout(() => {
+        void syncServerUrl(true).then((picked) => {
+            setServer(picked);
             setBusy(null);
-            Alert.alert("已保存", "地址与令牌已存在本机。");
-        }, 200);
-    }, [fitBase, fitBaseImg, fitBaseTxt, fitBaseVid, fitKeyImg, fitKeyTxt, fitKeyVid, fitToken, server, setFit, setFitKeys, setServerUrl]);
+            Alert.alert("已保存", `当前生效：${picked || "未设置"}`);
+        });
+    }, [
+        fitBase,
+        fitBaseImg,
+        fitBaseTxt,
+        fitBaseVid,
+        fitKeyImg,
+        fitKeyTxt,
+        fitKeyVid,
+        fitToken,
+        serverLan,
+        serverModeDraft,
+        serverWan,
+        setFit,
+        setFitKeys,
+        setServerMode,
+        setServerUrls,
+    ]);
 
     return (
         <KeyboardAvoidingView
