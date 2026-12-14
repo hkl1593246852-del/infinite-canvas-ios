@@ -91,22 +91,35 @@ export default function SettingsScreen() {
         return () => clearTimeout(timer);
     }, [serverUrl, fitBaseUrl, fitKey]);
 
+    /** 按当前输入和模式，测「实际会生效」的地址，两个都测一遍更直观 */
     const probe = useCallback(async () => {
         setBusy("probe");
         setProbeResult(null);
-        try {
-            const data = await apiRequest<{ modelChannel?: { defaultImageModel?: string } }>(
-                server,
-                "/api/settings",
-            );
-            const model = data?.modelChannel?.defaultImageModel || "未配置默认模型";
-            setProbeResult(`连接成功 · 默认生图模型：${model}`);
-        } catch (e) {
-            setProbeResult(e instanceof Error ? e.message : "连接失败");
-        } finally {
+        const lan = normalizeServerUrl(serverLan, "http");
+        const wan = normalizeServerUrl(serverWan, "https");
+        const rows = [
+            { label: "局域网", base: lan },
+            { label: "外网", base: wan },
+        ].filter((row) => row.base);
+        if (!rows.length) {
+            setProbeResult("先填一个地址再测。");
             setBusy(null);
+            return;
         }
-    }, [server]);
+        const lines: string[] = [];
+        for (const row of rows) {
+            const startedAt = Date.now();
+            try {
+                const data = await apiRequest<{ modelChannel?: { defaultImageModel?: string } }>(row.base, "/api/settings");
+                lines.push(`${row.label} ✓ ${Date.now() - startedAt}ms · 默认生图模型：${data?.modelChannel?.defaultImageModel || "未配置"}`);
+            } catch (e) {
+                lines.push(`${row.label} ✗ ${e instanceof Error ? e.message : "连接失败"}`);
+            }
+        }
+        const modeHint = serverModeDraft === "wan" ? "（模式：只用外网）" : serverModeDraft === "lan" ? "（模式：只用局域网）" : "（模式：自动）";
+        setProbeResult(`${lines.join("\n")}\n${modeHint}`);
+        setBusy(null);
+    }, [serverLan, serverModeDraft, serverWan]);
 
     const doLogin = useCallback(async () => {
         if (!username.trim() || !password) {
