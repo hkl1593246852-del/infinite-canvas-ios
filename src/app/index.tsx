@@ -114,7 +114,10 @@ export default function HomeScreen() {
                 setProjects((Array.isArray(list) ? list : []) as Project[]);
                 if (!user) setUser(await fetchCurrentUser(serverUrl, token));
             } catch (e) {
-                setError(e instanceof Error ? e.message : "加载失败");
+                const msg = e instanceof Error ? e.message : "加载失败";
+                // 内网地址在蜂窝网络下必然超时，这里直接点名原因，省得反复重试
+                const isLan = /^https?:\/\/(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(serverUrl);
+                setError(isLan && /超时|打断|连接失败/.test(msg) ? `${msg}　（这是内网地址，手机需连同一个 Wi-Fi）` : msg);
             } finally {
                 isRefresh ? setRefreshing(false) : setLoading(false);
             }

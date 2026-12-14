@@ -144,7 +144,7 @@ export function saveCanvasProject<T extends { id: string }>(baseUrl: string, tok
         method: "POST",
         body: { data: project },
         token,
-        timeoutMs: 45000,
+        timeoutMs: 15000,
     });
 }
 
