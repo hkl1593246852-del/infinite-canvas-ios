@@ -146,8 +146,7 @@ function imageUriOf(node: CanvasNodeData, baseUrl: string): string | null {
     if (/^(https?:|data:image\/)/i.test(content)) return content;
     const dataUrl = typeof meta.dataUrl === "string" ? meta.dataUrl : "";
     if (/^(https?:|data:image\/)/i.test(dataUrl)) return dataUrl;
-    const ref = Array.isArray(meta.references) ? meta.references[0] : undefined;
-    if (typeof ref === "string" && /^(https?:|data:image\/)/i.test(ref)) return ref;
+    // references 是生成时的参考输入，不能当节点内容，否则一加参考图节点就显示成参考图
     if (typeof meta.storageKey === "string" && meta.storageKey) {
         const resolved = storageUrl(baseUrl, meta.storageKey);
         return resolved || null;
@@ -160,8 +159,7 @@ function mediaUriOf(node: CanvasNodeData, baseUrl: string): string | null {
     const meta = node.metadata ?? {};
     const content = typeof meta.content === "string" ? meta.content : "";
     if (/^(https?:|file:|data:(video|audio)\/)/i.test(content)) return content;
-    const ref = Array.isArray(meta.references) ? meta.references[0] : undefined;
-    if (typeof ref === "string" && /^(https?:|file:|data:(video|audio)\/)/i.test(ref)) return ref;
+    // 同上：参考图/参考视频不是节点内容
     if (typeof meta.storageKey === "string" && meta.storageKey) return storageUrl(baseUrl, meta.storageKey) || null;
     return null;
 }
@@ -401,7 +399,17 @@ export default function CanvasScreen() {
                 const found = (list ?? []).find((p) => p.id === id) ?? null;
                 if (!alive) return;
                 if (!found) setError("这台服务器上找不到这张画布");
-                else setProject({ ...found, nodes: found.nodes ?? [], connections: found.connections ?? [] });
+                else {
+                    // 旧数据：生成结果只存在 references 里，补一次 content，避免节点变空白
+                    const nodes = (found.nodes ?? []).map((n) => {
+                        const m = n.metadata ?? {};
+                        if (!m.content && m.status === "success" && Array.isArray(m.references) && m.references.length) {
+                            return { ...n, metadata: { ...m, content: m.references[0] } };
+                        }
+                        return n;
+                    });
+                    setProject({ ...found, nodes, connections: found.connections ?? [] });
+                }
             } catch (e) {
                 if (alive) setError(e instanceof Error ? e.message : "加载失败");
             } finally {
