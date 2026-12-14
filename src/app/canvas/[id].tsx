@@ -3122,6 +3122,7 @@ function NodeCard(props: NodeCardProps) {
     }, []);
     const dragEnd = useCallback(() => live.current.onDragEnd(), []);
     const lastTap = useRef(0);
+    const linking = useRef(false);
     /** 单击选中，300ms 内再点一次进全屏查看器 */
     const handleTap = useCallback(() => {
         const now = Date.now();
@@ -3179,6 +3180,41 @@ function NodeCard(props: NodeCardProps) {
                 { left: screen.left - 28, top: screen.top, width: screen.width + 56, height: screen.height },
             ]}
             {...drag}
+            onStartShouldSetResponderCapture={(e) => {
+                // 右带 28px 在捕获阶段抢下来当拉线起点，否则会被节点卡片的点击吞成「选中」
+                linking.current = e.nativeEvent.locationX >= screen.width + 56 - 28;
+                return linking.current;
+            }}
+            onResponderGrant={(e) => {
+                if (linking.current) {
+                    props.onLinkDragStart(e.nativeEvent.pageX, e.nativeEvent.pageY);
+                    return;
+                }
+                dragGrant();
+            }}
+            onResponderMove={(e) => {
+                if (linking.current) {
+                    props.onLinkDragMove(e.nativeEvent.pageX, e.nativeEvent.pageY);
+                    return;
+                }
+                dragMove(e);
+            }}
+            onResponderRelease={(e) => {
+                if (linking.current) {
+                    linking.current = false;
+                    props.onLinkDragEnd(e.nativeEvent.pageX, e.nativeEvent.pageY);
+                    return;
+                }
+                dragEnd();
+            }}
+            onResponderTerminate={() => {
+                if (linking.current) {
+                    linking.current = false;
+                    props.onLinkDragEnd(0, 0);
+                    return;
+                }
+                dragEnd();
+            }}
         >
             <View
                 style={[
@@ -3252,23 +3288,16 @@ function NodeCard(props: NodeCardProps) {
             ) : null}
             </View>
         </View>
-            {/* 连接手柄：从右边这颗直接拖到目标节点松手即可连线（与网页端一致） */}
-            <Pressable
+            {/* 手柄只做视觉：交互全部由外壳捕获阶段处理，点击不会被节点卡片吞成「选中」 */}
+            <View
+                pointerEvents="none"
                 style={[styles.connDot, styles.connDotLeft, props.linkSource && props.linkSource !== node.id ? { borderColor: c.accent } : null]}
-                hitSlop={12}
-                onPress={() => props.onLinkEnd(node.id)}
             >
                 <Text style={[styles.connPlus, { color: props.linkSource ? c.accent : c.textFaint }]}>＋</Text>
-            </Pressable>
+            </View>
             <View
+                pointerEvents="none"
                 style={[styles.connDot, styles.connDotRight, props.linkSource === node.id ? { borderColor: c.accent, backgroundColor: c.accentSoft } : null]}
-                onStartShouldSetResponder={() => true}
-                onMoveShouldSetResponder={() => true}
-                onResponderTerminationRequest={() => false}
-                onResponderGrant={(e) => props.onLinkDragStart(e.nativeEvent.pageX, e.nativeEvent.pageY)}
-                onResponderMove={(e) => props.onLinkDragMove(e.nativeEvent.pageX, e.nativeEvent.pageY)}
-                onResponderRelease={(e) => props.onLinkDragEnd(e.nativeEvent.pageX, e.nativeEvent.pageY)}
-                onResponderTerminate={(e) => props.onLinkDragEnd(e.nativeEvent.pageX, e.nativeEvent.pageY)}
             >
                 <Text style={[styles.connPlus, { color: props.linkSource === node.id ? c.accent : c.textFaint }]}>＋</Text>
             </View>
