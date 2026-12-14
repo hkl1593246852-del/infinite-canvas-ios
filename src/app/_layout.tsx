@@ -4,9 +4,19 @@ import { StatusBar } from "expo-status-bar";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
+import { useEffect } from "react";
+
+import { syncServerUrl } from "../lib/server-select";
 import { colors } from "../lib/theme";
 
 export default function RootLayout() {
+    // 启动时选一次画布服务器地址，之后每 20 秒复查一次（换了网络会自动切到外网）
+    useEffect(() => {
+        void syncServerUrl(true);
+        const timer = setInterval(() => void syncServerUrl(), 20000);
+        return () => clearInterval(timer);
+    }, []);
+
     return (
         <GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.bg }}>
             <SafeAreaProvider>

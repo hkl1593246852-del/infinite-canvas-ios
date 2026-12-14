@@ -35,6 +35,8 @@ export default function SettingsScreen() {
         hapticsEnabled,
         customModels,
         setServerUrl,
+        setServerUrls,
+        setServerMode,
         setFit,
         setFitKeys,
         setSession,
@@ -45,6 +47,9 @@ export default function SettingsScreen() {
     } = useAppStore();
 
     const [server, setServer] = useState(serverUrl);
+    const [serverLan, setServerLan] = useState(useAppStore.getState().serverUrlLan);
+    const [serverWan, setServerWan] = useState(useAppStore.getState().serverUrlWan);
+    const [serverModeDraft, setServerModeDraft] = useState<"auto" | "lan" | "wan">(useAppStore.getState().serverMode);
     const [fitBase, setFitBase] = useState(fitBaseUrl || DEFAULT_FIT_BASE_URL);
     const [fitToken, setFitToken] = useState(fitKey);
     const [fitBaseImg, setFitBaseImg] = useState(useAppStore.getState().fitBaseImage);
@@ -70,6 +75,9 @@ export default function SettingsScreen() {
     useEffect(() => {
         const timer = setTimeout(() => {
             setServer(serverUrl);
+            setServerLan(useAppStore.getState().serverUrlLan);
+            setServerWan(useAppStore.getState().serverUrlWan);
+            setServerModeDraft(useAppStore.getState().serverMode);
             setFitBase(fitBaseUrl);
             setFitToken(fitKey);
             setFitBaseImg(useAppStore.getState().fitBaseImage);
@@ -108,7 +116,9 @@ export default function SettingsScreen() {
         try {
             const session = await login(server, username.trim(), password);
             setSession(session.token, session.user);
-            setServerUrl(server);
+            setServerUrl(server || serverLan || serverWan);
+        setServerUrls(serverLan, serverWan, serverModeDraft);
+        setServerMode(serverModeDraft);
             Alert.alert("登录成功", `已登录为 ${session.user.displayName || session.user.username}`);
         } catch (e) {
             Alert.alert("登录失败", e instanceof Error ? e.message : "未知错误");
@@ -148,7 +158,9 @@ export default function SettingsScreen() {
     }, [fitBase, fitBaseImg, fitBaseTxt, fitBaseVid, fitKeyImg, fitKeyTxt, fitKeyVid, fitToken]);
     const save = useCallback(() => {
         setBusy("save");
-        setServerUrl(server);
+        setServerUrl(server || serverLan || serverWan);
+        setServerUrls(serverLan, serverWan, serverModeDraft);
+        setServerMode(serverModeDraft);
         setFit(fitBase, fitToken);
         setFitKeys({
             imageBase: fitBaseImg,
@@ -183,20 +195,50 @@ export default function SettingsScreen() {
                     </Pressable>
                 </View>
 
-                <Text style={styles.sectionTitle}>画布服务器</Text>
+                <Text style={styles.sectionTitle}>画布服务器（局域网 + 外网，自动切换）</Text>
                 <View style={styles.section}>
+                    <Text style={styles.hint}>局域网地址（在家 / 办公室的 Wi-Fi 下用）</Text>
                     <TextInput
-                        style={styles.input}
-                        value={server}
-                        onChangeText={setServer}
+                        style={[styles.input, { marginTop: 6 }]}
+                        value={serverLan}
+                        onChangeText={setServerLan}
                         autoCapitalize="none"
                         autoCorrect={false}
                         keyboardType="url"
                         placeholder="http://172.16.0.46:3000"
                         placeholderTextColor={c.textFaint}
                     />
+                    <Text style={[styles.hint, { marginTop: 10 }]}>外网地址（用蜂窝或别的 Wi-Fi 时用，例如 Cloudflare 隧道）</Text>
+                    <TextInput
+                        style={[styles.input, { marginTop: 6 }]}
+                        value={serverWan}
+                        onChangeText={setServerWan}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        keyboardType="url"
+                        placeholder="https://xxx.trycloudflare.com"
+                        placeholderTextColor={c.textFaint}
+                    />
+                    <View style={styles.modeRow}>
+                        {(
+                            [
+                                { key: "auto", label: "自动" },
+                                { key: "lan", label: "只用局域网" },
+                                { key: "wan", label: "只用外网" },
+                            ] as const
+                        ).map((m) => (
+                            <Pressable
+                                key={m.key}
+                                onPress={() => setServerModeDraft(m.key)}
+                                style={[styles.modeChip, serverModeDraft === m.key ? { backgroundColor: c.accentSoft, borderColor: c.accent } : null]}
+                            >
+                                <Text style={[styles.modeText, serverModeDraft === m.key ? { color: c.accent } : null]}>{m.label}</Text>
+                            </Pressable>
+                        ))}
+                    </View>
                     <Text style={styles.hint}>
-                        电脑上跑的后端与前端地址。局域网填内网 IP，外网填隧道或服务器域名。
+                        自动：先试局域网（1.8 秒内通就用它），不通再用外网地址。每 20 秒复查一次，换了网络会自动切。
+                        当前生效：{serverUrl || "未选择"}
                     </Text>
                     <View style={styles.row}>
                         <Pressable style={styles.ghostBtn} onPress={() => void probe()} disabled={busy !== null}>
@@ -510,6 +552,15 @@ const useStyles = makeStyles((c) => ({
     brandTitle: { color: c.text, fontSize: 17, fontWeight: "700" },
     brandMeta: { color: c.textFaint, fontSize: 11, marginTop: 2 },
     brandLink: { color: c.accent, fontSize: 13, fontWeight: "600" },
+    modeRow: { flexDirection: "row", gap: 8, marginTop: 10, flexWrap: "wrap" },
+    modeChip: {
+        paddingHorizontal: 12,
+        paddingVertical: 7,
+        borderRadius: 999,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: c.border,
+    },
+    modeText: { color: c.textDim, fontSize: 12, fontWeight: "600" },
     sectionTitle: {
         color: c.textDim,
         fontSize: 12,

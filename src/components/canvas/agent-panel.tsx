@@ -416,7 +416,7 @@ export function CanvasAgentPanel({
                     >
                         <Plus size={16} color={c.text} strokeWidth={2} />
                     </Pressable>
-                    <Pressable style={styles.iconBtn} hitSlop={6} onPress={() => setPicker("model")}>
+                    <Pressable style={styles.iconBtn} hitSlop={6} onPress={() => setSettingsOpen(true)}>
                         <Settings2 size={16} color={c.text} strokeWidth={2} />
                     </Pressable>
                     <Pressable style={styles.iconBtn} hitSlop={6} onPress={onClose}>

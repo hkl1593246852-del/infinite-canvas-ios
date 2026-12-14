@@ -7,8 +7,14 @@ import type { ThemeMode } from "./theme";
 import type { AuthUser } from "./types";
 
 type AppState = {
-    /** 画布服务器地址，例如 http://172.16.0.46:3000 */
+    /** 画布服务器：当前生效的那个（由 serverUrlLan / serverUrlWan 自动选出） */
     serverUrl: string;
+    /** 局域网地址，例如 http://172.16.0.46:3000 */
+    serverUrlLan: string;
+    /** 外网地址，例如 https://xxx.trycloudflare.com */
+    serverUrlWan: string;
+    /** 自动 = 先试局域网再回落外网；也可以手动锁定其中一个 */
+    serverMode: "auto" | "lan" | "wan";
     /** OpenAI 兼容中转地址，出图 / 视频 / 文本都直连它 */
     fitBaseUrl: string;
     /** 默认令牌；分能力令牌留空时回落到它 */
@@ -34,6 +40,8 @@ type AppState = {
     hapticsEnabled: boolean;
 
     setServerUrl: (url: string) => void;
+    setServerUrls: (lan: string, wan: string, mode?: "auto" | "lan" | "wan") => void;
+    setServerMode: (mode: "auto" | "lan" | "wan") => void;
     setFit: (baseUrl: string, key: string) => void;
     setFitKeys: (keys: { image?: string; video?: string; text?: string; imageBase?: string; videoBase?: string; textBase?: string }) => void;
     setSession: (token: string, user: AuthUser) => void;
@@ -57,6 +65,9 @@ export const useAppStore = create<AppState>()(
     persist(
         (set) => ({
             serverUrl: DEFAULT_SERVER_URL,
+            serverUrlLan: "",
+            serverUrlWan: "",
+            serverMode: "auto",
             fitBaseUrl: DEFAULT_FIT_BASE_URL,
             fitKey: "",
             fitBaseImage: "",
@@ -75,6 +86,13 @@ export const useAppStore = create<AppState>()(
             modelText: "",
 
             setServerUrl: (url) => set({ serverUrl: url.trim().replace(/\/+$/, "") }),
+            setServerUrls: (lan, wan, mode) =>
+                set((state) => ({
+                    serverUrlLan: lan.trim().replace(/\/+$/, ""),
+                    serverUrlWan: wan.trim().replace(/\/+$/, ""),
+                    serverMode: mode ?? state.serverMode,
+                })),
+            setServerMode: (mode) => set({ serverMode: mode }),
             setFit: (baseUrl, key) =>
                 set({ fitBaseUrl: baseUrl.trim().replace(/\/+$/, "") || DEFAULT_FIT_BASE_URL, fitKey: key.trim() }),
             setFitKeys: (keys) =>
@@ -104,6 +122,9 @@ export const useAppStore = create<AppState>()(
             storage: createJSONStorage(() => AsyncStorage),
             partialize: (state) => ({
                 serverUrl: state.serverUrl,
+                serverUrlLan: state.serverUrlLan,
+                serverUrlWan: state.serverUrlWan,
+                serverMode: state.serverMode,
                 fitBaseUrl: state.fitBaseUrl,
                 fitKey: state.fitKey,
                 fitBaseImage: state.fitBaseImage,
