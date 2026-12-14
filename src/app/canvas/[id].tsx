@@ -557,7 +557,37 @@ export default function CanvasScreen() {
         setSaving(true);
         try {
             const snapshot = project;
-            const payload = { ...snapshot, updatedAt: new Date().toISOString() };
+            // 把内联 base64 迁到服务器存储：一次保存后项目体积从 MB 级降到 KB 级，
+            // 否则每次首页列表都要把这十几 MB 重新下下来（之前列表超时的根因）。
+            const migratedNodes = await Promise.all(
+                snapshot.nodes.map(async (node) => {
+                    const meta = { ...(node.metadata ?? {}) } as Record<string, unknown>;
+                    let changed = false;
+                    const tryUpload = async (value: unknown): Promise<string | null> => {
+                        if (typeof value !== "string" || !value.startsWith("data:")) return null;
+                        return uploadFileToServer(serverUrl, token, value, `node-${node.id}`);
+                    };
+                    const contentKey = await tryUpload(meta.content);
+                    if (contentKey) {
+                        meta.content = "";
+                        meta.storageKey = contentKey;
+                        changed = true;
+                    }
+                    for (const field of ["references", "referenceImages"] as const) {
+                        const list = meta[field];
+                        if (!Array.isArray(list)) continue;
+                        const next: unknown[] = [];
+                        for (const item of list) {
+                            const key = await tryUpload(item);
+                            next.push(key ?? item);
+                            if (key) changed = true;
+                        }
+                        meta[field] = next;
+                    }
+                    return changed ? { ...node, metadata: meta } : node;
+                }),
+            );
+            const payload = { ...snapshot, nodes: migratedNodes, updatedAt: new Date().toISOString() };
             await saveCanvasProject(serverUrl, token, payload);
             if (projectRef.current === snapshot) {
                 setProject(payload);
