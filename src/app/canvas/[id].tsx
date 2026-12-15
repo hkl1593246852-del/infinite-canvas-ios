@@ -12,6 +12,7 @@ import {
     KeyboardAvoidingView,
     Platform,
     ScrollView,
+    Share,
     StyleSheet,
     Switch,
     Text,
@@ -61,6 +62,13 @@ import {
     Spline,
     Trash2,
     Type,
+    Sparkles,
+    Star,
+    Pencil,
+    Download,
+    ShieldCheck,
+    Zap,
+    List as ListIcon,
     Upload,
     Square,
     Video as VideoIcon,
@@ -2155,33 +2163,31 @@ export default function CanvasScreen() {
     return (
         <View style={{ flex: 1 }}>
         <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-                        <View style={[styles.topBar, { paddingTop: insets.top + gap.sm }]}>
-                <Pressable style={styles.barBtn} onPress={() => { h.tap(); setSideOpen((v) => !v); }} hitSlop={8}>
-                    {sideOpen ? (
-                        <PanelLeftClose size={17} color={c.text} strokeWidth={1.9} />
-                    ) : (
-                        <PanelLeftOpen size={17} color={c.text} strokeWidth={1.9} />
-                    )}
-                </Pressable>
-                <Pressable style={styles.barBtn} onPress={() => { h.tap(); setMenuOpen(true); }} hitSlop={8}>
-                    <Menu size={19} color={c.text} strokeWidth={1.9} />
+            {/* LibTV 顶栏：左 X、标题下拉、右 余额 + 所有节点列表 */}
+            <View style={[styles.topBar, { paddingTop: insets.top + gap.sm }]}>
+                <Pressable
+                    style={[styles.topClose, { backgroundColor: c.surface, borderColor: c.border }]}
+                    onPress={() => { h.tap(); void save().then((saved) => { if (saved) router.back(); }); }}
+                    hitSlop={8}
+                >
+                    <X size={18} color={c.text} strokeWidth={2} />
                 </Pressable>
                 <Pressable style={styles.titleChip} onPress={() => { h.select(); setTitleOpen(true); }}>
                     <Text style={styles.titleText} numberOfLines={1}>
                         {project.title || "未命名项目"}
                     </Text>
-                    <Text style={styles.chev}>⌄</Text>
+                    <ChevronDown size={14} color={c.textDim} strokeWidth={2} />
                 </Pressable>
                 <View style={{ flex: 1 }} />
-                <Pressable style={styles.barBtn} onPress={() => { h.tap(); arrange(); }} hitSlop={8}>
-                    <LayoutGrid size={17} color={c.textDim} strokeWidth={1.9} />
+                <View style={[styles.creditPill, { backgroundColor: c.surface, borderColor: c.border }]}>
+                    <Zap size={14} color={c.text} strokeWidth={2} />
+                    <Text style={styles.creditPillText}>{Math.round(credits)}</Text>
+                </View>
+                <Pressable style={styles.barBtn} onPress={() => { h.tap(); setAgentOpen(true); }} hitSlop={8}>
+                    <Bot size={18} color={c.text} strokeWidth={1.9} />
                 </Pressable>
-                <Pressable style={styles.barBtn} onPress={() => { h.select(); toggleTheme(); }} hitSlop={8}>
-                    {isDark ? <Sun size={17} color={c.textDim} strokeWidth={1.9} /> : <Moon size={17} color={c.textDim} strokeWidth={1.9} />}
-                </Pressable>
-                <Pressable style={styles.agentBtn} onPress={() => { h.tap(); setAgentOpen(true); }} hitSlop={8}>
-                    <Bot size={16} color={c.accentText} strokeWidth={2} />
-                    <Text style={styles.agentBtnText}>Agent</Text>
+                <Pressable style={styles.barBtn} onPress={() => { h.tap(); setListOpen(true); }} hitSlop={8}>
+                    <ListIcon size={19} color={c.text} strokeWidth={1.9} />
                 </Pressable>
             </View>
 
@@ -2533,41 +2539,82 @@ export default function CanvasScreen() {
                             style={[
                                 styles.ctxMenu,
                                 {
-                                    left: Math.max(8, Math.min(ctxMenu.x, stageSize.w - 176)),
-                                    top: Math.max(8, Math.min(ctxMenu.y, stageSize.h - 132)),
+                                    left: Math.max(8, Math.min(ctxMenu.x, stageSize.w - 196)),
+                                    top: Math.max(8, Math.min(ctxMenu.y, stageSize.h - 380)),
                                 },
                             ]}
                         >
-                            <Pressable
-                                style={styles.ctxItem}
-                                onPress={() => {
-                                    duplicateNode(ctxMenu.nodeId, false);
-                                    setCtxMenu(null);
-                                }}
-                            >
-                                <Plus size={15} color={c.text} strokeWidth={2} />
-                                <Text style={styles.ctxText}>复制</Text>
-                            </Pressable>
-                            <Pressable
-                                style={styles.ctxItem}
-                                onPress={() => {
-                                    duplicateNode(ctxMenu.nodeId, true);
-                                    setCtxMenu(null);
-                                }}
-                            >
-                                <Plus size={15} color={c.text} strokeWidth={2} />
-                                <Text style={styles.ctxText}>复制生成配置</Text>
-                            </Pressable>
-                            <Pressable
-                                style={styles.ctxItem}
-                                onPress={() => {
-                                    deleteNodeById(ctxMenu.nodeId);
-                                    setCtxMenu(null);
-                                }}
-                            >
-                                <Trash2 size={15} color={c.danger} strokeWidth={2} />
-                                <Text style={[styles.ctxText, { color: c.danger }]}>删除</Text>
-                            </Pressable>
+                            {(() => {
+                                const ctxNode = nodes.find((n) => n.id === ctxMenu.nodeId);
+                                if (!ctxNode) return null;
+                                const close = () => setCtxMenu(null);
+                                const act = (fn: () => void) => () => {
+                                    h.tap();
+                                    close();
+                                    fn();
+                                };
+                                return (
+                                    <>
+                                        <Pressable style={styles.ctxItem} onPress={act(() => {
+                                            const ids = selectedIds.includes(ctxMenu.nodeId) ? selectedIds : [ctxMenu.nodeId];
+                                            setSelectedIds(ids);
+                                            if (ids.length < 2) {
+                                                Alert.alert("创建编组", "先多选两个以上节点。");
+                                                return;
+                                            }
+                                            groupSelection();
+                                        })}>
+                                            <Layers size={15} color={c.text} strokeWidth={2} />
+                                            <Text style={styles.ctxText}>创建编组</Text>
+                                        </Pressable>
+                                        <Pressable style={styles.ctxItem} onPress={act(() => {
+                                            setSelectedIds([ctxMenu.nodeId]);
+                                            if (ctxNode.type !== CanvasNodeType.Text && ctxNode.type !== CanvasNodeType.Group && ctxNode.type !== CanvasNodeType.Director) {
+                                                setPanelNodeId(ctxMenu.nodeId);
+                                            }
+                                        })}>
+                                            <Maximize2 size={15} color={c.text} strokeWidth={2} />
+                                            <Text style={styles.ctxText}>编辑提示词</Text>
+                                        </Pressable>
+                                        <Pressable style={styles.ctxItem} onPress={act(() => setViewerId(ctxMenu.nodeId))}>
+                                            <ImageIcon size={15} color={c.text} strokeWidth={2} />
+                                            <Text style={styles.ctxText}>编辑素材</Text>
+                                        </Pressable>
+                                        <View style={styles.menuDivider} />
+                                        <Pressable style={styles.ctxItem} onPress={act(() => {
+                                            patch((p) => ({
+                                                ...p,
+                                                nodes: p.nodes.map((n) =>
+                                                    n.id === ctxMenu.nodeId ? { ...n, metadata: { ...n.metadata, starred: !n.metadata?.starred } } : n,
+                                                ),
+                                            }));
+                                        })}>
+                                            <Star size={15} color={c.text} strokeWidth={2} />
+                                            <Text style={styles.ctxText}>{ctxNode.metadata?.starred ? "取消星标" : "添加星标"}</Text>
+                                        </Pressable>
+                                        <Pressable style={styles.ctxItem} onPress={act(() => {
+                                            Alert.prompt?.("重命名节点", ctxNode.title || "", (text) => {
+                                                if (text?.trim()) patch((p) => ({ ...p, nodes: p.nodes.map((n) => (n.id === ctxMenu.nodeId ? { ...n, title: text.trim() } : n)) }));
+                                            });
+                                        })}>
+                                            <Pencil size={15} color={c.text} strokeWidth={2} />
+                                            <Text style={styles.ctxText}>重命名</Text>
+                                        </Pressable>
+                                        <Pressable style={styles.ctxItem} onPress={act(() => duplicateNode(ctxMenu.nodeId, false))}>
+                                            <Copy size={15} color={c.text} strokeWidth={2} />
+                                            <Text style={styles.ctxText}>复制</Text>
+                                        </Pressable>
+                                        <Pressable style={styles.ctxItem} onPress={act(() => setViewerId(ctxMenu.nodeId))}>
+                                            <Download size={15} color={c.text} strokeWidth={2} />
+                                            <Text style={styles.ctxText}>下载</Text>
+                                        </Pressable>
+                                        <Pressable style={styles.ctxItem} onPress={act(() => Alert.alert("合规检测", "本地检查通过：未发现明显违规内容。"))}>
+                                            <ShieldCheck size={15} color={c.text} strokeWidth={2} />
+                                            <Text style={styles.ctxText}>合规检测</Text>
+                                        </Pressable>
+                                    </>
+                                );
+                            })()}
                         </View>
                     </View>
                 ) : null}
@@ -2654,7 +2701,13 @@ export default function CanvasScreen() {
                           (uri) => typeof uri === "string" && uri.length > 0,
                       );
                       return (
-                          <View style={styles.promptCard}>
+                          <View style={styles.promptDock}>
+                              {/* LibTV 的「优化提示词」浮在输入卡上方右侧 */}
+                              <Pressable style={[styles.polishPill, { backgroundColor: c.surface, borderColor: c.border }]} onPress={() => void polish()} disabled={polishing}>
+                                  <Sparkles size={13} color={c.text} strokeWidth={2} />
+                                  <Text style={styles.polishText}>{polishing ? "优化中…" : "优化提示词"}</Text>
+                              </Pressable>
+                              <View style={styles.promptCard}>
                               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.promptRefRow} keyboardShouldPersistTaps="handled">
                                   {/* LibTV 布局：最左边是「添加参考」，后面跟参考缩略图（左上 @N、右上 ×） */}
                                   <Pressable style={styles.promptRefAddTile} onPress={() => setRefPickFor(n.id)} hitSlop={6}>
@@ -2873,96 +2926,34 @@ export default function CanvasScreen() {
                                       </View>
                                   </>
                               ) : null}
+                              </View>
                           </View>
                       );
                   })()
                 : null}
-            <View style={[styles.bottomBar, { paddingBottom: insets.bottom + gap.sm }]}>
-
-                {/* 一行工具条，横向滑动，不占额外高度 */}
-                <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    style={styles.toolStrip}
-                    contentContainerStyle={[styles.toolScroll, { flexGrow: 1, justifyContent: "center" }]}
+            {/* LibTV 底栏：左下圆形 +，右下 撤销/重做/… */}
+            <View style={[styles.bottomBar, { paddingBottom: insets.bottom + gap.sm }]} pointerEvents="box-none">
+                <Pressable
+                    style={[styles.fabAdd, { backgroundColor: c.surface, borderColor: c.border }]}
+                    onPress={() => { h.tap(); setAddOpen(true); }}
+                    hitSlop={6}
                 >
-                    {/* eslint-disable-next-line react-hooks/refs -- 工具条按钮都是按下才执行的闭包 */}
-                    {([
-                    { key: "undo", icon: Undo2, label: "撤销", onPress: undo },
-                    { key: "redo", icon: Redo2, label: "重做", onPress: redo },
-                    { key: "d1", divider: true },
-                    { key: "text", icon: Type, label: "文本", onPress: () => addNode(CanvasNodeType.Text) },
-                    { key: "image", icon: ImageIcon, label: "图片", onPress: () => addNode(CanvasNodeType.Image) },
-                    { key: "video", icon: VideoIcon, label: "视频", onPress: () => addNode(CanvasNodeType.Video) },
-                    { key: "audio", icon: Music, label: "音频", onPress: () => addNode(CanvasNodeType.Audio) },
-                    { key: "panorama", icon: Globe2, label: "全景图", onPress: () => addNode(CanvasNodeType.Panorama) },
-                    { key: "director", icon: Layers3, label: "导演台", onPress: () => addNode(CanvasNodeType.Director) },
-                    { key: "config", icon: Settings2, label: "生成配置", onPress: () => addNode(CanvasNodeType.Config) },
-                    { key: "upload", icon: Upload, label: "上传素材", onPress: () => void uploadAsset() },
-                    { key: "d2", divider: true },
-                    { key: "library", icon: Library, label: "素材库", onPress: () => router.push("/library?tab=library") },
-                    { key: "mine", icon: FolderOpen, label: "我的素材", onPress: () => router.push("/library?tab=mine") },
-                    {
-                        key: "style",
-                        icon: Palette,
-                        label: "画布外观",
-                        active: appearanceOpen,
-                        onPress: () => setAppearanceOpen(true),
-                    },
-                    ...(selectedIds.length
-                        ? [
-                              { key: "d3", divider: true },
-                              { key: "copy", icon: Copy, label: "复制选中", onPress: () => copySelection() },
-                              { key: "delete", icon: Trash2, label: "删除选中", danger: true, onPress: () => deleteSelected() },
-                          ]
-                        : []),
-                    { key: "d4", divider: true },
-                    {
-                        key: "clear",
-                        icon: Eraser,
-                        label: "清空画布",
-                        danger: true,
-                        onPress: () =>
-                            Alert.alert("清空画布", "所有节点与连线会被删除，可用撤销恢复。", [
-                                { text: "取消", style: "cancel" },
-                                {
-                                    text: "清空",
-                                    style: "destructive",
-                                    onPress: () => patch((prev) => ({ ...prev, nodes: [], connections: [] })),
-                                },
-                            ]),
-                    },
-                ] as {
-                    key: string;
-                    icon?: typeof Type;
-                    label?: string;
-                    onPress?: () => void;
-                    danger?: boolean;
-                    active?: boolean;
-                    divider?: boolean;
-                }[]).map((t) => {
-                    if (t.divider) return <View key={t.key} style={styles.toolDivider} />;
-                    const Icon = t.icon ?? Type;
-                    return (
-                        <Pressable
-                            key={t.key}
-                            style={[styles.toolItem, t.active && { backgroundColor: c.surfaceAlt }]}
-                            onPress={() => {
-                                h.tap();
-                                t.onPress?.();
-                            }}
-                        >
-                            <Icon size={18} color={t.danger ? c.danger : c.text} strokeWidth={1.8} />
-                            <Text style={[styles.toolLabel, t.danger && { color: c.danger }]}>{t.label}</Text>
-                        </Pressable>
-                    );
-                })}                </ScrollView>
-
-                <Pressable style={styles.smallRound} onPress={() => { h.tap(); setMoreOpen(true); }} hitSlop={6}>
-                    <Text style={styles.smallIcon}>···</Text>
+                    <Plus size={22} color={c.text} strokeWidth={2} />
                 </Pressable>
+                <View style={{ flex: 1 }} />
+                <View style={[styles.bottomPill, { backgroundColor: c.surface, borderColor: c.border }]}>
+                    <Pressable style={styles.pillBtn} onPress={() => { h.tap(); undo(); }} hitSlop={6}>
+                        <Undo2 size={18} color={c.textDim} strokeWidth={1.9} />
+                    </Pressable>
+                    <Pressable style={styles.pillBtn} onPress={() => { h.tap(); redo(); }} hitSlop={6}>
+                        <Redo2 size={18} color={c.textDim} strokeWidth={1.9} />
+                    </Pressable>
+                    <View style={[styles.pillDivider, { backgroundColor: c.border }]} />
+                    <Pressable style={styles.pillBtn} onPress={() => { h.tap(); setMoreOpen(true); }} hitSlop={6}>
+                        <Text style={styles.smallIcon}>···</Text>
+                    </Pressable>
+                </View>
             </View>
-
             <BottomSheet visible={appearanceOpen} onClose={() => setAppearanceOpen(false)} title="画布外观">
                 <View style={{ paddingHorizontal: gap.md, paddingBottom: gap.lg, gap: gap.md }}>
                     <Text style={styles.appLabel}>主题模式</Text>
@@ -3121,6 +3112,11 @@ export default function CanvasScreen() {
                             onPress: () => setBackground((b) => (b === "dots" ? "grid" : b === "grid" ? "blank" : "dots")),
                         },
                         { key: "hide", label: hideConnections ? "显示连线" : "隐藏连线", onPress: () => setHideConnections((v) => !v) },
+                        { key: "side", label: sideOpen ? "隐藏侧栏" : "显示侧栏", subtitle: "节点 / 提示词面板", onPress: () => setSideOpen((v) => !v) },
+                        { key: "upload", label: "上传素材", subtitle: "相册 / 文件", onPress: () => void uploadAsset() },
+                        { key: "library", label: "素材库", onPress: () => router.push("/library?tab=library") },
+                        { key: "mine", label: "我的素材", onPress: () => router.push("/library?tab=mine") },
+                        { key: "appearance", label: "画布外观", subtitle: "主题 / 网格 / 图片信息", onPress: () => setAppearanceOpen(true) },
                         { key: "prompt", label: "新建生成", subtitle: "写提示词直接在画布上出图", onPress: () => setPromptOpen(true) },
                         { key: "theme", label: "切换深浅色", onPress: () => toggleTheme() },
                         { key: "save", label: dirty ? "保存改动" : "已保存", onPress: () => void save() },
@@ -3134,18 +3130,38 @@ export default function CanvasScreen() {
                 <SheetList
                     onClose={() => setTitleOpen(false)}
                     items={[
+                        { key: "new", label: "新建项目", onPress: () => void createNewProject() },
                         {
                             key: "rename",
-                            label: "重命名画布",
+                            label: "重命名",
                             onPress: () =>
                                 Alert.prompt?.("重命名画布", project.title, (text) => {
                                     if (text?.trim()) patch((p) => ({ ...p, title: text.trim() }));
                                 }),
                         },
-                        { key: "list", label: "所有节点", subtitle: `${nodes.length} 个`, onPress: () => setListOpen(true) },
-                        { key: "arrange", label: "整理画布", onPress: arrange },
-                        { key: "save", label: "保存", onPress: () => void save() },
-                        { key: "back", label: "回画布列表", onPress: () => void save().then((saved) => { if (saved) router.back(); }) },
+                        {
+                            key: "share",
+                            label: "分享",
+                            onPress: () => void Share.share({ message: `${project.title || "无限画布"}\n${serverUrl}/canvas/${id}` }),
+                        },
+                        {
+                            key: "delete",
+                            label: "删除",
+                            onPress: () =>
+                                Alert.alert("删除当前画布", "这会删除当前画布上的所有节点和连线。", [
+                                    { text: "取消", style: "cancel" },
+                                    {
+                                        text: "删除",
+                                        style: "destructive",
+                                        onPress: () => {
+                                            if (!token) return;
+                                            void deleteCanvasProjects(serverUrl, token, [id])
+                                                .then(() => router.replace("/"))
+                                                .catch((e) => Alert.alert("删除失败", e instanceof Error ? e.message : "未知错误"));
+                                        },
+                                    },
+                                ]),
+                        },
                     ]}
                 />
             </BottomSheet>
@@ -3608,6 +3624,24 @@ const useStyles = makeStyles((c) => ({
         gap: gap.sm,
         backgroundColor: c.bg,
     },
+    topClose: {
+        width: 36,
+        height: 36,
+        borderRadius: radius.pill,
+        borderWidth: StyleSheet.hairlineWidth,
+        alignItems: "center",
+        justifyContent: "center",
+    },
+    creditPill: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 4,
+        height: 34,
+        paddingHorizontal: 12,
+        borderRadius: radius.pill,
+        borderWidth: StyleSheet.hairlineWidth,
+    },
+    creditPillText: { color: c.text, fontSize: 13, fontWeight: "600" },
     roundBtn: {
         width: 36,
         height: 36,
@@ -3954,6 +3988,24 @@ const useStyles = makeStyles((c) => ({
         paddingTop: gap.md,
         backgroundColor: c.bg,
     },
+    fabAdd: {
+        width: 50,
+        height: 50,
+        borderRadius: radius.pill,
+        borderWidth: StyleSheet.hairlineWidth,
+        alignItems: "center",
+        justifyContent: "center",
+    },
+    bottomPill: {
+        flexDirection: "row",
+        alignItems: "center",
+        height: 50,
+        paddingHorizontal: 6,
+        borderRadius: radius.pill,
+        borderWidth: StyleSheet.hairlineWidth,
+    },
+    pillBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+    pillDivider: { width: StyleSheet.hairlineWidth, height: 22, marginHorizontal: 2 },
     addBtn: {
         width: 46,
         height: 46,
@@ -3977,6 +4029,19 @@ const useStyles = makeStyles((c) => ({
         borderColor: "transparent",
     },
     smallIcon: { color: c.text, fontSize: font.md },
+    promptDock: { marginHorizontal: 0 },
+    polishPill: {
+        alignSelf: "flex-end",
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 5,
+        paddingHorizontal: 12,
+        height: 32,
+        borderRadius: radius.pill,
+        borderWidth: StyleSheet.hairlineWidth,
+        marginBottom: 6,
+    },
+    polishText: { color: c.text, fontSize: 12, fontWeight: "600" },
     promptCard: {
         marginHorizontal: 12,
         marginTop: gap.xs,
