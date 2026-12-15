@@ -5,8 +5,6 @@ import {
     type GestureResponderEvent,
     ActivityIndicator,
     Alert,
-    Image as RNImage,
-    Keyboard,
     Modal,
     PanResponder,
     Pressable,
@@ -16,7 +14,6 @@ import {
     StyleSheet,
     Switch,
     Text,
-    TextInput,
     useWindowDimensions,
     View,
 } from "react-native";
@@ -103,6 +100,7 @@ import {
 } from "../../lib/types";
 import { NodeEditorModal } from "../../components/canvas/editor";
 import { NodeListDrawer, PromptSheet } from "../../components/canvas/panels";
+import { PromptChipEditor, type PromptChipEditorHandle } from "../../components/canvas/prompt-chip-editor";
 import { CanvasSidePanel } from "../../components/canvas/side-panel";
 import { CanvasAgentPanel, type AgentTool } from "../../components/canvas/agent-panel";
 import { ImageSettingsContent, VideoSettingsContent } from "../../components/canvas/gen-settings";
@@ -145,8 +143,11 @@ const KIND_OF_NODE: Record<string, GenKind> = {
 };
 
 /**
- * LibTV 的节点 action 连线关系映射表（解包 libtv.js 得到）。
- * 键是源节点 action，值是允许成为目标的 action。
+ * LibTV 的节点 action 连线关系映射表（解包 libtv.js 的模块 1883）。
+ * 键是源 action，值是允许成为目标的 action。
+ * 表里 video* → audio_generate 为 false，但 LibTV 的 checkActionTable 有一段
+ * video_generate / video_edit / video_resource / video_clip_resource → audio_generate
+ * 的特例放行，这里在 canConnectActions 里补上。
  */
 const LIBTV_LINK_TARGETS: Record<string, readonly string[]> = {
     text_generate: ["text_generate", "image_generate", "video_generate", "video_edit", "audio_generate", "script_generate"],
@@ -166,28 +167,113 @@ const LIBTV_LINK_TARGETS: Record<string, readonly string[]> = {
     director_console_panorama_input: [],
 };
 
-/** 画布节点类型 → LibTV action：生成结果与上传资源在 LibTV 的规则行一致，统一取 *_generate */
-const LIBTV_ACTION_OF_TYPE: Partial<Record<CanvasNodeType, string>> = {
-    [CanvasNodeType.Text]: "text_generate",
-    [CanvasNodeType.Image]: "image_generate",
-    [CanvasNodeType.Panorama]: "image_generate",
-    [CanvasNodeType.Video]: "video_generate",
-    [CanvasNodeType.Audio]: "audio_generate",
-    [CanvasNodeType.Config]: "script_generate",
-    [CanvasNodeType.Director]: "director_console_panorama_input",
-};
+/** LibTV checkActionTable 的 video* → audio_generate 特例放行 */
+const LIBTV_VIDEO_TO_AUDIO: readonly string[] = ["video_generate", "video_edit", "video_resource", "video_clip_resource"];
+const LIBTV_ALL_SOURCE_ACTIONS: readonly string[] = Array.from(
+    new Set([...Object.keys(LIBTV_LINK_TARGETS), ...LIBTV_VIDEO_TO_AUDIO]),
+);
 
-function canStartConnectionFrom(node: CanvasNodeData): boolean {
-    const action = LIBTV_ACTION_OF_TYPE[node.type];
-    return !!action && (LIBTV_LINK_TARGETS[action]?.length ?? 0) > 0;
+function canConnectActions(fromAction: string | null, toAction: string | null): boolean {
+    if (!fromAction || !toAction) return false;
+    if (toAction === "audio_generate" && LIBTV_VIDEO_TO_AUDIO.includes(fromAction)) return true;
+    return LIBTV_LINK_TARGETS[fromAction]?.includes(toAction) ?? false;
 }
 
+/**
+ * 画布节点 → LibTV action。当前画布没有 reference / material 这类资源节点，
+ * 因此全部取对应的 *_generate。Config 在 LibTV 里没有 action：它的左「＋」接收普通节点，
+ * 右「＋」隐藏；批量生成时的 Config → 子节点边由生成流程内部创建。
+ * Group 是画布容器，LibTV 的 group 本身也排除在 graph 连线之外。
+ */
+function libtvActionOf(node: CanvasNodeData): string | null {
+    switch (node.type) {
+        case CanvasNodeType.Text:
+            return "text_generate";
+        case CanvasNodeType.Image:
+        case CanvasNodeType.Panorama:
+            return "image_generate";
+        case CanvasNodeType.Video:
+            return "video_generate";
+        case CanvasNodeType.Audio:
+            return "audio_generate";
+        case CanvasNodeType.Director:
+            return "director_console_panorama_input";
+        default:
+            return null;
+    }
+}
+
+/** 普通节点查 LibTV action 表；Config 按上游画布规则；Group 直接排除 */
 function canConnectNodes(from: CanvasNodeData, to: CanvasNodeData): boolean {
     if (from.id === to.id) return false;
-    const fromAction = LIBTV_ACTION_OF_TYPE[from.type];
-    const toAction = LIBTV_ACTION_OF_TYPE[to.type];
-    if (!fromAction || !toAction) return false;
-    return LIBTV_LINK_TARGETS[fromAction]?.includes(toAction) ?? false;
+    if (from.type === CanvasNodeType.Group || to.type === CanvasNodeType.Group) return false;
+    if (from.type === CanvasNodeType.Config) return false;
+    if (to.type === CanvasNodeType.Config) return true;
+    return canConnectActions(libtvActionOf(from), libtvActionOf(to));
+}
+
+/** 右侧「＋」：节点是否存在任何允许的出边 */
+function canStartConnectionFrom(node: CanvasNodeData): boolean {
+    if (node.type === CanvasNodeType.Group || node.type === CanvasNodeType.Config) return false;
+    const action = libtvActionOf(node);
+    if (!action) return false;
+    return (LIBTV_LINK_TARGETS[action]?.length ?? 0) > 0;
+}
+
+/** 左侧「＋」：节点是否存在任何允许的入边（Config / Director 也在这里） */
+function canReceiveConnection(node: CanvasNodeData): boolean {
+    if (node.type === CanvasNodeType.Group) return false;
+    if (node.type === CanvasNodeType.Config) return true;
+    const action = libtvActionOf(node);
+    if (!action) return false;
+    return LIBTV_ALL_SOURCE_ACTIONS.some((source) => canConnectActions(source, action));
+}
+
+/** 连线锚点 → (from,to)：右侧是出边，左侧是入边 */
+function linkEndpoints(anchor: { id: string; side: "left" | "right" }, otherId: string) {
+    return anchor.side === "right" ? { fromId: anchor.id, toId: otherId } : { fromId: otherId, toId: anchor.id };
+}
+
+/** 加边之前是否有环路：加 from→to 时，从 to 出发能走回 from 即成环 */
+function connectionCreatesCycle(connections: CanvasConnection[], fromId: string, toId: string): boolean {
+    const outgoing = new Map<string, string[]>();
+    for (const edge of connections) {
+        const list = outgoing.get(edge.fromNodeId);
+        if (list) list.push(edge.toNodeId);
+        else outgoing.set(edge.fromNodeId, [edge.toNodeId]);
+    }
+    const seen = new Set<string>();
+    const stack = [toId];
+    while (stack.length) {
+        const current = stack.pop() as string;
+        if (current === fromId) return true;
+        if (seen.has(current)) continue;
+        seen.add(current);
+        const next = outgoing.get(current);
+        if (next) stack.push(...next);
+    }
+    return false;
+}
+
+/**
+ * 按 LibTV 的校验管道顺序检查一条新边：
+ * 端点缺失 → 自环 → 重复边 → 环路 → action 表。
+ * 返回值是提示文案，null 表示通过。
+ */
+function linkRejection(
+    nodes: CanvasNodeData[],
+    connections: CanvasConnection[],
+    fromId: string,
+    toId: string,
+): string | null {
+    const from = nodes.find((n) => n.id === fromId);
+    const to = nodes.find((n) => n.id === toId);
+    if (!from || !to) return "连线端点缺失";
+    if (fromId === toId) return "节点连到自己会形成自环";
+    if (connections.some((edge) => edge.fromNodeId === fromId && edge.toNodeId === toId)) return "这条连接已经存在";
+    if (connectionCreatesCycle(connections, fromId, toId)) return "这条连接会形成环路";
+    if (!canConnectNodes(from, to)) return "这两个节点之间没有可用的连线规则";
+    return null;
 }
 
 /**
@@ -265,43 +351,93 @@ function nextSpot(nodes: CanvasNodeData[], near?: { x: number; y: number }) {
     return { x: 32, y: 56 };
 }
 
-/** 拖动时的吸附：返回对齐后的位置与应该显示的辅助线（世界坐标） */
-function snapPosition(node: CanvasNodeData, next: { x: number; y: number }, others: CanvasNodeData[], k: number) {
+/** 轴向上的候选点：[起点, 终点, 中点]；which 与这个顺序一致 */
+function snapAxisCandidates(next: number, size: number): number[] {
+    return [next, next + size, next + size / 2];
+}
+
+/**
+ * 拖动时的吸附：返回对齐后的位置与应该显示的辅助线（世界坐标）。
+ * 已经吸住的参考线有 1.75 倍阈值的保持区（迟滞），手指在阈值边界轻微抖动时
+ * 不会在「吸住 / 放开」之间来回切，节点与连线也就不会跟着抖。
+ */
+function snapPosition(
+    node: CanvasNodeData,
+    next: { x: number; y: number },
+    others: CanvasNodeData[],
+    k: number,
+    latch?: { x: { guide: number; which: number } | null; y: { guide: number; which: number } | null },
+) {
     const threshold = SNAP_PX / k;
+    const hold = threshold * 1.75;
+    const candidatesX = snapAxisCandidates(next.x, node.width);
+    const candidatesY = snapAxisCandidates(next.y, node.height);
     let x = next.x;
     let y = next.y;
     let guideX: number | null = null;
     let guideY: number | null = null;
-    let bestX = threshold;
-    let bestY = threshold;
 
-    for (const other of others) {
-        if (other.id === node.id) continue;
-        const candidatesX = [
-            [next.x, other.position.x],
-            [next.x + node.width, other.position.x + other.width],
-            [next.x + node.width / 2, other.position.x + other.width / 2],
-        ];
-        for (const [a, b] of candidatesX) {
-            const d = Math.abs(a - b);
-            if (d < bestX) {
-                bestX = d;
-                x = next.x + (b - a);
-                guideX = b;
+    let lx = latch?.x ?? null;
+    if (lx) {
+        const delta = lx.guide - candidatesX[lx.which];
+        if (Math.abs(delta) <= hold) {
+            x = next.x + delta;
+            guideX = lx.guide;
+        } else {
+            lx = null;
+            if (latch) latch.x = null;
+        }
+    }
+    if (!lx) {
+        let best = threshold;
+        let found: { guide: number; which: number } | null = null;
+        for (const other of others) {
+            if (other.id === node.id) continue;
+            const otherX = [other.position.x, other.position.x + other.width, other.position.x + other.width / 2];
+            for (let which = 0; which < otherX.length; which++) {
+                const distance = Math.abs(candidatesX[which] - otherX[which]);
+                if (distance < best) {
+                    best = distance;
+                    found = { guide: otherX[which], which };
+                }
             }
         }
-        const candidatesY = [
-            [next.y, other.position.y],
-            [next.y + node.height, other.position.y + other.height],
-            [next.y + node.height / 2, other.position.y + other.height / 2],
-        ];
-        for (const [a, b] of candidatesY) {
-            const d = Math.abs(a - b);
-            if (d < bestY) {
-                bestY = d;
-                y = next.y + (b - a);
-                guideY = b;
+        if (found) {
+            x = next.x + (found.guide - candidatesX[found.which]);
+            guideX = found.guide;
+            if (latch) latch.x = found;
+        }
+    }
+
+    let ly = latch?.y ?? null;
+    if (ly) {
+        const delta = ly.guide - candidatesY[ly.which];
+        if (Math.abs(delta) <= hold) {
+            y = next.y + delta;
+            guideY = ly.guide;
+        } else {
+            ly = null;
+            if (latch) latch.y = null;
+        }
+    }
+    if (!ly) {
+        let best = threshold;
+        let found: { guide: number; which: number } | null = null;
+        for (const other of others) {
+            if (other.id === node.id) continue;
+            const otherY = [other.position.y, other.position.y + other.height, other.position.y + other.height / 2];
+            for (let which = 0; which < otherY.length; which++) {
+                const distance = Math.abs(candidatesY[which] - otherY[which]);
+                if (distance < best) {
+                    best = distance;
+                    found = { guide: otherY[which], which };
+                }
             }
+        }
+        if (found) {
+            y = next.y + (found.guide - candidatesY[found.which]);
+            guideY = found.guide;
+            if (latch) latch.y = found;
         }
     }
     return { x, y, guideX, guideY };
@@ -349,8 +485,8 @@ export default function CanvasScreen() {
     const [stageSize, setStageSize] = useState({ w: 0, h: 0 });
     const [previewUri, setPreviewUri] = useState<string | null>(null);
     const [previewMedia, setPreviewMedia] = useState<string | null>(null);
-    /** 连线起点：点右侧圆点进入连线态，再点目标节点左侧圆点成边（对应官方 connection handle 拖拽） */
-    const [linkSource, setLinkSource] = useState<string | null>(null);
+    /** 连线锚点：右侧「＋」是出边，左侧「＋」是入边；再点候选节点成边 */
+    const [linkAnchor, setLinkAnchor] = useState<{ id: string; side: "left" | "right" } | null>(null);
     const [cameraNode, setCameraNode] = useState<string | null>(null);
     const [sideOpen, setSideOpen] = useState(true);
     const [sideWidth, setSideWidth] = useState(300);
@@ -393,6 +529,13 @@ export default function CanvasScreen() {
     const isLandscape = winW > winH;
     const [toolbarExpanded, setToolbarExpanded] = useState(false);
     const [guides, setGuides] = useState<{ x: number | null; y: number | null }>({ x: null, y: null });
+    /** 吸附迟滞：手指在阈值边缘抖动时保持已经吸上的那条参考线，避免节点来回跳 */
+    const snapLatch = useRef<{ x: { guide: number; which: number } | null; y: { guide: number; which: number } | null }>({
+        x: null,
+        y: null,
+    });
+    /** 当前显示的辅助线；和 state 同步，方便每帧比较，只有变化时才触发渲染 */
+    const guidesRef = useRef<{ x: number | null; y: number | null }>({ x: null, y: null });
     const [dirty, setDirty] = useState(false);
     const [saving, setSaving] = useState(false);
     const [hideConnections, setHideConnections] = useState(false);
@@ -430,9 +573,10 @@ export default function CanvasScreen() {
     const [refPickFor, setRefPickFor] = useState<string | null>(null);
     /** 输入 @ 时弹出的参考引用列表 */
     const [mentionOpen, setMentionOpen] = useState(false);
-    /** 输入框失焦时把 @图片N 渲染成带缩略图的 chip（LibTV 样式）；聚焦时是纯文本 */
-    const [promptFocused, setPromptFocused] = useState(false);
-    const promptInputRef = useRef<TextInput>(null);
+    /** LibTV 式富文本输入框：@图片N 一直是 24px 缩略图 chip，点击看大图 */
+    const promptEditorRef = useRef<PromptChipEditorHandle | null>(null);
+    /** 当前 @ 查询词，交给原生渲染 mention 菜单 */
+    const [mentionQuery, setMentionQuery] = useState("");
     /** 断开引用：列表/画布两种视图 */
     const [disconnectOpen, setDisconnectOpen] = useState(false);
     const [disconnectMode, setDisconnectMode] = useState<"list" | "canvas">("list");
@@ -537,8 +681,8 @@ export default function CanvasScreen() {
         const text = sel ? String(sel.metadata?.prompt ?? sel.metadata?.content ?? "") : "";
         const timer = setTimeout(() => {
             setPromptText(text);
-            setPromptFocused(false);
             setMentionOpen(false);
+            setMentionQuery("");
             setBoardPop(null);
         }, 0);
         return () => clearTimeout(timer);
@@ -730,12 +874,26 @@ export default function CanvasScreen() {
     useEffect(() => {
         nodesRef.current = nodes;
     }, [nodes]);
-    /** 连线态下可成为目标的节点集合（按 LibTV 的 action 连线表过滤） */
-    const linkTargets = useMemo(() => {
-        const from = linkSource ? nodes.find((n) => n.id === linkSource) : undefined;
-        if (!from) return new Set<string>();
-        return new Set(nodes.filter((n) => n.id !== from.id && canConnectNodes(from, n)).map((n) => n.id));
-    }, [linkSource, nodes]);
+    /**
+     * 连线态下的候选目标：右「＋」发起的是出边，候选节点左「＋」高亮；
+     * 左「＋」发起的是入边，候选节点右「＋」高亮。与 LibTV 的 from→to 方向一致。
+     */
+    const linkCandidates = useMemo(() => {
+        const left = new Set<string>();
+        const right = new Set<string>();
+        if (!linkAnchor) return { left, right };
+        const anchor = nodes.find((n) => n.id === linkAnchor.id);
+        if (!anchor) return { left, right };
+        for (const node of nodes) {
+            if (node.id === anchor.id) continue;
+            if (linkAnchor.side === "right") {
+                if (canConnectNodes(anchor, node)) left.add(node.id);
+            } else if (canConnectNodes(node, anchor)) {
+                right.add(node.id);
+            }
+        }
+        return { left, right };
+    }, [linkAnchor, nodes]);
     const credits = user?.credits ?? 0;
     const models = useMemo(() => {
         const list = pickImageModels(catalog);
@@ -872,7 +1030,7 @@ export default function CanvasScreen() {
                         // 点空白：取消选中 + 关面板（不管当前是不是框选模式）
                         setSelectedIds([]);
                         setPanelNodeId(null);
-                        setLinkSource(null);
+                        setLinkAnchor(null);
                     }
                     boxingRef.current = false;
                     setBoxArmed(false);
@@ -896,6 +1054,7 @@ export default function CanvasScreen() {
     /* ---------- 节点操作 ---------- */
     const startDrag = useCallback(
         (nodeId: string) => {
+            snapLatch.current = { x: null, y: null };
             // 分组节点拖动时带上组内成员，与官方 group 节点语义一致
             const target = nodesRef.current.find((n) => n.id === nodeId);
             const childIds = Array.isArray(target?.metadata?.childIds) ? (target?.metadata?.childIds as string[]) : [];
@@ -976,21 +1135,26 @@ export default function CanvasScreen() {
 
     const moveSelection = useCallback(
         (anchorId: string, dx: number, dy: number, positions: Record<string, { x: number; y: number }>) => {
+            const target = nodesRef.current.find((n) => n.id === anchorId);
+            const anchorPos = positions[anchorId];
+            if (!target || !anchorPos) return;
+            // 其它被拖动的节点也一起移动，吸附时只对齐没被拖的那些
+            const stationary = nodesRef.current.filter((n) => !positions[n.id]);
+            const snapped = snapPosition(
+                { ...target, position: anchorPos },
+                { x: anchorPos.x, y: anchorPos.y },
+                stationary,
+                vpRef.current.k,
+                snapLatch.current,
+            );
+            const offX = snapped.x - anchorPos.x;
+            const offY = snapped.y - anchorPos.y;
+            if (guidesRef.current.x !== snapped.guideX || guidesRef.current.y !== snapped.guideY) {
+                guidesRef.current = { x: snapped.guideX, y: snapped.guideY };
+                setGuides(guidesRef.current);
+            }
             setProject((prev) => {
                 if (!prev) return prev;
-                const anchor = positions[anchorId];
-                if (!anchor) return prev;
-                const target = prev.nodes.find((n) => n.id === anchorId);
-                if (!target) return prev;
-                const snapped = snapPosition(
-                    { ...target, position: anchor },
-                    { x: anchor.x, y: anchor.y },
-                    prev.nodes,
-                    vpRef.current.k,
-                );
-                const offX = snapped.x - anchor.x;
-                const offY = snapped.y - anchor.y;
-                setGuides({ x: snapped.guideX, y: snapped.guideY });
                 return {
                     ...prev,
                     nodes: prev.nodes.map((n) => {
@@ -1006,6 +1170,8 @@ export default function CanvasScreen() {
     );
 
     const endMove = useCallback(() => {
+        snapLatch.current = { x: null, y: null };
+        guidesRef.current = { x: null, y: null };
         setGuides({ x: null, y: null });
         setProject((prev) => {
             if (prev) pushHistory(prev);
@@ -1257,48 +1423,54 @@ export default function CanvasScreen() {
     );
 
     const startLink = useCallback(
-        (nodeId: string) => {
-            setLinkSource((prev) => (prev === nodeId ? null : nodeId));
+        (nodeId: string, side: "left" | "right") => {
+            const list = projectRef.current?.nodes ?? nodesRef.current;
+            const node = list.find((n) => n.id === nodeId);
+            if (!node) return;
+            const allowed = side === "right" ? canStartConnectionFrom(node) : canReceiveConnection(node);
+            if (!allowed) return;
+            setLinkAnchor((prev) => (prev && prev.id === nodeId && prev.side === side ? null : { id: nodeId, side }));
             h.tap();
         },
         [h],
     );
 
-    const canConnectIds = useCallback((fromId: string, toId: string) => {
-        if (fromId === toId) return false;
-        const list = nodesRef.current;
-        const from = list.find((n) => n.id === fromId);
-        const to = list.find((n) => n.id === toId);
-        return Boolean(from && to && canConnectNodes(from, to));
-    }, []);
-
     const finishLink = useCallback(
         (nodeId: string) => {
-            if (!linkSource || linkSource === nodeId) {
-                setLinkSource(null);
+            const anchor = linkAnchor;
+            if (!anchor) return;
+            if (anchor.id === nodeId) {
+                setLinkAnchor(null);
                 return;
             }
-            if (!canConnectIds(linkSource, nodeId)) {
+            const { fromId, toId } = linkEndpoints(anchor, nodeId);
+            const list = projectRef.current?.nodes ?? nodesRef.current;
+            const rejection = linkRejection(list, projectRef.current?.connections ?? [], fromId, toId);
+            if (rejection) {
                 h.warn();
-                Alert.alert("节点类型与目标不匹配", "这条连线与 LibTV 的节点连线规则不一致。");
+                Alert.alert("连线被拦截", rejection);
                 return;
             }
-            const source = linkSource;
-            patch((p) =>
-                p.connections.some((cc) => cc.fromNodeId === source && cc.toNodeId === nodeId)
-                    ? p
-                    : { ...p, connections: [...p.connections, { id: uid("edge"), fromNodeId: source, toNodeId: nodeId }] },
-            );
-            setLinkSource(null);
+            patch((p) => ({
+                ...p,
+                connections: [...p.connections, { id: uid("edge"), fromNodeId: fromId, toNodeId: toId }],
+            }));
+            setLinkAnchor(null);
             h.success();
         },
-        [canConnectIds, h, linkSource, patch],
+        [h, linkAnchor, patch],
     );
 
-    /* ---------- 拖拽连线：从节点右边缘手柄按住拖到目标节点松手 ---------- */
+    /* ---------- 拖拽连线：按住节点左/右「＋」拖到目标节点松手 ---------- */
     const stageRef = useRef<View>(null);
     const stageOrigin = useRef({ x: 0, y: 0 });
-    const linkDragState = useRef<{ fromId: string; pageX: number; pageY: number; startX: number; startY: number } | null>(null);
+    const linkDragState = useRef<{
+        anchor: { id: string; side: "left" | "right" };
+        pageX: number;
+        pageY: number;
+        startX: number;
+        startY: number;
+    } | null>(null);
     const [linkDrag, setLinkDrag] = useState<{ fromId: string; x: number; y: number; x1: number; y1: number } | null>(null);
 
     /**
@@ -1309,14 +1481,16 @@ export default function CanvasScreen() {
     const startLinkDrag = useCallback(
         (nodeId: string, pageX: number, pageY: number, side: "left" | "right" = "right") => {
             const fromNode = nodesRef.current.find((x) => x.id === nodeId);
-            if (!fromNode || !canStartConnectionFrom(fromNode)) return;
+            if (!fromNode) return;
+            const allowed = side === "right" ? canStartConnectionFrom(fromNode) : canReceiveConnection(fromNode);
+            if (!allowed) return;
             const anchor = edgeAnchor(nodeId, side);
             if (!anchor) return;
             const vpNow = vpRef.current;
             const startX = anchor.x * vpNow.k + vpNow.tx;
             const startY = anchor.y * vpNow.k + vpNow.ty;
-            linkDragState.current = { fromId: nodeId, pageX, pageY, startX, startY };
-            setLinkSource(nodeId);
+            linkDragState.current = { anchor: { id: nodeId, side }, pageX, pageY, startX, startY };
+            setLinkAnchor({ id: nodeId, side });
             setLinkDrag({ fromId: nodeId, x: startX, y: startY, x1: startX, y1: startY });
             h.tap();
         },
@@ -1327,7 +1501,7 @@ export default function CanvasScreen() {
         const st = linkDragState.current;
         if (!st) return;
         setLinkDrag({
-            fromId: st.fromId,
+            fromId: st.anchor.id,
             x: st.startX + (pageX - st.pageX),
             y: st.startY + (pageY - st.pageY),
             x1: st.startX,
@@ -1335,21 +1509,30 @@ export default function CanvasScreen() {
         });
     }, []);
 
+    /**
+     * 松手命中：LibTV 的 getConnectionDropTarget 会跳过类型不允许的节点，
+     * 所以这里只在「方向 + 类型都合法」的节点里找；重复边和环路仍走
+     * linkRejection 给出明确提示。命中顺序取视觉上的最上层（nodes 逆序）。
+     */
     const endLinkDrag = useCallback(
         (pageX: number, pageY: number) => {
             const st = linkDragState.current;
             linkDragState.current = null;
             setLinkDrag(null);
-            setLinkSource(null);
+            setLinkAnchor(null);
             if (!st) return;
-            // 松手点与连线用同一套画布局部坐标，命中测试也用它，不再经过 world 换算
             const x = st.startX + (pageX - st.pageX);
             const y = st.startY + (pageY - st.pageY);
             const vpNow = vpRef.current;
             const pad = 28;
-            const fromId = st.fromId;
-            const target = nodesRef.current.find((n) => {
-                if (n.id === fromId) return false;
+            const list = nodesRef.current;
+            const anchorNode = list.find((n) => n.id === st.anchor.id);
+            if (!anchorNode) return;
+            const target = [...list].reverse().find((n) => {
+                if (n.id === st.anchor.id) return false;
+                const fromNode = st.anchor.side === "right" ? anchorNode : n;
+                const toNode = st.anchor.side === "right" ? n : anchorNode;
+                if (!canConnectNodes(fromNode, toNode)) return false;
                 const left = n.position.x * vpNow.k + vpNow.tx;
                 const top = n.position.y * vpNow.k + vpNow.ty;
                 const right = left + n.width * vpNow.k;
@@ -1357,21 +1540,22 @@ export default function CanvasScreen() {
                 return x >= left - pad && x <= right + pad && y >= top - pad && y <= bottom + pad;
             });
             if (!target) return;
-            const fromNode = nodesRef.current.find((x) => x.id === fromId);
-            if (!fromNode || !canConnectNodes(fromNode, target)) {
+            const { fromId, toId } = linkEndpoints(st.anchor, target.id);
+            const rejection = linkRejection(list, projectRef.current?.connections ?? [], fromId, toId);
+            if (rejection) {
                 h.warn();
-                Alert.alert("节点类型与目标不匹配", "这条连线与 LibTV 的节点连线规则不一致。");
+                Alert.alert("连线被拦截", rejection);
                 return;
             }
-            patch((p) =>
-                p.connections.some((cc) => cc.fromNodeId === fromId && cc.toNodeId === target.id)
-                    ? p
-                    : { ...p, connections: [...p.connections, { id: uid("edge"), fromNodeId: fromId, toNodeId: target.id }] },
-            );
+            patch((p) => ({
+                ...p,
+                connections: [...p.connections, { id: uid("edge"), fromNodeId: fromId, toNodeId: toId }],
+            }));
             h.success();
         },
         [h, patch],
     );
+
     const removeConnection = useCallback(
         (edgeId: string) => {
             Alert.alert("删除连线", "确定删掉这条连线吗？", [
@@ -2052,6 +2236,8 @@ export default function CanvasScreen() {
     const onSendPressFor = useCallback(
         (nodeId: string) =>
             () => {
+                setMentionOpen(false);
+                setMentionQuery("");
                 if (busy) {
                     stopNode(nodeId);
                     return;
@@ -2379,8 +2565,10 @@ export default function CanvasScreen() {
                             onDragEnd={endMove}
                             onResize={(w, hh) => resizeNode(node.id, w, hh)}
                             onResizeEnd={endMove}
-                            linkSource={linkSource}
-                            linkTargetable={linkTargets.has(node.id)}
+                            linkAnchorId={linkAnchor?.id ?? null}
+                            linkAnchorSide={linkAnchor?.side ?? null}
+                            linkTargetable={linkCandidates.left.has(node.id)}
+                            linkSourceable={linkCandidates.right.has(node.id)}
                             onLinkStart={startLink}
                             onLinkEnd={finishLink}
                             onLinkDragStart={(px, py, side) => startLinkDrag(node.id, px, py, side)}
@@ -2667,9 +2855,13 @@ export default function CanvasScreen() {
                         <Text style={styles.emptyText}>底栏「图片 / 视频 / 文本」加节点，单指拖动平移，长按空白框选</Text>
                     </View>
                 ) : null}
-                {linkSource ? (
+                {linkAnchor ? (
                     <View pointerEvents="none" style={styles.linkHint}>
-                        <Text style={styles.linkHintText}>点击带高亮 ＋ 的节点完成连线，点空白取消</Text>
+                        <Text style={styles.linkHintText}>
+                            {linkAnchor.side === "right"
+                                ? "点击左侧高亮 ＋ 的节点完成连线，点空白取消"
+                                : "点击右侧高亮 ＋ 的节点完成连线，点空白取消"}
+                        </Text>
                     </View>
                 ) : null}
             </View>
@@ -2691,6 +2883,25 @@ export default function CanvasScreen() {
                       const refs = ((n.metadata as { references?: string[] } | undefined)?.references ?? []).filter(
                           (uri) => typeof uri === "string" && uri.length > 0,
                       );
+                      const promptRefs = refs.map((uri, i) => ({
+                          label: "图片" + (i + 1),
+                          uri: /^(https?:|data:)/i.test(uri) ? uri : storageUrl(serverUrl, uri),
+                      }));
+                      const mentionMatches = promptRefs.filter((item) => {
+                          const q = mentionQuery.trim().toLowerCase();
+                          return !q || item.label.toLowerCase().includes(q);
+                      });
+                      const promptPlaceholder = isText
+                          ? "输入文本内容"
+                          : isVideo
+                            ? "描述要生成的视频内容"
+                            : isAudio
+                              ? "描述要生成的音频内容"
+                              : isPanorama
+                                ? "描述想生成的全景，或上传/连接图片作为参考"
+                                : hasContent
+                                  ? "请输入你想要把这张图修改成什么"
+                                  : "描述要生成的图片内容";
                       return (
                           <View style={styles.promptCard}>
                               <Text style={styles.promptRefLabel}>参考内容</Text>
@@ -2702,20 +2913,18 @@ export default function CanvasScreen() {
                                           <Pressable
                                               key={n.id + "-ref-" + String(i)}
                                               onPress={() => {
-                                                  // 点缩略图把 @图片N 插进正文，明确指定用哪张参考
-                                                  if (cited) return;
-                                                  setPromptText((prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}@${label} `);
-                                                  Keyboard.dismiss();
-                                                  promptInputRef.current?.blur();
-                                                  setPromptFocused(false);
+                                                  // 点缩略图把 @图片N 插进正文，编辑器里直接落成 24px 缩略图 chip
+                                                  promptEditorRef.current?.insertRef(label);
                                                   h.tap();
                                               }}
                                               style={[styles.promptRefWrap, cited ? { borderColor: c.accent } : null]}
                                           >
-                                              <ExpoImage source={{ uri: /^(https?:|data:)/i.test(uri) ? uri : storageUrl(serverUrl, uri) }} style={styles.promptRefTile} contentFit="cover" cachePolicy="memory-disk" />
-                                              <View style={[styles.promptRefBadge, { backgroundColor: cited ? c.accent : "rgba(0,0,0,0.55)" }]}>
-                                                  <Text style={styles.promptRefBadgeText}>@{label}</Text>
-                                              </View>
+                                              <ExpoImage
+                                                  source={{ uri: promptRefs[i].uri }}
+                                                  style={styles.promptRefTile}
+                                                  contentFit="cover"
+                                                  cachePolicy="memory-disk"
+                                              />
                                           </Pressable>
                                       );
                                   })}
@@ -2724,68 +2933,55 @@ export default function CanvasScreen() {
                                   </Pressable>
                               </ScrollView>
 
-                              {!promptFocused && /@图片\d+/.test(promptText) ? (
-                                  <Pressable style={styles.promptInput} onPress={() => setPromptFocused(true)}>
-                                      <Text style={styles.promptRichText}>
-                                          {promptText.split(/(@图片\d+)/g).map((seg, segIndex) => {
-                                              const mm = /^@图片(\d+)$/.exec(seg);
-                                              if (!mm) return seg;
-                                              const ri = Number(mm[1]) - 1;
-                                              const refUri = refs[ri];
-                                              if (!refUri) return seg;
-                                              const refSrc = /^(https?:|data:)/i.test(refUri) ? refUri : storageUrl(serverUrl, refUri);
-                                              return (
-                                                  <Text key={`${segIndex}-${seg}`} style={styles.mentionChip}>
-                                                      <RNImage source={{ uri: refSrc }} style={styles.mentionChipImg} /> 图片 {ri + 1}
-                                                  </Text>
-                                              );
-                                          })}
-                                      </Text>
-                                  </Pressable>
-                              ) : (
-                                  <TextInput
-                                      ref={promptInputRef}
-                                      autoFocus={promptFocused}
-                                      onFocus={() => setPromptFocused(true)}
-                                      onBlur={() => setPromptFocused(false)}
-                                      value={promptText}
-                                      onChangeText={(next) => {
-                                          setPromptText(next);
-                                          // 打 @ 就弹参考列表，选一条把 @ 换成 @图片N（LibTV 的 mention）
-                                          setMentionOpen(/@$/.test(next) && refs.length > 0);
-                                      }}placeholder={
-                                      isText
-                                          ? "输入文本内容"
-                                          : isVideo
-                                            ? hasContent
-                                                ? "描述要生成的视频内容"
-                                                : "描述要生成的视频内容"
-                                            : isAudio
-                                              ? "描述要生成的音频内容"
-                                              : isPanorama
-                                                ? "描述想生成的全景，或上传/连接图片作为参考"
-                                                : hasContent
-                                                  ? "请输入你想要把这张图修改成什么"
-                                                  : "描述要生成的图片内容"
-                                  }
-                                                                        placeholderTextColor={c.textFaint}
-                                      multiline
-                                      style={styles.promptInput}
-                                  />
-                              )}
+                              <PromptChipEditor
+                                  ref={promptEditorRef}
+                                  value={promptText}
+                                  refs={promptRefs}
+                                  palette={c}
+                                  placeholder={promptPlaceholder}
+                                  onChange={setPromptText}
+                                  onMentionChange={(query) => {
+                                      setMentionOpen(query !== null);
+                                      setMentionQuery(query ?? "");
+                                  }}
+                                  onImagePreview={(uri) => {
+                                      setPreviewUri(uri);
+                                      h.tap();
+                                  }}
+                              />
 
                               <View style={styles.promptToolRow}>
                                   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.promptTools}>
-                                      <Pressable style={styles.promptIconBtn} onPress={() => setEditorId(n.id)} hitSlop={6}>
+                                      <Pressable
+                                          style={styles.promptIconBtn}
+                                          onPress={() => {
+                                              setMentionOpen(false);
+                                              setMentionQuery("");
+                                              setEditorId(n.id);
+                                          }}
+                                          hitSlop={6}
+                                      >
                                           <Maximize2 size={15} color={c.textDim} strokeWidth={1.9} />
                                       </Pressable>
-                                      <Pressable style={styles.promptIconBtn} onPress={() => setListOpen(true)} hitSlop={6}>
+                                      <Pressable
+                                          style={styles.promptIconBtn}
+                                          onPress={() => {
+                                              setMentionOpen(false);
+                                              setMentionQuery("");
+                                              setListOpen(true);
+                                          }}
+                                          hitSlop={6}
+                                      >
                                           <BookOpen size={15} color={c.textDim} strokeWidth={1.9} />
                                       </Pressable>
                                       {isText ? null : (
                                           <Pressable
                                               style={styles.promptChip}
-                                              onPress={() => setBoardPop((v) => (v === "model" ? null : "model"))}
+                                              onPress={() => {
+                                                  setMentionOpen(false);
+                                                  setMentionQuery("");
+                                                  setBoardPop((v) => (v === "model" ? null : "model"));
+                                              }}
                                           >
                                               <Text style={styles.promptChipText} numberOfLines={1}>
                                                   {imageModel}
@@ -2796,7 +2992,11 @@ export default function CanvasScreen() {
                                       {isText ? null : (
                                           <Pressable
                                               style={styles.promptChip}
-                                              onPress={() => setBoardPop((v) => (v === "settings" ? null : "settings"))}
+                                              onPress={() => {
+                                                  setMentionOpen(false);
+                                                  setMentionQuery("");
+                                                  setBoardPop((v) => (v === "settings" ? null : "settings"));
+                                              }}
                                           >
                                               <Text style={styles.promptChipText} numberOfLines={1}>
                                                   {imageQualityLabel(boardQuality)} · {imageSizeLabel(boardSize)}
@@ -2805,7 +3005,14 @@ export default function CanvasScreen() {
                                           </Pressable>
                                       )}
                                       {isText ? null : (
-                                          <Pressable style={styles.promptChip} onPress={() => setCameraNode(n.id)}>
+                                          <Pressable
+                                              style={styles.promptChip}
+                                              onPress={() => {
+                                                  setMentionOpen(false);
+                                                  setMentionQuery("");
+                                                  setCameraNode(n.id);
+                                              }}
+                                          >
                                               <Aperture size={13} color={c.textDim} strokeWidth={2} />
                                               <Text style={styles.promptChipText}>摄像机</Text>
                                           </Pressable>
@@ -2813,12 +3020,13 @@ export default function CanvasScreen() {
                                       <Pressable
                                           style={styles.promptIconBtn}
                                           onPress={() => {
-                                              // LibTV 工具条上的 @：有参考就弹引用列表，没参考就去添加
+                                              // LibTV 工具条上的 @：有参考就插一个 @ 并弹出引用列表，没参考就去添加
                                               if (refs.length === 0) {
                                                   setRefPickFor(n.id);
                                                   return;
                                               }
-                                              setMentionOpen(true);
+                                              promptEditorRef.current?.insertText("@");
+                                              promptEditorRef.current?.focus();
                                           }}
                                           hitSlop={6}
                                       >
@@ -2837,38 +3045,37 @@ export default function CanvasScreen() {
                                   </Pressable>
                               </View>
 
-                              {/* 输入 @ 时的参考引用列表：点一条就把 @ 换成 @图片N */}
-                              {mentionOpen ? (
-                                  <>
-                                      <Pressable style={styles.boardScrim} onPress={() => setMentionOpen(false)} />
-                                      <View style={[styles.boardPop, { maxHeight: 260, bottom: 132 }]}>
-                                          <Text style={styles.boardPopTitle}>引用参考</Text>
-                                          <ScrollView keyboardShouldPersistTaps="handled">
-                                              {refs.map((uri, ri) => (
-                                                  <Pressable
-                                                      key={`m-${n.id}-${ri}`}
-                                                      style={styles.boardRow}
-                                                      onPress={() => {
-                                                          setPromptText((prev) =>
-                                                              /@$/.test(prev)
-                                                                  ? prev.replace(/@$/, `@图片${ri + 1} `)
-                                                                  : `${prev}${prev && !prev.endsWith(" ") ? " " : ""}@图片${ri + 1} `,
-                                                          );
-                                                          setMentionOpen(false);
-                                                          // 选完参考立刻回到带缩略图的 chip 预览（LibTV 的 mention 效果）
-                                                          Keyboard.dismiss();
-                                                          promptInputRef.current?.blur();
-                                                          setPromptFocused(false);
-                                                          h.tap();
-                                                      }}
-                                                  >
-                                                      <ExpoImage source={{ uri: /^(https?:|data:)/i.test(uri) ? uri : storageUrl(serverUrl, uri) }} style={styles.mentionThumb} contentFit="cover" cachePolicy="memory-disk" />
-                                                      <Text style={styles.boardRowText}>图片 {ri + 1}</Text>
-                                                  </Pressable>
-                                              ))}
-                                          </ScrollView>
-                                      </View>
-                                  </>
+                              {/* 输入 @ 时的参考引用列表：位置和行高对齐 LibTV 的 MentionMenu（256 宽 / 224 高 / 36 缩略图） */}
+                              {mentionOpen && mentionMatches.length > 0 ? (
+                                  <View style={styles.mentionMenu}>
+                                      <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="always">
+                                          {mentionMatches.map((item, mi) => (
+                                              <Pressable
+                                                  key={"m-" + n.id + "-" + item.label}
+                                                  style={[styles.mentionRow, mi === 0 ? styles.mentionRowActive : null]}
+                                                  onPress={() => {
+                                                      promptEditorRef.current?.insertRef(item.label);
+                                                      setMentionOpen(false);
+                                                      setMentionQuery("");
+                                                      h.tap();
+                                                  }}
+                                              >
+                                                  <ExpoImage
+                                                      source={{ uri: item.uri }}
+                                                      style={styles.mentionThumb}
+                                                      contentFit="cover"
+                                                      cachePolicy="memory-disk"
+                                                  />
+                                                  <View style={styles.mentionRowText}>
+                                                      <Text style={styles.mentionRowLabel}>{item.label}</Text>
+                                                      <Text style={styles.mentionRowSub} numberOfLines={1}>
+                                                          引用为 @{item.label}
+                                                      </Text>
+                                                  </View>
+                                              </Pressable>
+                                          ))}
+                                      </ScrollView>
+                                  </View>
                               ) : null}
 
                               {/* 就地浮层：模型 / 图像设置，向上展开，点卡片外收起 */}
@@ -3575,9 +3782,11 @@ type NodeCardProps = {
     onDragEnd: () => void;
     onResize: (width: number, height: number) => void;
     onResizeEnd: () => void;
-    linkSource: string | null;
+    linkAnchorId: string | null;
+    linkAnchorSide: "left" | "right" | null;
     linkTargetable: boolean;
-    onLinkStart: (nodeId: string) => void;
+    linkSourceable: boolean;
+    onLinkStart: (nodeId: string, side: "left" | "right") => void;
     onLinkEnd: (nodeId: string) => void;
 };
 
@@ -3588,6 +3797,7 @@ function makeLinkResponder(
     moved: { current: boolean },
     origin: { current: { x: number; y: number } },
 ) {
+    const allowed = (node: CanvasNodeData) => (side === "right" ? canStartConnectionFrom(node) : canReceiveConnection(node));
     return PanResponder.create({
         onStartShouldSetPanResponder: () => true,
         onMoveShouldSetPanResponder: () => true,
@@ -3601,7 +3811,7 @@ function makeLinkResponder(
                 const dx = e.nativeEvent.pageX - origin.current.x;
                 const dy = e.nativeEvent.pageY - origin.current.y;
                 if (Math.abs(dx) + Math.abs(dy) < 8) return;
-                if (!canStartConnectionFrom(live.current.node)) return;
+                if (!allowed(live.current.node)) return;
                 moved.current = true;
                 live.current.onLinkDragStart(origin.current.x, origin.current.y, side);
             }
@@ -3613,12 +3823,12 @@ function makeLinkResponder(
                 live.current.onLinkDragEnd(e.nativeEvent.pageX, e.nativeEvent.pageY);
                 return;
             }
-            const src = live.current.linkSource;
-            if (src && src !== live.current.node.id) {
+            const anchorId = live.current.linkAnchorId;
+            if (anchorId && anchorId !== live.current.node.id) {
                 live.current.onLinkEnd(live.current.node.id);
                 return;
             }
-            if (canStartConnectionFrom(live.current.node)) live.current.onLinkStart(live.current.node.id);
+            if (allowed(live.current.node)) live.current.onLinkStart(live.current.node.id, side);
         },
         onPanResponderTerminate: () => {
             if (moved.current) {
@@ -3685,7 +3895,7 @@ function NodeCard(props: NodeCardProps) {
     /* eslint-enable react-hooks/refs */
     /** 连线态下点击目标节点直接成边；平时单击选中，300ms 内再点一次进全屏查看器 */
     const handleTap = useCallback(() => {
-        if (live.current.linkSource && live.current.linkSource !== live.current.node.id) {
+        if (live.current.linkAnchorId && live.current.linkAnchorId !== live.current.node.id) {
             live.current.onLinkEnd(live.current.node.id);
             return;
         }
@@ -3820,21 +4030,57 @@ function NodeCard(props: NodeCardProps) {
             {/* 连接手柄：只有点/拖「＋」才进入连线，节点边角不再抢手势 */}
             {node.type === CanvasNodeType.Group ? null : (
                 <>
-                    <View style={[styles.connDotWrap, styles.connDotWrapLeft]} {...linkHandlers.left.panHandlers}>
-                        <View
-                            pointerEvents="none"
-                            style={[styles.connDot, props.linkTargetable ? { borderColor: c.accent, backgroundColor: c.accentSoft } : null]}
-                        >
-                            <Text style={[styles.connPlus, { color: props.linkTargetable ? c.accent : c.textFaint }]}>＋</Text>
+                    {canReceiveConnection(node) ? (
+                        <View style={[styles.connDotWrap, styles.connDotWrapLeft]} {...linkHandlers.left.panHandlers}>
+                            <View
+                                pointerEvents="none"
+                                style={[
+                                    styles.connDot,
+                                    props.linkTargetable || (props.linkAnchorId === node.id && props.linkAnchorSide === "left")
+                                        ? { borderColor: c.accent, backgroundColor: c.accentSoft }
+                                        : null,
+                                ]}
+                            >
+                                <Text
+                                    style={[
+                                        styles.connPlus,
+                                        {
+                                            color:
+                                                props.linkTargetable || (props.linkAnchorId === node.id && props.linkAnchorSide === "left")
+                                                    ? c.accent
+                                                    : c.textFaint,
+                                        },
+                                    ]}
+                                >
+                                    ＋
+                                </Text>
+                            </View>
                         </View>
-                    </View>
+                    ) : null}
                     {canStartConnectionFrom(node) ? (
                         <View style={[styles.connDotWrap, styles.connDotWrapRight]} {...linkHandlers.right.panHandlers}>
                             <View
                                 pointerEvents="none"
-                                style={[styles.connDot, props.linkSource === node.id ? { borderColor: c.accent, backgroundColor: c.accentSoft } : null]}
+                                style={[
+                                    styles.connDot,
+                                    props.linkSourceable || (props.linkAnchorId === node.id && props.linkAnchorSide === "right")
+                                        ? { borderColor: c.accent, backgroundColor: c.accentSoft }
+                                        : null,
+                                ]}
                             >
-                                <Text style={[styles.connPlus, { color: props.linkSource === node.id ? c.accent : c.textFaint }]}>＋</Text>
+                                <Text
+                                    style={[
+                                        styles.connPlus,
+                                        {
+                                            color:
+                                                props.linkSourceable || (props.linkAnchorId === node.id && props.linkAnchorSide === "right")
+                                                    ? c.accent
+                                                    : c.textFaint,
+                                        },
+                                    ]}
+                                >
+                                    ＋
+                                </Text>
                             </View>
                         </View>
                     ) : null}
@@ -3854,8 +4100,10 @@ const NodeCardMemo = memo(NodeCard, (a, b) =>
     a.scale === b.scale &&
     a.selection === b.selection &&
     a.allPositions === b.allPositions &&
-    a.linkSource === b.linkSource &&
+    a.linkAnchorId === b.linkAnchorId &&
+    a.linkAnchorSide === b.linkAnchorSide &&
     a.linkTargetable === b.linkTargetable &&
+    a.linkSourceable === b.linkSourceable &&
     a.screen.left === b.screen.left &&
     a.screen.top === b.screen.top &&
     a.screen.width === b.screen.width &&
@@ -4317,11 +4565,16 @@ const useStyles = makeStyles((c) => ({
     },
     promptRefLabel: { color: c.textDim, fontSize: 11, fontWeight: "500", marginBottom: 6 },
     promptRefRow: { flexDirection: "row", gap: gap.sm, alignItems: "center", minHeight: 48, paddingBottom: 4, paddingRight: gap.sm },
-    promptRefTile: { width: 48, height: 48, borderRadius: radius.sm, backgroundColor: c.surfaceAlt },
-    mentionThumb: { width: 36, height: 36, borderRadius: 6, marginRight: 8, backgroundColor: c.surfaceAlt },
-    promptRefWrap: { borderWidth: 2, borderColor: "transparent", borderRadius: radius.md },
-    promptRefBadge: { position: "absolute", left: 3, bottom: 3, paddingHorizontal: 5, paddingVertical: 1, borderRadius: 4 },
-    promptRefBadgeText: { color: "#fff", fontSize: 9, fontWeight: "700" },
+    promptRefTile: {
+        width: 48,
+        height: 48,
+        borderRadius: 12,
+        backgroundColor: c.surfaceAlt,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: c.border,
+    },
+    mentionThumb: { width: 36, height: 36, borderRadius: 6, backgroundColor: c.surfaceAlt },
+    promptRefWrap: { borderWidth: 2, borderColor: "transparent", borderRadius: 14 },
     promptRefAddTile: {
         width: 48,
         height: 48,
@@ -4330,19 +4583,6 @@ const useStyles = makeStyles((c) => ({
         borderColor: c.border,
         alignItems: "center",
         justifyContent: "center",
-    },
-    promptRichText: { color: c.text, fontSize: 14, lineHeight: 20 },
-    mentionChip: { backgroundColor: c.chipBg, color: c.text, borderRadius: 4, paddingHorizontal: 4 },
-    mentionChipImg: { width: 14, height: 14, borderRadius: 3 },
-    promptInput: {
-        height: 128,
-        borderRadius: radius.md,
-        paddingHorizontal: 12,
-        paddingVertical: 8,
-        color: c.text,
-        fontSize: 14,
-        lineHeight: 20,
-        textAlignVertical: "top",
     },
     promptToolRow: { flexDirection: "row", alignItems: "center", gap: gap.sm, marginTop: 8 },
     promptTools: { flexDirection: "row", alignItems: "center", gap: gap.sm, paddingRight: gap.sm },
@@ -4369,6 +4609,39 @@ const useStyles = makeStyles((c) => ({
     boardPopTitle: { color: c.text, fontSize: font.md, fontWeight: "700" },
     boardRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.borderSoft },
     boardRowText: { color: c.text, fontSize: font.sm, flex: 1 },
+    mentionMenu: {
+        position: "absolute",
+        left: 0,
+        bottom: "100%",
+        marginBottom: 8,
+        width: 256,
+        maxWidth: "100%",
+        maxHeight: 224,
+        zIndex: 61,
+        padding: 4,
+        borderRadius: 12,
+        backgroundColor: c.surface,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: c.border,
+        shadowColor: "#000",
+        shadowOpacity: 0.16,
+        shadowRadius: 24,
+        shadowOffset: { width: 0, height: 10 },
+        elevation: 16,
+    },
+    mentionRow: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        minHeight: 48,
+        paddingHorizontal: 8,
+        paddingVertical: 6,
+        borderRadius: 8,
+    },
+    mentionRowActive: { backgroundColor: c.surfaceAlt },
+    mentionRowText: { flex: 1, minWidth: 0 },
+    mentionRowLabel: { color: c.text, fontSize: 12, fontWeight: "600" },
+    mentionRowSub: { color: c.textDim, fontSize: 11, marginTop: 2 },
     promptChip: {
         flexDirection: "row",
         alignItems: "center",
