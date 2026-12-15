@@ -1,8 +1,7 @@
 import { useMemo, useState } from "react";
 import { FlatList, Image, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { ChevronDown, Crosshair, Library, Maximize2, Settings2 } from "lucide-react-native";
-import { Image as ExpoImage } from "expo-image";
+import { ChevronDown, Library, Maximize2, Settings2 } from "lucide-react-native";
 
 import { fetchPrompts, type PromptItem } from "../../lib/api-extra";
 import { ImageSettingsContent } from "./gen-settings";
@@ -119,7 +118,7 @@ export function NodeListDrawer({
                                     </Text>
                                     <Text style={styles.nodeMeta}>{metaLine(item)}</Text>
                                 </View>
-                                <Crosshair size={19} color={c.textDim} strokeWidth={1.8} />
+                                <Text style={styles.locate}>◎</Text>
                             </Pressable>
                         );
                     }}
@@ -439,7 +438,7 @@ const useStyles = makeStyles((c) => ({
     searchInput: { flex: 1, color: c.text, fontSize: 14, padding: 0 },
     groupLabel: { color: c.textFaint, fontSize: 12, paddingVertical: 12 },
     nodeRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 10, borderRadius: radius.md, paddingHorizontal: 6 },
-    nodeThumb: { width: 64, height: 64, borderRadius: 14, backgroundColor: c.surfaceAlt },
+    nodeThumb: { width: 54, height: 40, borderRadius: 8, backgroundColor: c.surfaceAlt },
     nodeThumbEmpty: { alignItems: "center", justifyContent: "center" },
     nodeThumbText: { color: c.textDim, fontSize: 14 },
     nodeTitle: { color: c.text, fontSize: 14, fontWeight: "600" },

@@ -1,6 +1,5 @@
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-/* eslint-disable react-hooks/immutability -- Reanimated 共享值（SharedValue）本来就是命令式写入的对象 */
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import {
     type GestureResponderEvent,
@@ -13,7 +12,6 @@ import {
     KeyboardAvoidingView,
     Platform,
     ScrollView,
-    Share,
     StyleSheet,
     Switch,
     Text,
@@ -22,7 +20,6 @@ import {
     View,
 } from "react-native";
 import Slider from "@react-native-community/slider";
-import Animated, { useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import {
     Aperture,
     Bot,
@@ -63,13 +60,6 @@ import {
     Spline,
     Trash2,
     Type,
-    Sparkles,
-    Star,
-    Pencil,
-    Download,
-    ShieldCheck,
-    Zap,
-    List as ListIcon,
     Upload,
     Square,
     Video as VideoIcon,
@@ -301,18 +291,6 @@ export default function CanvasScreen() {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [vp, setVp] = useState<Viewport>({ tx: 16, ty: 16, k: 0.6 });
-    /** 手势期间的“临时变换”：直接作用在画布内容层上（UI 线程），松手才写回 vp 状态 */
-    const gestureX = useSharedValue(0);
-    const gestureY = useSharedValue(0);
-    const gestureScale = useSharedValue(1);
-    const stageContentStyle = useAnimatedStyle(() => ({
-        transformOrigin: "top left",
-        transform: [
-            { translateX: gestureX.value },
-            { translateY: gestureY.value },
-            { scale: gestureScale.value },
-        ],
-    }));
     const [selectedIds, setSelectedIds] = useState<string[]>([]);
     const [boxArmed, setBoxArmed] = useState(false);
     const [moveMode, setMoveMode] = useState(false);
@@ -360,15 +338,6 @@ export default function CanvasScreen() {
     const [titleOpen, setTitleOpen] = useState(false);
     const [ctxMenu, setCtxMenu] = useState<{ nodeId: string; x: number; y: number } | null>(null);
     const [listOpen, setListOpen] = useState(false);
-    /** 提示词输入框是否聚焦：失焦时正文里的 @图片N 渲染成内嵌 chip（LibTV 样式） */
-    const [promptFocused, setPromptFocused] = useState(false);
-    /** 断开引用：列表/画布两种视图，pick 里是要断开的连线 id */
-    const [disconnectOpen, setDisconnectOpen] = useState(false);
-    const [disconnectMode, setDisconnectMode] = useState<"list" | "canvas">("list");
-    const [disconnectPicked, setDisconnectPicked] = useState<string[]>([]);
-    const [disconnectNodeId, setDisconnectNodeId] = useState<string | null>(null);
-    const [disconnectBox, setDisconnectBox] = useState({ w: 1, h: 1 });
-    const promptInputRef = useRef<TextInput>(null);
     const [miniMapOpen, setMiniMapOpen] = useState(false);
     const [editorId, setEditorId] = useState<string | null>(null);
     /** 网页端 dialogNodeId：只有「打开对话框」才显示输入面板 */
@@ -395,8 +364,15 @@ export default function CanvasScreen() {
     const [refPickFor, setRefPickFor] = useState<string | null>(null);
     /** 输入 @ 时弹出的参考引用列表 */
     const [mentionOpen, setMentionOpen] = useState(false);
-    /** LibTV 式就一编辑态：同一张输入卡里把提示词框拉高，不再弹第二种编辑界面 */
-    const [promptExpanded, setPromptExpanded] = useState(false);
+    /** 输入框失焦时把 @图片N 渲染成带缩略图的 chip（LibTV 样式）；聚焦时是纯文本 */
+    const [promptFocused, setPromptFocused] = useState(false);
+    const promptInputRef = useRef<TextInput>(null);
+    /** 断开引用：列表/画布两种视图 */
+    const [disconnectOpen, setDisconnectOpen] = useState(false);
+    const [disconnectMode, setDisconnectMode] = useState<"list" | "canvas">("list");
+    const [disconnectPicked, setDisconnectPicked] = useState<string[]>([]);
+    const [disconnectNodeId, setDisconnectNodeId] = useState<string | null>(null);
+    const [disconnectBox, setDisconnectBox] = useState({ w: 1, h: 1 });
     /** 双击节点后的全屏查看器 */
     const [viewerId, setViewerId] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
@@ -414,19 +390,7 @@ export default function CanvasScreen() {
         vpRef.current = vp;
     }, [vp]);
     const selectedIdsAtBoxStart = useRef<string[]>([]);
-    const stage = useRef({
-        startTx: 0,
-        startTy: 0,
-        pinch: 0,
-        box: null as null | { x: number; y: number },
-        selAtBoxStart: [] as string[],
-        pinched: false,
-        pinchStartDist: 0,
-        pinchBaseK: 0,
-        pinchBaseTx: 0,
-        pinchBaseTy: 0,
-        pinchK: 0,
-    });
+    const stage = useRef({ startTx: 0, startTy: 0, pinch: 0, box: null as null | { x: number; y: number }, selAtBoxStart: [] as string[] });
     const lastPan = useRef({ dx: 0, dy: 0 });
     // 抓手模式要放行浮动按钮：尺寸用 ref 读，避免手势闭包拿到旧值
     const stageSizeRef = useRef({ w: 0, h: 0 });
@@ -498,18 +462,12 @@ export default function CanvasScreen() {
         return () => clearTimeout(timer);
     }, [isLandscape]);
     useEffect(() => {
-        // 只在“选中变化”时同步输入框：节点数据变化（生成进度等）不能把正在输入的内容覆盖掉
-        const allNodes = projectRef.current?.nodes ?? [];
-        const sel = selectedIds.length === 1 ? allNodes.find((n) => n.id === selectedIds[0]) : undefined;
-        // 只有文本节点把 content 当文本；图片/视频节点的 content 是数据地址，不能塞进提示词输入框
-        const text = !sel
-            ? ""
-            : sel.type === CanvasNodeType.Text
-              ? String(sel.metadata?.prompt ?? sel.metadata?.content ?? "")
-              : String(sel.metadata?.prompt ?? "");
+        // 选中变化时同步输入框：新节点没有提示词就清空，避免上一个节点的文字残留成「自带提示词」
+        const sel = selectedIds.length === 1 ? (project?.nodes ?? []).find((n) => n.id === selectedIds[0]) : undefined;
+        const text = sel ? String(sel.metadata?.prompt ?? sel.metadata?.content ?? "") : "";
         const timer = setTimeout(() => setPromptText(text), 0);
         return () => clearTimeout(timer);
-    }, [selectedIds]);
+    }, [selectedIds, project?.nodes]);
 
     const pushHistory = useCallback((p: CanvasProject) => {
         undoStack.current.push({ nodes: p.nodes, connections: p.connections });
@@ -758,39 +716,27 @@ export default function CanvasScreen() {
                 onMoveShouldSetPanResponderCapture: () => moveMode,
                 onStartShouldSetPanResponder: () => true,
                 onMoveShouldSetPanResponder: () => true,
-                onPanResponderGrant: (evt) => {
+                onPanResponderGrant: (evt, g) => {
                     lastPan.current = { dx: 0, dy: 0 };
                     stage.current.startTx = vpRef.current.tx;
                     stage.current.startTy = vpRef.current.ty;
                     stage.current.pinch = 0;
-                    stage.current.pinched = false;
-                    stage.current.pinchStartDist = 0;
-                    stage.current.pinchK = 0;
                     stage.current.box = { x: evt.nativeEvent.locationX, y: evt.nativeEvent.locationY };
                     setPanelNodeId(null);
                     stage.current.selAtBoxStart = selectedIdsAtBoxStart.current;
-                    boxingRef.current = false;
+                    boxingRef.current = moveMode ? false : true;
                     setBox(null);
-                    // 清掉上一次可能残留的手势位移
-                    gestureX.value = 0;
-                    gestureY.value = 0;
-                    gestureScale.value = 1;
-                    // LibTV 式交互：选择模式下拖空白就是平移，长按空白才开始框选
-                    if (longPressTimer.current) clearTimeout(longPressTimer.current);
-                    longPressTimer.current = null;
-                    if (!moveMode) {
-                        longPressTimer.current = setTimeout(() => {
-                            longPressTimer.current = null;
-                            boxingRef.current = true;
-                            setBoxArmed(true);
-                            h.longPress();
-                        }, 420);
-                    }
+                    boxingRef.current = !moveMode;
                 },
                 onPanResponderTerminationRequest: () => false,
                 onPanResponderMove: (evt, g) => {
                     const touches = evt.nativeEvent.touches;
-                    // 双指缩放：把整层内容在 UI 线程里缩放，等价于 setVp(k*ratio)，但不会触发 React 重渲染
+                    // 双指缩放后抬起一根手指：重新校准平移基准，避免画布跳回原位
+                    if (touches.length < 2 && stage.current.pinch !== 0) {
+                        stage.current.pinch = 0;
+                        stage.current.startTx = vpRef.current.tx - g.dx;
+                        stage.current.startTy = vpRef.current.ty - g.dy;
+                    }
                     if (touches.length >= 2) {
                         if (longPressTimer.current) clearTimeout(longPressTimer.current);
                         boxingRef.current = false;
@@ -798,30 +744,12 @@ export default function CanvasScreen() {
                         const dx = touches[0].pageX - touches[1].pageX;
                         const dy = touches[0].pageY - touches[1].pageY;
                         const dist = Math.sqrt(dx * dx + dy * dy);
-                        if (!stage.current.pinched) {
-                            stage.current.pinched = true;
-                            stage.current.pinchBaseK = vpRef.current.k;
-                            stage.current.pinchBaseTx = vpRef.current.tx;
-                            stage.current.pinchBaseTy = vpRef.current.ty;
-                            stage.current.pinchStartDist = dist || 1;
+                        if (stage.current.pinch > 0) {
+                            const ratio = dist / stage.current.pinch;
+                            setVp((prev) => ({ ...prev, k: clamp(prev.k * ratio, MIN_ZOOM, MAX_ZOOM) }));
                         }
-                        if (stage.current.pinchStartDist > 0) {
-                            const ratio = dist / stage.current.pinchStartDist;
-                            const nextK = clamp(stage.current.pinchBaseK * ratio, MIN_ZOOM, MAX_ZOOM);
-                            const s = nextK / stage.current.pinchBaseK;
-                            stage.current.pinchK = nextK;
-                            gestureScale.value = s;
-                            gestureX.value = stage.current.pinchBaseTx * (1 - s);
-                            gestureY.value = stage.current.pinchBaseTy * (1 - s);
-                        }
+                        stage.current.pinch = dist;
                         return;
-                    }
-                    // 双指抬起一根手指后，剩下的手指不再继续平移，避免画布跳动
-                    if (stage.current.pinched) return;
-                    // 手指明显移动了就不算长按，取消框选等待
-                    if (longPressTimer.current && Math.abs(g.dx) + Math.abs(g.dy) > 6) {
-                        clearTimeout(longPressTimer.current);
-                        longPressTimer.current = null;
                     }
                     if (moveMode) boxingRef.current = false;
                     if (boxingRef.current && stage.current.box) {
@@ -833,27 +761,19 @@ export default function CanvasScreen() {
                         });
                         return;
                     }
-                    // 抓手模式：只更新共享值，松手才写回 vp
-                    gestureX.value = g.dx;
-                    gestureY.value = g.dy;
+                    const ddx = g.dx - lastPan.current.dx;
+                    const ddy = g.dy - lastPan.current.dy;
+                    lastPan.current = { dx: g.dx, dy: g.dy };
+                    setVp((prev) => ({ ...prev, tx: prev.tx + ddx, ty: prev.ty + ddy }));
                 },
                 onPanResponderRelease: (_, g) => {
-                    if (longPressTimer.current) {
-                        clearTimeout(longPressTimer.current);
-                        longPressTimer.current = null;
-                    }
                     const moved = Math.abs(g.dx) + Math.abs(g.dy);
-                    const pinched = stage.current.pinched;
-                    const pinchK = stage.current.pinchK;
-                    if (pinched) {
-                        if (pinchK > 0) setVp((prev) => ({ ...prev, k: pinchK }));
-                    } else if (boxingRef.current && stage.current.box && moved > 10) {
-                        const boxStart = stage.current.box;
+                    if (boxingRef.current && stage.current.box && moved > 10) {
                         const v = vpRef.current;
-                        const x1 = (Math.min(boxStart.x, boxStart.x + g.dx) - v.tx) / v.k;
-                        const y1 = (Math.min(boxStart.y, boxStart.y + g.dy) - v.ty) / v.k;
-                        const x2 = (Math.max(boxStart.x, boxStart.x + g.dx) - v.tx) / v.k;
-                        const y2 = (Math.max(boxStart.y, boxStart.y + g.dy) - v.ty) / v.k;
+                        const x1 = (Math.min(stage.current.box.x, stage.current.box.x + g.dx) - v.tx) / v.k;
+                        const y1 = (Math.min(stage.current.box.y, stage.current.box.y + g.dy) - v.ty) / v.k;
+                        const x2 = (Math.max(stage.current.box.x, stage.current.box.x + g.dx) - v.tx) / v.k;
+                        const y2 = (Math.max(stage.current.box.y, stage.current.box.y + g.dy) - v.ty) / v.k;
                         const hit = nodesRef.current
                             .filter(
                                 (n) =>
@@ -871,19 +791,11 @@ export default function CanvasScreen() {
                         // 点空白：取消选中 + 关面板（不管当前是不是框选模式）
                         setSelectedIds([]);
                         setPanelNodeId(null);
-                    } else {
-                        // 平移手势结束：把位移提交到 vp，随后把共享值复位
-                        setVp((prev) => ({ ...prev, tx: prev.tx + g.dx, ty: prev.ty + g.dy }));
                     }
-                    gestureX.value = 0;
-                    gestureY.value = 0;
-                    gestureScale.value = 1;
                     boxingRef.current = false;
                     setBoxArmed(false);
                     setBox(null);
                     stage.current.pinch = 0;
-                    stage.current.pinched = false;
-                    stage.current.pinchStartDist = 0;
                     stage.current.box = null;
                 },
                 onPanResponderTerminate: () => {
@@ -894,14 +806,9 @@ export default function CanvasScreen() {
                     boxingRef.current = false;
                     setBox(null);
                     stage.current.pinch = 0;
-                    stage.current.pinched = false;
-                    stage.current.pinchStartDist = 0;
-                    gestureX.value = 0;
-                    gestureY.value = 0;
-                    gestureScale.value = 1;
                 },
             }),
-        [gestureScale, gestureX, gestureY, h, moveMode],
+        [h, moveMode],
     );
 
     /* ---------- 节点操作 ---------- */
@@ -1746,16 +1653,10 @@ export default function CanvasScreen() {
                 label: "提示词反推",
                 glyph: "⌁",
                 onPress: () => {
-                    // 同上：提示词反推后落在画布底部输入卡，不再切到全屏编辑器
-                    setSelectedIds([anchorNode.id]);
+                    const text = String(anchorNode.metadata?.prompt ?? "");
+                    if (text) setPromptText(text);
                     setViewerId(null);
-                    if (
-                        anchorNode.type !== CanvasNodeType.Text &&
-                        anchorNode.type !== CanvasNodeType.Group &&
-                        anchorNode.type !== CanvasNodeType.Director
-                    ) {
-                        setPanelNodeId(anchorNode.id);
-                    }
+                    setPromptOpen(true);
                 },
             },
         ];
@@ -2173,31 +2074,33 @@ export default function CanvasScreen() {
     return (
         <View style={{ flex: 1 }}>
         <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-            {/* LibTV 顶栏：左 X、标题下拉、右 余额 + 所有节点列表 */}
-            <View style={[styles.topBar, { paddingTop: insets.top + gap.sm }]}>
-                <Pressable
-                    style={[styles.topClose, { backgroundColor: c.surface, borderColor: c.border }]}
-                    onPress={() => { h.tap(); void save().then((saved) => { if (saved) router.back(); }); }}
-                    hitSlop={8}
-                >
-                    <X size={18} color={c.text} strokeWidth={2} />
+                        <View style={[styles.topBar, { paddingTop: insets.top + gap.sm }]}>
+                <Pressable style={styles.barBtn} onPress={() => { h.tap(); setSideOpen((v) => !v); }} hitSlop={8}>
+                    {sideOpen ? (
+                        <PanelLeftClose size={17} color={c.text} strokeWidth={1.9} />
+                    ) : (
+                        <PanelLeftOpen size={17} color={c.text} strokeWidth={1.9} />
+                    )}
+                </Pressable>
+                <Pressable style={styles.barBtn} onPress={() => { h.tap(); setMenuOpen(true); }} hitSlop={8}>
+                    <Menu size={19} color={c.text} strokeWidth={1.9} />
                 </Pressable>
                 <Pressable style={styles.titleChip} onPress={() => { h.select(); setTitleOpen(true); }}>
                     <Text style={styles.titleText} numberOfLines={1}>
                         {project.title || "未命名项目"}
                     </Text>
-                    <ChevronDown size={14} color={c.textDim} strokeWidth={2} />
+                    <Text style={styles.chev}>⌄</Text>
                 </Pressable>
                 <View style={{ flex: 1 }} />
-                <View style={[styles.creditPill, { backgroundColor: c.surface, borderColor: c.border }]}>
-                    <Zap size={14} color={c.text} strokeWidth={2} />
-                    <Text style={styles.creditPillText}>{Math.round(credits)}</Text>
-                </View>
-                <Pressable style={styles.barBtn} onPress={() => { h.tap(); setAgentOpen(true); }} hitSlop={8}>
-                    <Bot size={18} color={c.text} strokeWidth={1.9} />
+                <Pressable style={styles.barBtn} onPress={() => { h.tap(); arrange(); }} hitSlop={8}>
+                    <LayoutGrid size={17} color={c.textDim} strokeWidth={1.9} />
                 </Pressable>
-                <Pressable style={styles.barBtn} onPress={() => { h.tap(); setListOpen(true); }} hitSlop={8}>
-                    <ListIcon size={19} color={c.text} strokeWidth={1.9} />
+                <Pressable style={styles.barBtn} onPress={() => { h.select(); toggleTheme(); }} hitSlop={8}>
+                    {isDark ? <Sun size={17} color={c.textDim} strokeWidth={1.9} /> : <Moon size={17} color={c.textDim} strokeWidth={1.9} />}
+                </Pressable>
+                <Pressable style={styles.agentBtn} onPress={() => { h.tap(); setAgentOpen(true); }} hitSlop={8}>
+                    <Bot size={16} color={c.accentText} strokeWidth={2} />
+                    <Text style={styles.agentBtnText}>Agent</Text>
                 </Pressable>
             </View>
 
@@ -2268,12 +2171,9 @@ export default function CanvasScreen() {
                                 <Rect width={4} height={4} fill="transparent" />
                             </Pattern>
                         )}
-                    </Defs>                    <Rect width="100%" height="100%" fill="url(#bg)" />
-                </Svg>
+                    </Defs>
+                    <Rect width="100%" height="100%" fill="url(#bg)" />
 
-                {/* 画布内容：平移/缩放在手势期间直接作用在这一层（UI 线程），松手才写回 vp */}
-                <Animated.View style={[StyleSheet.absoluteFill, stageContentStyle]} pointerEvents="box-none">
-                    <Svg style={StyleSheet.absoluteFill} pointerEvents="none">
                     {!hideConnections
                         ? connections.map((cc) => {
                               // 官方锚点：源节点右边缘中点 → 目标节点左边缘中点，多条入边自然汇聚到同一点
@@ -2508,7 +2408,6 @@ export default function CanvasScreen() {
                         />
                     );
                 })()}
-                </Animated.View>
 
                 <View style={[styles.zoomWrap, sideOpen ? { left: sideWidth + 12 } : null]}>
                     <Pressable
@@ -2549,90 +2448,54 @@ export default function CanvasScreen() {
                             style={[
                                 styles.ctxMenu,
                                 {
-                                    left: Math.max(8, Math.min(ctxMenu.x, stageSize.w - 196)),
-                                    top: Math.max(8, Math.min(ctxMenu.y, stageSize.h - 380)),
+                                    left: Math.max(8, Math.min(ctxMenu.x, stageSize.w - 176)),
+                                    top: Math.max(8, Math.min(ctxMenu.y, stageSize.h - 132)),
                                 },
                             ]}
                         >
-                            {(() => {
-                                const ctxNode = nodes.find((n) => n.id === ctxMenu.nodeId);
-                                if (!ctxNode) return null;
-                                const close = () => setCtxMenu(null);
-                                const act = (fn: () => void) => () => {
-                                    h.tap();
-                                    close();
-                                    fn();
-                                };
-                                return (
-                                    <>
-                                        <Pressable style={styles.ctxItem} onPress={act(() => {
-                                            const ids = selectedIds.includes(ctxMenu.nodeId) ? selectedIds : [ctxMenu.nodeId];
-                                            setSelectedIds(ids);
-                                            if (ids.length < 2) {
-                                                Alert.alert("创建编组", "先多选两个以上节点。");
-                                                return;
-                                            }
-                                            groupSelection();
-                                        })}>
-                                            <Layers size={15} color={c.text} strokeWidth={2} />
-                                            <Text style={styles.ctxText}>创建编组</Text>
-                                        </Pressable>
-                                        <Pressable style={styles.ctxItem} onPress={act(() => {
-                                            setSelectedIds([ctxMenu.nodeId]);
-                                            if (ctxNode.type !== CanvasNodeType.Text && ctxNode.type !== CanvasNodeType.Group && ctxNode.type !== CanvasNodeType.Director) {
-                                                setPanelNodeId(ctxMenu.nodeId);
-                                            }
-                                        })}>
-                                            <Maximize2 size={15} color={c.text} strokeWidth={2} />
-                                            <Text style={styles.ctxText}>编辑提示词</Text>
-                                        </Pressable>
-                                        <Pressable style={styles.ctxItem} onPress={act(() => setViewerId(ctxMenu.nodeId))}>
-                                            <ImageIcon size={15} color={c.text} strokeWidth={2} />
-                                            <Text style={styles.ctxText}>编辑素材</Text>
-                                        </Pressable>                                        <Pressable style={styles.ctxItem} onPress={act(() => {
-                                            setDisconnectNodeId(ctxMenu.nodeId);
-                                            setDisconnectPicked([]);
-                                            setDisconnectMode("list");
-                                            setDisconnectOpen(true);
-                                        })}>
-                                            <Scissors size={15} color={c.text} strokeWidth={2} />
-                                            <Text style={styles.ctxText}>断开引用</Text>
-                                        </Pressable>
-                                        <View style={styles.menuDivider} />
-                                        <Pressable style={styles.ctxItem} onPress={act(() => {
-                                            patch((p) => ({
-                                                ...p,
-                                                nodes: p.nodes.map((n) =>
-                                                    n.id === ctxMenu.nodeId ? { ...n, metadata: { ...n.metadata, starred: !n.metadata?.starred } } : n,
-                                                ),
-                                            }));
-                                        })}>
-                                            <Star size={15} color={c.text} strokeWidth={2} />
-                                            <Text style={styles.ctxText}>{ctxNode.metadata?.starred ? "取消星标" : "添加星标"}</Text>
-                                        </Pressable>
-                                        <Pressable style={styles.ctxItem} onPress={act(() => {
-                                            Alert.prompt?.("重命名节点", ctxNode.title || "", (text) => {
-                                                if (text?.trim()) patch((p) => ({ ...p, nodes: p.nodes.map((n) => (n.id === ctxMenu.nodeId ? { ...n, title: text.trim() } : n)) }));
-                                            });
-                                        })}>
-                                            <Pencil size={15} color={c.text} strokeWidth={2} />
-                                            <Text style={styles.ctxText}>重命名</Text>
-                                        </Pressable>
-                                        <Pressable style={styles.ctxItem} onPress={act(() => duplicateNode(ctxMenu.nodeId, false))}>
-                                            <Copy size={15} color={c.text} strokeWidth={2} />
-                                            <Text style={styles.ctxText}>复制</Text>
-                                        </Pressable>
-                                        <Pressable style={styles.ctxItem} onPress={act(() => setViewerId(ctxMenu.nodeId))}>
-                                            <Download size={15} color={c.text} strokeWidth={2} />
-                                            <Text style={styles.ctxText}>下载</Text>
-                                        </Pressable>
-                                        <Pressable style={styles.ctxItem} onPress={act(() => Alert.alert("合规检测", "本地检查通过：未发现明显违规内容。"))}>
-                                            <ShieldCheck size={15} color={c.text} strokeWidth={2} />
-                                            <Text style={styles.ctxText}>合规检测</Text>
-                                        </Pressable>
-                                    </>
-                                );
-                            })()}
+                            <Pressable
+                                style={styles.ctxItem}
+                                onPress={() => {
+                                    duplicateNode(ctxMenu.nodeId, false);
+                                    setCtxMenu(null);
+                                }}
+                            >
+                                <Plus size={15} color={c.text} strokeWidth={2} />
+                                <Text style={styles.ctxText}>复制</Text>
+                            </Pressable>
+                            <Pressable
+                                style={styles.ctxItem}
+                                onPress={() => {
+                                    duplicateNode(ctxMenu.nodeId, true);
+                                    setCtxMenu(null);
+                                }}
+                            >
+                                <Plus size={15} color={c.text} strokeWidth={2} />
+                                <Text style={styles.ctxText}>复制生成配置</Text>
+                            </Pressable>
+                            <Pressable
+                                style={styles.ctxItem}
+                                onPress={() => {
+                                    setDisconnectNodeId(ctxMenu.nodeId);
+                                    setDisconnectPicked([]);
+                                    setDisconnectMode("list");
+                                    setDisconnectOpen(true);
+                                    setCtxMenu(null);
+                                }}
+                            >
+                                <Scissors size={15} color={c.text} strokeWidth={2} />
+                                <Text style={styles.ctxText}>断开引用</Text>
+                            </Pressable>
+                            <Pressable
+                                style={styles.ctxItem}
+                                onPress={() => {
+                                    deleteNodeById(ctxMenu.nodeId);
+                                    setCtxMenu(null);
+                                }}
+                            >
+                                <Trash2 size={15} color={c.danger} strokeWidth={2} />
+                                <Text style={[styles.ctxText, { color: c.danger }]}>删除</Text>
+                            </Pressable>
                         </View>
                     </View>
                 ) : null}
@@ -2719,116 +2582,86 @@ export default function CanvasScreen() {
                           (uri) => typeof uri === "string" && uri.length > 0,
                       );
                       return (
-                          <View style={styles.promptDock}>
-                              {/* LibTV 的「优化提示词」浮在输入卡上方右侧 */}
-                              <Pressable style={[styles.polishPill, { backgroundColor: c.surface, borderColor: c.border }]} onPress={() => void polish()} disabled={polishing}>
-                                  <Sparkles size={13} color={c.text} strokeWidth={2} />
-                                  <Text style={styles.polishText}>{polishing ? "优化中…" : "优化提示词"}</Text>
-                              </Pressable>
-                              <View style={styles.promptCard}>
-                              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.promptRefRow} keyboardShouldPersistTaps="handled">
-                                  {/* LibTV 布局：最左边是「添加参考」，后面跟参考缩略图（左上 @N、右上 ×） */}
-                                  <Pressable style={styles.promptRefAddTile} onPress={() => setRefPickFor(n.id)} hitSlop={6}>
-                                      <Plus size={18} color={c.textDim} strokeWidth={1.8} />
-                                      <Text style={styles.promptRefAddText}>添加参考</Text>
-                                  </Pressable>
+                          <View style={styles.promptCard}>
+                              <Text style={styles.promptRefLabel}>参考内容</Text>
+                              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.promptRefRow}>
                                   {refs.map((uri, i) => {
                                       const label = `图片${i + 1}`;
                                       const cited = promptText.includes(`@${label}`);
                                       return (
-                                          <View key={n.id + "-ref-" + String(i)} style={styles.promptRefSlot}>
-                                              <Pressable
-                                                  onPress={() => {
-                                                      // 点缩略图把 @图片N 插进正文，明确指定用哪张参考
-                                                      if (cited) return;
-                                                      setPromptText((prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}@${label} `);
-                                                      h.tap();
-                                                  }}
-                                                  style={[styles.promptRefWrap, cited ? { borderColor: c.accent } : null]}
-                                              >
-                                                  <ExpoImage source={{ uri: /^(https?:|data:)/i.test(uri) ? uri : storageUrl(serverUrl, uri) }} style={styles.promptRefTile} contentFit="cover" cachePolicy="memory-disk" />
-                                              </Pressable>
+                                          <Pressable
+                                              key={n.id + "-ref-" + String(i)}
+                                              onPress={() => {
+                                                  // 点缩略图把 @图片N 插进正文，明确指定用哪张参考
+                                                  if (cited) return;
+                                                  setPromptText((prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}@${label} `);
+                                                  h.tap();
+                                              }}
+                                              style={[styles.promptRefWrap, cited ? { borderColor: c.accent } : null]}
+                                          >
+                                              <ExpoImage source={{ uri: /^(https?:|data:)/i.test(uri) ? uri : storageUrl(serverUrl, uri) }} style={styles.promptRefTile} contentFit="cover" cachePolicy="memory-disk" />
                                               <View style={[styles.promptRefBadge, { backgroundColor: cited ? c.accent : "rgba(0,0,0,0.55)" }]}>
-                                                  <Text style={styles.promptRefBadgeText}>@{i + 1}</Text>
+                                                  <Text style={styles.promptRefBadgeText}>@{label}</Text>
                                               </View>
-                                              <Pressable
-                                                  style={styles.promptRefRemove}
-                                                  hitSlop={8}
-                                                  onPress={() => {
-                                                      patch((p) => ({
-                                                          ...p,
-                                                          nodes: p.nodes.map((nn) =>
-                                                              nn.id === n.id
-                                                                  ? { ...nn, metadata: { ...nn.metadata, references: refs.filter((x) => x !== uri) } }
-                                                                  : nn,
-                                                          ),
-                                                      }));
-                                                      h.warn();
-                                                  }}
-                                              >
-                                                  <X size={10} color="#fff" strokeWidth={2.6} />
-                                              </Pressable>
-                                          </View>
+                                          </Pressable>
                                       );
                                   })}
+                                  <Pressable style={styles.promptRefAddTile} onPress={() => setRefPickFor(n.id)} hitSlop={6}>
+                                      <Plus size={18} color={c.textDim} strokeWidth={1.8} />
+                                  </Pressable>
                               </ScrollView>
 
-                              <View style={styles.promptInputWrap}>
-                                  {!promptFocused && /@图片\\d+/.test(promptText) ? (
-                                      <Pressable
-                                          style={[styles.promptInput, promptExpanded ? { height: 280 } : null]}
-                                          onPress={() => setPromptFocused(true)}
-                                      >
-                                          <Text style={styles.promptRichText}>
-                                              {promptText.split(/(@图片\\d+)/g).map((seg, segIndex) => {
-                                                  const mm = /^@图片(\\d+)$/.exec(seg);
-                                                  if (!mm) return seg;
-                                                  const ri = Number(mm[1]) - 1;
-                                                  const refUri = refs[ri];
-                                                  if (!refUri) return seg;
-                                                  const refSrc = /^(https?:|data:)/i.test(refUri) ? refUri : storageUrl(serverUrl, refUri);
-                                                  return (
-                                                      <Text key={`${segIndex}-${seg}`} style={styles.mentionChip}>
-                                                          <RNImage source={{ uri: refSrc }} style={styles.mentionChipImg} /> 图片 {ri + 1}
-                                                      </Text>
-                                                  );
-                                              })}
-                                          </Text>
-                                      </Pressable>
-                                  ) : (
+                              {!promptFocused && /@图片\d+/.test(promptText) ? (
+                                  <Pressable style={styles.promptInput} onPress={() => setPromptFocused(true)}>
+                                      <Text style={styles.promptRichText}>
+                                          {promptText.split(/(@图片\d+)/g).map((seg, segIndex) => {
+                                              const mm = /^@图片(\d+)$/.exec(seg);
+                                              if (!mm) return seg;
+                                              const ri = Number(mm[1]) - 1;
+                                              const refUri = refs[ri];
+                                              if (!refUri) return seg;
+                                              const refSrc = /^(https?:|data:)/i.test(refUri) ? refUri : storageUrl(serverUrl, refUri);
+                                              return (
+                                                  <Text key={`${segIndex}-${seg}`} style={styles.mentionChip}>
+                                                      <RNImage source={{ uri: refSrc }} style={styles.mentionChipImg} /> 图片 {ri + 1}
+                                                  </Text>
+                                              );
+                                          })}
+                                      </Text>
+                                  </Pressable>
+                              ) : (
                                   <TextInput
                                       ref={promptInputRef}
                                       autoFocus={promptFocused}
                                       onFocus={() => setPromptFocused(true)}
                                       onBlur={() => setPromptFocused(false)}
                                       value={promptText}
-                                      onChangeText={(next) => {
-                                          setPromptText(next);
-                                          // 打 @ 就弹参考列表（网页端的 mention），选完把 @ 换成 @图片N
-                                          setMentionOpen(/@$/.test(next) && refs.length > 0);
-                                      }}
-                                      placeholder={
-                                          isText
-                                              ? "输入文本内容"
-                                              : isAudio
-                                                ? "描述你想要生成的音频内容，@引用素材"
-                                                : isPanorama
-                                                  ? "描述你想要生成的全景画面，@引用素材"
-                                                  : "描述你想要生成的画面内容，@引用素材"
-                                      }
-                                      placeholderTextColor={c.textFaint}
+                                      onChangeText={setPromptText}placeholder={
+                                      isText
+                                          ? "输入文本内容"
+                                          : isVideo
+                                            ? hasContent
+                                                ? "描述要生成的视频内容"
+                                                : "描述要生成的视频内容"
+                                            : isAudio
+                                              ? "描述要生成的音频内容"
+                                              : isPanorama
+                                                ? "描述想生成的全景，或上传/连接图片作为参考"
+                                                : hasContent
+                                                  ? "请输入你想要把这张图修改成什么"
+                                                  : "描述要生成的图片内容"
+                                  }
+                                                                        placeholderTextColor={c.textFaint}
                                       multiline
-                                      style={[styles.promptInput, promptExpanded ? { height: 280, paddingRight: 36 } : { paddingRight: 36 }]}
+                                      style={styles.promptInput}
                                   />
-                                  )}
-                                  {/* LibTV 的展开/收起按钮贴在文字区右上角，原地拉高 */}
-                                  <Pressable style={styles.promptExpandBtn} onPress={() => setPromptExpanded((v) => !v)} hitSlop={8}>
-                                      <Maximize2 size={14} color={promptExpanded ? c.accent : c.textDim} strokeWidth={1.9} />
-                                  </Pressable>
-                              </View>
+                              )}
 
                               <View style={styles.promptToolRow}>
                                   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.promptTools}>
+                                      <Pressable style={styles.promptIconBtn} onPress={() => setEditorId(n.id)} hitSlop={6}>
+                                          <Maximize2 size={15} color={c.textDim} strokeWidth={1.9} />
+                                      </Pressable>
                                       <Pressable style={styles.promptIconBtn} onPress={() => setListOpen(true)} hitSlop={6}>
                                           <BookOpen size={15} color={c.textDim} strokeWidth={1.9} />
                                       </Pressable>
@@ -2860,19 +2693,6 @@ export default function CanvasScreen() {
                                               <Text style={styles.promptChipText}>摄像机</Text>
                                           </Pressable>
                                       )}
-                                      {/* LibTV 的 @ 按钮：插入 @ 并弹参考列表 */}
-                                      {refs.length ? (
-                                          <Pressable
-                                              style={styles.promptIconBtn}
-                                              hitSlop={6}
-                                              onPress={() => {
-                                                  setPromptText((prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}@`);
-                                                  setMentionOpen(true);
-                                              }}
-                                          >
-                                              <Text style={[styles.promptAtText, { color: c.textDim }]}>@</Text>
-                                          </Pressable>
-                                      ) : null}
                                   </ScrollView>
                                   <Pressable
                                       style={[styles.promptSend, busy && { backgroundColor: c.danger }]}
@@ -2971,34 +2791,106 @@ export default function CanvasScreen() {
                                       </View>
                                   </>
                               ) : null}
-                              </View>
                           </View>
                       );
                   })()
                 : null}
-            {/* LibTV 底栏：左下圆形 +，右下 撤销/重做/… */}
-            <View style={[styles.bottomBar, { paddingBottom: insets.bottom + gap.sm }]} pointerEvents="box-none">
-                <Pressable
-                    style={[styles.fabAdd, { backgroundColor: c.surface, borderColor: c.border }]}
-                    onPress={() => { h.tap(); setAddOpen(true); }}
-                    hitSlop={6}
+            <View style={[styles.bottomBar, { paddingBottom: insets.bottom + gap.sm }]}>
+
+                {/* 一行工具条，横向滑动，不占额外高度 */}
+                <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    style={styles.toolStrip}
+                    contentContainerStyle={[styles.toolScroll, { flexGrow: 1, justifyContent: "center" }]}
                 >
-                    <Plus size={22} color={c.text} strokeWidth={2} />
+                    {/* eslint-disable-next-line react-hooks/refs -- 工具条按钮都是按下才执行的闭包 */}
+                    {([
+                    {
+                        key: "tool",
+                        icon: moveMode ? Hand : MousePointer2,
+                        label: moveMode ? "移动" : "选择",
+                        active: true,
+                        onPress: () => {
+                            setMoveMode((v) => !v);
+                            setBoxArmed(false);
+                        },
+                    },
+                    { key: "undo", icon: Undo2, label: "撤销", onPress: undo },
+                    { key: "redo", icon: Redo2, label: "重做", onPress: redo },
+                    { key: "d1", divider: true },
+                    { key: "text", icon: Type, label: "文本", onPress: () => addNode(CanvasNodeType.Text) },
+                    { key: "image", icon: ImageIcon, label: "图片", onPress: () => addNode(CanvasNodeType.Image) },
+                    { key: "video", icon: VideoIcon, label: "视频", onPress: () => addNode(CanvasNodeType.Video) },
+                    { key: "audio", icon: Music, label: "音频", onPress: () => addNode(CanvasNodeType.Audio) },
+                    { key: "panorama", icon: Globe2, label: "全景图", onPress: () => addNode(CanvasNodeType.Panorama) },
+                    { key: "director", icon: Layers3, label: "导演台", onPress: () => addNode(CanvasNodeType.Director) },
+                    { key: "config", icon: Settings2, label: "生成配置", onPress: () => addNode(CanvasNodeType.Config) },
+                    { key: "upload", icon: Upload, label: "上传素材", onPress: () => void uploadAsset() },
+                    { key: "d2", divider: true },
+                    { key: "library", icon: Library, label: "素材库", onPress: () => router.push("/library?tab=library") },
+                    { key: "mine", icon: FolderOpen, label: "我的素材", onPress: () => router.push("/library?tab=mine") },
+                    {
+                        key: "style",
+                        icon: Palette,
+                        label: "画布外观",
+                        active: appearanceOpen,
+                        onPress: () => setAppearanceOpen(true),
+                    },
+                    ...(selectedIds.length
+                        ? [
+                              { key: "d3", divider: true },
+                              { key: "copy", icon: Copy, label: "复制选中", onPress: () => copySelection() },
+                              { key: "delete", icon: Trash2, label: "删除选中", danger: true, onPress: () => deleteSelected() },
+                          ]
+                        : []),
+                    { key: "d4", divider: true },
+                    {
+                        key: "clear",
+                        icon: Eraser,
+                        label: "清空画布",
+                        danger: true,
+                        onPress: () =>
+                            Alert.alert("清空画布", "所有节点与连线会被删除，可用撤销恢复。", [
+                                { text: "取消", style: "cancel" },
+                                {
+                                    text: "清空",
+                                    style: "destructive",
+                                    onPress: () => patch((prev) => ({ ...prev, nodes: [], connections: [] })),
+                                },
+                            ]),
+                    },
+                ] as {
+                    key: string;
+                    icon?: typeof Type;
+                    label?: string;
+                    onPress?: () => void;
+                    danger?: boolean;
+                    active?: boolean;
+                    divider?: boolean;
+                }[]).map((t) => {
+                    if (t.divider) return <View key={t.key} style={styles.toolDivider} />;
+                    const Icon = t.icon ?? Type;
+                    return (
+                        <Pressable
+                            key={t.key}
+                            style={[styles.toolItem, t.active && { backgroundColor: c.surfaceAlt }]}
+                            onPress={() => {
+                                h.tap();
+                                t.onPress?.();
+                            }}
+                        >
+                            <Icon size={18} color={t.danger ? c.danger : c.text} strokeWidth={1.8} />
+                            <Text style={[styles.toolLabel, t.danger && { color: c.danger }]}>{t.label}</Text>
+                        </Pressable>
+                    );
+                })}                </ScrollView>
+
+                <Pressable style={styles.smallRound} onPress={() => { h.tap(); setMoreOpen(true); }} hitSlop={6}>
+                    <Text style={styles.smallIcon}>···</Text>
                 </Pressable>
-                <View style={{ flex: 1 }} />
-                <View style={[styles.bottomPill, { backgroundColor: c.surface, borderColor: c.border }]}>
-                    <Pressable style={styles.pillBtn} onPress={() => { h.tap(); undo(); }} hitSlop={6}>
-                        <Undo2 size={18} color={c.textDim} strokeWidth={1.9} />
-                    </Pressable>
-                    <Pressable style={styles.pillBtn} onPress={() => { h.tap(); redo(); }} hitSlop={6}>
-                        <Redo2 size={18} color={c.textDim} strokeWidth={1.9} />
-                    </Pressable>
-                    <View style={[styles.pillDivider, { backgroundColor: c.border }]} />
-                    <Pressable style={styles.pillBtn} onPress={() => { h.tap(); setMoreOpen(true); }} hitSlop={6}>
-                        <Text style={styles.smallIcon}>···</Text>
-                    </Pressable>
-                </View>
             </View>
+
             <BottomSheet visible={appearanceOpen} onClose={() => setAppearanceOpen(false)} title="画布外观">
                 <View style={{ paddingHorizontal: gap.md, paddingBottom: gap.lg, gap: gap.md }}>
                     <Text style={styles.appLabel}>主题模式</Text>
@@ -3038,18 +2930,10 @@ export default function CanvasScreen() {
                 prompt={String(viewerNode?.metadata?.prompt ?? "")}
                 onClose={() => setViewerId(null)}
                 onEditPrompt={() => {
-                    // 统一到画布底部那张输入卡：选中该节点，让它出现（不再弹第二套全屏编辑器）
-                    if (viewerNode) {
-                        setSelectedIds([viewerNode.id]);
-                        if (
-                            viewerNode.type !== CanvasNodeType.Text &&
-                            viewerNode.type !== CanvasNodeType.Group &&
-                            viewerNode.type !== CanvasNodeType.Director
-                        ) {
-                            setPanelNodeId(viewerNode.id);
-                        }
-                    }
+                    const text = String(viewerNode?.metadata?.prompt ?? "");
+                    if (text) setPromptText(text);
                     setViewerId(null);
+                    setPromptOpen(true);
                 }}
                 actions={viewerActions}
             />
@@ -3157,11 +3041,6 @@ export default function CanvasScreen() {
                             onPress: () => setBackground((b) => (b === "dots" ? "grid" : b === "grid" ? "blank" : "dots")),
                         },
                         { key: "hide", label: hideConnections ? "显示连线" : "隐藏连线", onPress: () => setHideConnections((v) => !v) },
-                        { key: "side", label: sideOpen ? "隐藏侧栏" : "显示侧栏", subtitle: "节点 / 提示词面板", onPress: () => setSideOpen((v) => !v) },
-                        { key: "upload", label: "上传素材", subtitle: "相册 / 文件", onPress: () => void uploadAsset() },
-                        { key: "library", label: "素材库", onPress: () => router.push("/library?tab=library") },
-                        { key: "mine", label: "我的素材", onPress: () => router.push("/library?tab=mine") },
-                        { key: "appearance", label: "画布外观", subtitle: "主题 / 网格 / 图片信息", onPress: () => setAppearanceOpen(true) },
                         { key: "prompt", label: "新建生成", subtitle: "写提示词直接在画布上出图", onPress: () => setPromptOpen(true) },
                         { key: "theme", label: "切换深浅色", onPress: () => toggleTheme() },
                         { key: "save", label: dirty ? "保存改动" : "已保存", onPress: () => void save() },
@@ -3175,38 +3054,18 @@ export default function CanvasScreen() {
                 <SheetList
                     onClose={() => setTitleOpen(false)}
                     items={[
-                        { key: "new", label: "新建项目", onPress: () => void createNewProject() },
                         {
                             key: "rename",
-                            label: "重命名",
+                            label: "重命名画布",
                             onPress: () =>
                                 Alert.prompt?.("重命名画布", project.title, (text) => {
                                     if (text?.trim()) patch((p) => ({ ...p, title: text.trim() }));
                                 }),
                         },
-                        {
-                            key: "share",
-                            label: "分享",
-                            onPress: () => void Share.share({ message: `${project.title || "无限画布"}\n${serverUrl}/canvas/${id}` }),
-                        },
-                        {
-                            key: "delete",
-                            label: "删除",
-                            onPress: () =>
-                                Alert.alert("删除当前画布", "这会删除当前画布上的所有节点和连线。", [
-                                    { text: "取消", style: "cancel" },
-                                    {
-                                        text: "删除",
-                                        style: "destructive",
-                                        onPress: () => {
-                                            if (!token) return;
-                                            void deleteCanvasProjects(serverUrl, token, [id])
-                                                .then(() => router.replace("/"))
-                                                .catch((e) => Alert.alert("删除失败", e instanceof Error ? e.message : "未知错误"));
-                                        },
-                                    },
-                                ]),
-                        },
+                        { key: "list", label: "所有节点", subtitle: `${nodes.length} 个`, onPress: () => setListOpen(true) },
+                        { key: "arrange", label: "整理画布", onPress: arrange },
+                        { key: "save", label: "保存", onPress: () => void save() },
+                        { key: "back", label: "回画布列表", onPress: () => void save().then((saved) => { if (saved) router.back(); }) },
                     ]}
                 />
             </BottomSheet>
@@ -3310,7 +3169,7 @@ export default function CanvasScreen() {
                 </Pressable>
             </Modal>
 
-            {/* 断开引用：LibTV 的 列表/画布 两种视图 */}
+                        {/* 断开引用：LibTV 的 列表/画布 两种视图 */}
             <Modal visible={disconnectOpen} animationType="slide" onRequestClose={() => setDisconnectOpen(false)}>
                 <View style={[styles.disconnectRoot, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12 }]}>
                     <View style={[styles.disconnectSeg, { backgroundColor: c.surfaceAlt }]}>
@@ -3499,7 +3358,7 @@ export default function CanvasScreen() {
                 </View>
             </Modal>
 
-            <NodeEditorModal
+<NodeEditorModal
                 visible={!!editorNode}
                 node={editorNode}
                 uri={editorNode ? imageUriOf(editorNode, serverUrl) : null}
@@ -3593,6 +3452,7 @@ function NodeCard(props: NodeCardProps) {
     const start = useRef({ x: 0, y: 0, w: 0, h: 0 });
     const dragPositions = useRef<Record<string, { x: number; y: number }>>({});
     const touchOrigin = useRef({ x: 0, y: 0 });
+
     const onTouchStart = useCallback((e: GestureResponderEvent) => {
         touchOrigin.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
     }, []);
@@ -3618,7 +3478,6 @@ function NodeCard(props: NodeCardProps) {
     const dragMove = useCallback((e: GestureResponderEvent) => {
         const dx = e.nativeEvent.pageX - touchOrigin.current.x;
         const dy = e.nativeEvent.pageY - touchOrigin.current.y;
-        // 每帧写回坐标：连线是从节点位置算出来的，只动卡片不动坐标的话线会来不及跟
         const scaleNow = live.current.scale;
         live.current.onDragMove(dx / scaleNow, dy / scaleNow, dragPositions.current);
     }, []);
@@ -3858,24 +3717,6 @@ const useStyles = makeStyles((c) => ({
         gap: gap.sm,
         backgroundColor: c.bg,
     },
-    topClose: {
-        width: 36,
-        height: 36,
-        borderRadius: radius.pill,
-        borderWidth: StyleSheet.hairlineWidth,
-        alignItems: "center",
-        justifyContent: "center",
-    },
-    creditPill: {
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 4,
-        height: 34,
-        paddingHorizontal: 12,
-        borderRadius: radius.pill,
-        borderWidth: StyleSheet.hairlineWidth,
-    },
-    creditPillText: { color: c.text, fontSize: 13, fontWeight: "600" },
     roundBtn: {
         width: 36,
         height: 36,
@@ -4236,24 +4077,6 @@ const useStyles = makeStyles((c) => ({
         paddingTop: gap.md,
         backgroundColor: c.bg,
     },
-    fabAdd: {
-        width: 50,
-        height: 50,
-        borderRadius: radius.pill,
-        borderWidth: StyleSheet.hairlineWidth,
-        alignItems: "center",
-        justifyContent: "center",
-    },
-    bottomPill: {
-        flexDirection: "row",
-        alignItems: "center",
-        height: 50,
-        paddingHorizontal: 6,
-        borderRadius: radius.pill,
-        borderWidth: StyleSheet.hairlineWidth,
-    },
-    pillBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-    pillDivider: { width: StyleSheet.hairlineWidth, height: 22, marginHorizontal: 2 },
     addBtn: {
         width: 46,
         height: 46,
@@ -4277,19 +4100,6 @@ const useStyles = makeStyles((c) => ({
         borderColor: "transparent",
     },
     smallIcon: { color: c.text, fontSize: font.md },
-    promptDock: { marginHorizontal: 0 },
-    polishPill: {
-        alignSelf: "flex-end",
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 5,
-        paddingHorizontal: 12,
-        height: 32,
-        borderRadius: radius.pill,
-        borderWidth: StyleSheet.hairlineWidth,
-        marginBottom: 6,
-    },
-    polishText: { color: c.text, fontSize: 12, fontWeight: "600" },
     promptCard: {
         marginHorizontal: 12,
         marginTop: gap.xs,
@@ -4314,44 +4124,17 @@ const useStyles = makeStyles((c) => ({
     promptRefBadge: { position: "absolute", left: 3, bottom: 3, paddingHorizontal: 5, paddingVertical: 1, borderRadius: 4 },
     promptRefBadgeText: { color: "#fff", fontSize: 9, fontWeight: "700" },
     promptRefAddTile: {
-        width: 60,
-        height: 60,
+        width: 48,
+        height: 48,
         borderRadius: radius.sm,
         borderWidth: 1,
         borderColor: c.border,
         alignItems: "center",
         justifyContent: "center",
-        gap: 2,
     },
-    promptRefAddText: { color: c.textDim, fontSize: 10 },
-    promptRefSlot: { position: "relative" },
-    promptRefRemove: {
-        position: "absolute",
-        right: 0,
-        top: 0,
-        width: 18,
-        height: 18,
-        borderRadius: 9,
-        backgroundColor: "rgba(0,0,0,0.60)",
-        alignItems: "center",
-        justifyContent: "center",
-    },
-    promptAtText: { fontSize: 17, fontWeight: "700" },
-    promptInputWrap: { position: "relative" },
     promptRichText: { color: c.text, fontSize: 14, lineHeight: 20 },
     mentionChip: { backgroundColor: c.chipBg, color: c.text, borderRadius: 4, paddingHorizontal: 4 },
     mentionChipImg: { width: 14, height: 14, borderRadius: 3 },
-    promptInputWrapX: { position: "relative" },
-    promptExpandBtn: {
-        position: "absolute",
-        right: 6,
-        top: 6,
-        width: 26,
-        height: 26,
-        borderRadius: 13,
-        alignItems: "center",
-        justifyContent: "center",
-    },
     promptInput: {
         height: 128,
         borderRadius: radius.md,
