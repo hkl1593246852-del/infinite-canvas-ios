@@ -2655,56 +2655,82 @@ export default function CanvasScreen() {
                       );
                       return (
                           <View style={styles.promptCard}>
-                              <Text style={styles.promptRefLabel}>参考内容</Text>
-                              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.promptRefRow}>
+                              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.promptRefRow} keyboardShouldPersistTaps="handled">
+                                  {/* LibTV 布局：最左边是「添加参考」，后面跟参考缩略图（左上 @N、右上 ×） */}
+                                  <Pressable style={styles.promptRefAddTile} onPress={() => setRefPickFor(n.id)} hitSlop={6}>
+                                      <Plus size={18} color={c.textDim} strokeWidth={1.8} />
+                                      <Text style={styles.promptRefAddText}>添加参考</Text>
+                                  </Pressable>
                                   {refs.map((uri, i) => {
                                       const label = `图片${i + 1}`;
                                       const cited = promptText.includes(`@${label}`);
                                       return (
-                                          <Pressable
-                                              key={n.id + "-ref-" + String(i)}
-                                              onPress={() => {
-                                                  // 点缩略图把 @图片N 插进正文，明确指定用哪张参考
-                                                  if (cited) return;
-                                                  setPromptText((prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}@${label} `);
-                                                  h.tap();
-                                              }}
-                                              style={[styles.promptRefWrap, cited ? { borderColor: c.accent } : null]}
-                                          >
-                                              <ExpoImage source={{ uri: /^(https?:|data:)/i.test(uri) ? uri : storageUrl(serverUrl, uri) }} style={styles.promptRefTile} contentFit="cover" cachePolicy="memory-disk" />
+                                          <View key={n.id + "-ref-" + String(i)} style={styles.promptRefSlot}>
+                                              <Pressable
+                                                  onPress={() => {
+                                                      // 点缩略图把 @图片N 插进正文，明确指定用哪张参考
+                                                      if (cited) return;
+                                                      setPromptText((prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}@${label} `);
+                                                      h.tap();
+                                                  }}
+                                                  style={[styles.promptRefWrap, cited ? { borderColor: c.accent } : null]}
+                                              >
+                                                  <ExpoImage source={{ uri: /^(https?:|data:)/i.test(uri) ? uri : storageUrl(serverUrl, uri) }} style={styles.promptRefTile} contentFit="cover" cachePolicy="memory-disk" />
+                                              </Pressable>
                                               <View style={[styles.promptRefBadge, { backgroundColor: cited ? c.accent : "rgba(0,0,0,0.55)" }]}>
-                                                  <Text style={styles.promptRefBadgeText}>@{label}</Text>
+                                                  <Text style={styles.promptRefBadgeText}>@{i + 1}</Text>
                                               </View>
-                                          </Pressable>
+                                              <Pressable
+                                                  style={styles.promptRefRemove}
+                                                  hitSlop={8}
+                                                  onPress={() => {
+                                                      patch((p) => ({
+                                                          ...p,
+                                                          nodes: p.nodes.map((nn) =>
+                                                              nn.id === n.id
+                                                                  ? { ...nn, metadata: { ...nn.metadata, references: refs.filter((x) => x !== uri) } }
+                                                                  : nn,
+                                                          ),
+                                                      }));
+                                                      h.warn();
+                                                  }}
+                                              >
+                                                  <X size={10} color="#fff" strokeWidth={2.6} />
+                                              </Pressable>
+                                          </View>
                                       );
                                   })}
-                                  <Pressable style={styles.promptRefAddTile} onPress={() => setRefPickFor(n.id)} hitSlop={6}>
-                                      <Plus size={18} color={c.textDim} strokeWidth={1.8} />
-                                  </Pressable>
                               </ScrollView>
 
-                              <TextInput
-                                  value={promptText}
-                                  onChangeText={setPromptText}
-                                  placeholder={
-                                      isText
-                                          ? "输入文本内容"
-                                          : isAudio
-                                            ? "描述你想要生成的音频内容，@引用素材"
-                                            : isPanorama
-                                              ? "描述你想要生成的全景画面，@引用素材"
-                                              : "描述你想要生成的画面内容，@引用素材"
-                                  }
-                                  placeholderTextColor={c.textFaint}
-                                  multiline
-                                  style={[styles.promptInput, promptExpanded ? { height: 300 } : null]}
-                              />
+                              <View style={styles.promptInputWrap}>
+                                  <TextInput
+                                      value={promptText}
+                                      onChangeText={(next) => {
+                                          setPromptText(next);
+                                          // 打 @ 就弹参考列表（网页端的 mention），选完把 @ 换成 @图片N
+                                          setMentionOpen(/@$/.test(next) && refs.length > 0);
+                                      }}
+                                      placeholder={
+                                          isText
+                                              ? "输入文本内容"
+                                              : isAudio
+                                                ? "描述你想要生成的音频内容，@引用素材"
+                                                : isPanorama
+                                                  ? "描述你想要生成的全景画面，@引用素材"
+                                                  : "描述你想要生成的画面内容，@引用素材"
+                                      }
+                                      placeholderTextColor={c.textFaint}
+                                      multiline
+                                      style={[styles.promptInput, promptExpanded ? { height: 280, paddingRight: 36 } : { paddingRight: 36 }]}
+                                  />
+                                  {/* LibTV 的展开/收起按钮贴在文字区右上角，原地拉高 */}
+                                  <Pressable style={styles.promptExpandBtn} onPress={() => setPromptExpanded((v) => !v)} hitSlop={8}>
+                                      <Maximize2 size={14} color={promptExpanded ? c.accent : c.textDim} strokeWidth={1.9} />
+                                  </Pressable>
+                              </View>
 
                               <View style={styles.promptToolRow}>
                                   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.promptTools}>
-                                      <Pressable style={styles.promptIconBtn} onPress={() => setPromptExpanded((v) => !v)} hitSlop={6}>
-                                          <Maximize2 size={15} color={promptExpanded ? c.accent : c.textDim} strokeWidth={1.9} />
-                                      </Pressable>
                                       <Pressable style={styles.promptIconBtn} onPress={() => setListOpen(true)} hitSlop={6}>
                                           <BookOpen size={15} color={c.textDim} strokeWidth={1.9} />
                                       </Pressable>
@@ -2736,6 +2762,19 @@ export default function CanvasScreen() {
                                               <Text style={styles.promptChipText}>摄像机</Text>
                                           </Pressable>
                                       )}
+                                      {/* LibTV 的 @ 按钮：插入 @ 并弹参考列表 */}
+                                      {refs.length ? (
+                                          <Pressable
+                                              style={styles.promptIconBtn}
+                                              hitSlop={6}
+                                              onPress={() => {
+                                                  setPromptText((prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}@`);
+                                                  setMentionOpen(true);
+                                              }}
+                                          >
+                                              <Text style={[styles.promptAtText, { color: c.textDim }]}>@</Text>
+                                          </Pressable>
+                                      ) : null}
                                   </ScrollView>
                                   <Pressable
                                       style={[styles.promptSend, busy && { backgroundColor: c.danger }]}
@@ -3962,11 +4001,37 @@ const useStyles = makeStyles((c) => ({
     promptRefBadge: { position: "absolute", left: 3, bottom: 3, paddingHorizontal: 5, paddingVertical: 1, borderRadius: 4 },
     promptRefBadgeText: { color: "#fff", fontSize: 9, fontWeight: "700" },
     promptRefAddTile: {
-        width: 48,
-        height: 48,
+        width: 60,
+        height: 60,
         borderRadius: radius.sm,
         borderWidth: 1,
         borderColor: c.border,
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 2,
+    },
+    promptRefAddText: { color: c.textDim, fontSize: 10 },
+    promptRefSlot: { position: "relative" },
+    promptRefRemove: {
+        position: "absolute",
+        right: 0,
+        top: 0,
+        width: 18,
+        height: 18,
+        borderRadius: 9,
+        backgroundColor: "rgba(0,0,0,0.60)",
+        alignItems: "center",
+        justifyContent: "center",
+    },
+    promptAtText: { fontSize: 17, fontWeight: "700" },
+    promptInputWrap: { position: "relative" },
+    promptExpandBtn: {
+        position: "absolute",
+        right: 6,
+        top: 6,
+        width: 26,
+        height: 26,
+        borderRadius: 13,
         alignItems: "center",
         justifyContent: "center",
     },
