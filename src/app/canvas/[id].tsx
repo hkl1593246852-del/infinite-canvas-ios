@@ -1140,15 +1140,16 @@ export default function CanvasScreen() {
             if (!target || !anchorPos) return;
             // 其它被拖动的节点也一起移动，吸附时只对齐没被拖的那些
             const stationary = nodesRef.current.filter((n) => !positions[n.id]);
+            const raw = { x: anchorPos.x + dx, y: anchorPos.y + dy };
             const snapped = snapPosition(
-                { ...target, position: anchorPos },
-                { x: anchorPos.x, y: anchorPos.y },
+                { ...target, position: raw },
+                raw,
                 stationary,
                 vpRef.current.k,
                 snapLatch.current,
             );
-            const offX = snapped.x - anchorPos.x;
-            const offY = snapped.y - anchorPos.y;
+            const offX = snapped.x - raw.x;
+            const offY = snapped.y - raw.y;
             if (guidesRef.current.x !== snapped.guideX || guidesRef.current.y !== snapped.guideY) {
                 guidesRef.current = { x: snapped.guideX, y: snapped.guideY };
                 setGuides(guidesRef.current);
