@@ -6,6 +6,7 @@ import {
     type GestureResponderEvent,
     ActivityIndicator,
     Alert,
+    Image as RNImage,
     Modal,
     PanResponder,
     Pressable,
@@ -2783,10 +2784,12 @@ export default function CanvasScreen() {
                                                   const mm = /^@图片(\\d+)$/.exec(seg);
                                                   if (!mm) return seg;
                                                   const ri = Number(mm[1]) - 1;
-                                                  if (!refs[ri]) return seg;
+                                                  const refUri = refs[ri];
+                                                  if (!refUri) return seg;
+                                                  const refSrc = /^(https?:|data:)/i.test(refUri) ? refUri : storageUrl(serverUrl, refUri);
                                                   return (
                                                       <Text key={`${segIndex}-${seg}`} style={styles.mentionChip}>
-                                                          图片 {ri + 1}
+                                                          <RNImage source={{ uri: refSrc }} style={styles.mentionChipImg} /> 图片 {ri + 1}
                                                       </Text>
                                                   );
                                               })}
@@ -4336,7 +4339,8 @@ const useStyles = makeStyles((c) => ({
     promptAtText: { fontSize: 17, fontWeight: "700" },
     promptInputWrap: { position: "relative" },
     promptRichText: { color: c.text, fontSize: 14, lineHeight: 20 },
-    mentionChip: { backgroundColor: c.chipBg, color: c.text, borderRadius: 4 },
+    mentionChip: { backgroundColor: c.chipBg, color: c.text, borderRadius: 4, paddingHorizontal: 4 },
+    mentionChipImg: { width: 14, height: 14, borderRadius: 3 },
     promptInputWrapX: { position: "relative" },
     promptExpandBtn: {
         position: "absolute",
