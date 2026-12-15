@@ -38,6 +38,7 @@ import {
     Settings2,
     Undo2,
     ArrowUp,
+    AtSign,
     BookOpen,
     ChevronDown,
     Copy,
@@ -1711,7 +1712,7 @@ export default function CanvasScreen() {
             const proj = projectRef.current;
             const node = proj?.nodes.find((n) => n.id === nodeId);
             const list = ((node?.metadata?.references ?? []) as string[]).filter(Boolean);
-            const cited = [...text.matchAll(/@图片(\\d+)/g)]
+            const cited = [...text.matchAll(/@图片(\d+)/g)]
                 .map((m) => Number(m[1]) - 1)
                 .filter((i) => i >= 0 && i < list.length);
             const picked = cited.length ? [...new Set(cited)].map((i) => list[i]) : list;
@@ -2636,7 +2637,11 @@ export default function CanvasScreen() {
                                       onFocus={() => setPromptFocused(true)}
                                       onBlur={() => setPromptFocused(false)}
                                       value={promptText}
-                                      onChangeText={setPromptText}placeholder={
+                                      onChangeText={(next) => {
+                                          setPromptText(next);
+                                          // 打 @ 就弹参考列表，选一条把 @ 换成 @图片N（LibTV 的 mention）
+                                          setMentionOpen(/@$/.test(next) && refs.length > 0);
+                                      }}placeholder={
                                       isText
                                           ? "输入文本内容"
                                           : isVideo
@@ -2693,6 +2698,20 @@ export default function CanvasScreen() {
                                               <Text style={styles.promptChipText}>摄像机</Text>
                                           </Pressable>
                                       )}
+                                      <Pressable
+                                          style={styles.promptIconBtn}
+                                          onPress={() => {
+                                              // LibTV 工具条上的 @：有参考就弹引用列表，没参考就去添加
+                                              if (refs.length === 0) {
+                                                  setRefPickFor(n.id);
+                                                  return;
+                                              }
+                                              setMentionOpen(true);
+                                          }}
+                                          hitSlop={6}
+                                      >
+                                          <AtSign size={15} color={c.textDim} strokeWidth={1.9} />
+                                      </Pressable>
                                   </ScrollView>
                                   <Pressable
                                       style={[styles.promptSend, busy && { backgroundColor: c.danger }]}
@@ -2718,8 +2737,13 @@ export default function CanvasScreen() {
                                                       key={`m-${n.id}-${ri}`}
                                                       style={styles.boardRow}
                                                       onPress={() => {
-                                                          setPromptText((prev) => prev.replace(/@$/, `@图片${ri + 1} `));
+                                                          setPromptText((prev) =>
+                                                              /@$/.test(prev)
+                                                                  ? prev.replace(/@$/, `@图片${ri + 1} `)
+                                                                  : `${prev}${prev && !prev.endsWith(" ") ? " " : ""}@图片${ri + 1} `,
+                                                          );
                                                           setMentionOpen(false);
+                                                          h.tap();
                                                       }}
                                                   >
                                                       <ExpoImage source={{ uri: /^(https?:|data:)/i.test(uri) ? uri : storageUrl(serverUrl, uri) }} style={styles.mentionThumb} contentFit="cover" cachePolicy="memory-disk" />
