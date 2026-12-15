@@ -377,6 +377,8 @@ export default function CanvasScreen() {
     const [refPickFor, setRefPickFor] = useState<string | null>(null);
     /** 输入 @ 时弹出的参考引用列表 */
     const [mentionOpen, setMentionOpen] = useState(false);
+    /** LibTV 式就一编辑态：同一张输入卡里把提示词框拉高，不再弹第二种编辑界面 */
+    const [promptExpanded, setPromptExpanded] = useState(false);
     /** 双击节点后的全屏查看器 */
     const [viewerId, setViewerId] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
@@ -1726,10 +1728,16 @@ export default function CanvasScreen() {
                 label: "提示词反推",
                 glyph: "⌁",
                 onPress: () => {
-                    const text = String(anchorNode.metadata?.prompt ?? "");
-                    if (text) setPromptText(text);
+                    // 同上：提示词反推后落在画布底部输入卡，不再切到全屏编辑器
+                    setSelectedIds([anchorNode.id]);
                     setViewerId(null);
-                    setPromptOpen(true);
+                    if (
+                        anchorNode.type !== CanvasNodeType.Text &&
+                        anchorNode.type !== CanvasNodeType.Group &&
+                        anchorNode.type !== CanvasNodeType.Director
+                    ) {
+                        setPanelNodeId(anchorNode.id);
+                    }
                 },
             },
         ];
@@ -2689,13 +2697,13 @@ export default function CanvasScreen() {
                                   }
                                   placeholderTextColor={c.textFaint}
                                   multiline
-                                  style={styles.promptInput}
+                                  style={[styles.promptInput, promptExpanded ? { height: 300 } : null]}
                               />
 
                               <View style={styles.promptToolRow}>
                                   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.promptTools}>
-                                      <Pressable style={styles.promptIconBtn} onPress={() => setEditorId(n.id)} hitSlop={6}>
-                                          <Maximize2 size={15} color={c.textDim} strokeWidth={1.9} />
+                                      <Pressable style={styles.promptIconBtn} onPress={() => setPromptExpanded((v) => !v)} hitSlop={6}>
+                                          <Maximize2 size={15} color={promptExpanded ? c.accent : c.textDim} strokeWidth={1.9} />
                                       </Pressable>
                                       <Pressable style={styles.promptIconBtn} onPress={() => setListOpen(true)} hitSlop={6}>
                                           <BookOpen size={15} color={c.textDim} strokeWidth={1.9} />
@@ -2955,10 +2963,18 @@ export default function CanvasScreen() {
                 prompt={String(viewerNode?.metadata?.prompt ?? "")}
                 onClose={() => setViewerId(null)}
                 onEditPrompt={() => {
-                    const text = String(viewerNode?.metadata?.prompt ?? "");
-                    if (text) setPromptText(text);
+                    // 统一到画布底部那张输入卡：选中该节点，让它出现（不再弹第二套全屏编辑器）
+                    if (viewerNode) {
+                        setSelectedIds([viewerNode.id]);
+                        if (
+                            viewerNode.type !== CanvasNodeType.Text &&
+                            viewerNode.type !== CanvasNodeType.Group &&
+                            viewerNode.type !== CanvasNodeType.Director
+                        ) {
+                            setPanelNodeId(viewerNode.id);
+                        }
+                    }
                     setViewerId(null);
-                    setPromptOpen(true);
                 }}
                 actions={viewerActions}
             />
