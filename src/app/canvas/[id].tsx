@@ -359,6 +359,15 @@ export default function CanvasScreen() {
     const [titleOpen, setTitleOpen] = useState(false);
     const [ctxMenu, setCtxMenu] = useState<{ nodeId: string; x: number; y: number } | null>(null);
     const [listOpen, setListOpen] = useState(false);
+    /** 提示词输入框是否聚焦：失焦时正文里的 @图片N 渲染成内嵌 chip（LibTV 样式） */
+    const [promptFocused, setPromptFocused] = useState(false);
+    /** 断开引用：列表/画布两种视图，pick 里是要断开的连线 id */
+    const [disconnectOpen, setDisconnectOpen] = useState(false);
+    const [disconnectMode, setDisconnectMode] = useState<"list" | "canvas">("list");
+    const [disconnectPicked, setDisconnectPicked] = useState<string[]>([]);
+    const [disconnectNodeId, setDisconnectNodeId] = useState<string | null>(null);
+    const [disconnectBox, setDisconnectBox] = useState({ w: 1, h: 1 });
+    const promptInputRef = useRef<TextInput>(null);
     const [miniMapOpen, setMiniMapOpen] = useState(false);
     const [editorId, setEditorId] = useState<string | null>(null);
     /** 网页端 dialogNodeId：只有「打开对话框」才显示输入面板 */
@@ -2579,6 +2588,14 @@ export default function CanvasScreen() {
                                         <Pressable style={styles.ctxItem} onPress={act(() => setViewerId(ctxMenu.nodeId))}>
                                             <ImageIcon size={15} color={c.text} strokeWidth={2} />
                                             <Text style={styles.ctxText}>编辑素材</Text>
+                                        </Pressable>                                        <Pressable style={styles.ctxItem} onPress={act(() => {
+                                            setDisconnectNodeId(ctxMenu.nodeId);
+                                            setDisconnectPicked([]);
+                                            setDisconnectMode("list");
+                                            setDisconnectOpen(true);
+                                        })}>
+                                            <Scissors size={15} color={c.text} strokeWidth={2} />
+                                            <Text style={styles.ctxText}>断开引用</Text>
                                         </Pressable>
                                         <View style={styles.menuDivider} />
                                         <Pressable style={styles.ctxItem} onPress={act(() => {
@@ -2756,7 +2773,31 @@ export default function CanvasScreen() {
                               </ScrollView>
 
                               <View style={styles.promptInputWrap}>
+                                  {!promptFocused && /@图片\\d+/.test(promptText) ? (
+                                      <Pressable
+                                          style={[styles.promptInput, promptExpanded ? { height: 280 } : null]}
+                                          onPress={() => setPromptFocused(true)}
+                                      >
+                                          <Text style={styles.promptRichText}>
+                                              {promptText.split(/(@图片\\d+)/g).map((seg, segIndex) => {
+                                                  const mm = /^@图片(\\d+)$/.exec(seg);
+                                                  if (!mm) return seg;
+                                                  const ri = Number(mm[1]) - 1;
+                                                  if (!refs[ri]) return seg;
+                                                  return (
+                                                      <Text key={`${segIndex}-${seg}`} style={styles.mentionChip}>
+                                                          图片 {ri + 1}
+                                                      </Text>
+                                                  );
+                                              })}
+                                          </Text>
+                                      </Pressable>
+                                  ) : (
                                   <TextInput
+                                      ref={promptInputRef}
+                                      autoFocus={promptFocused}
+                                      onFocus={() => setPromptFocused(true)}
+                                      onBlur={() => setPromptFocused(false)}
                                       value={promptText}
                                       onChangeText={(next) => {
                                           setPromptText(next);
@@ -2776,6 +2817,7 @@ export default function CanvasScreen() {
                                       multiline
                                       style={[styles.promptInput, promptExpanded ? { height: 280, paddingRight: 36 } : { paddingRight: 36 }]}
                                   />
+                                  )}
                                   {/* LibTV 的展开/收起按钮贴在文字区右上角，原地拉高 */}
                                   <Pressable style={styles.promptExpandBtn} onPress={() => setPromptExpanded((v) => !v)} hitSlop={8}>
                                       <Maximize2 size={14} color={promptExpanded ? c.accent : c.textDim} strokeWidth={1.9} />
@@ -3263,6 +3305,195 @@ export default function CanvasScreen() {
                 <Pressable style={styles.previewBackdrop} onPress={() => setPreviewMedia(null)}>
                     {previewMedia ? <MediaPreview uri={previewMedia} /> : null}
                 </Pressable>
+            </Modal>
+
+            {/* 断开引用：LibTV 的 列表/画布 两种视图 */}
+            <Modal visible={disconnectOpen} animationType="slide" onRequestClose={() => setDisconnectOpen(false)}>
+                <View style={[styles.disconnectRoot, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12 }]}>
+                    <View style={[styles.disconnectSeg, { backgroundColor: c.surfaceAlt }]}>
+                        <Pressable
+                            onPress={() => setDisconnectMode("list")}
+                            style={[styles.disconnectSegItem, disconnectMode === "list" ? { backgroundColor: c.surface } : null]}
+                        >
+                            <Text style={[styles.disconnectSegText, { color: disconnectMode === "list" ? c.text : c.textDim }]}>列表</Text>
+                        </Pressable>
+                        <Pressable
+                            onPress={() => setDisconnectMode("canvas")}
+                            style={[styles.disconnectSegItem, disconnectMode === "canvas" ? { backgroundColor: c.surface } : null]}
+                        >
+                            <Text style={[styles.disconnectSegText, { color: disconnectMode === "canvas" ? c.text : c.textDim }]}>画布</Text>
+                        </Pressable>
+                    </View>
+                    <Text style={[styles.disconnectHint, { color: c.textDim }]}>
+                        {disconnectMode === "list" ? "选择你要断开的节点" : "点击你要断开的节点"}
+                    </Text>
+
+                    {(() => {
+                        const related = connections.filter(
+                            (cc) => cc.fromNodeId === disconnectNodeId || cc.toNodeId === disconnectNodeId,
+                        );
+                        if (!related.length) {
+                            return <Text style={[styles.disconnectHint, { color: c.textFaint }]}>这个节点没有可断开的连线</Text>;
+                        }
+                        const toggle = (edgeId: string) =>
+                            setDisconnectPicked((prev) => (prev.includes(edgeId) ? prev.filter((x) => x !== edgeId) : [...prev, edgeId]));
+
+                        if (disconnectMode === "list") {
+                            return (
+                                <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 24 }}>
+                                    {related.map((cc) => {
+                                        const otherId = cc.fromNodeId === disconnectNodeId ? cc.toNodeId : cc.fromNodeId;
+                                        const other = nodes.find((n) => n.id === otherId);
+                                        if (!other) return null;
+                                        const uri = imageUriOf(other, serverUrl) ?? mediaUriOf(other, serverUrl);
+                                        const pickedNow = disconnectPicked.includes(cc.id);
+                                        return (
+                                            <Pressable key={cc.id} style={styles.disconnectRow} onPress={() => toggle(cc.id)}>
+                                                <View
+                                                    style={[
+                                                        styles.disconnectCheck,
+                                                        { borderColor: pickedNow ? c.accent : c.border },
+                                                        pickedNow ? { backgroundColor: c.accent } : null,
+                                                    ]}
+                                                >
+                                                    {pickedNow ? <Text style={styles.disconnectCheckMark}>✓</Text> : null}
+                                                </View>
+                                                {uri ? (
+                                                    <ExpoImage source={{ uri }} style={styles.disconnectThumb} contentFit="cover" cachePolicy="memory-disk" />
+                                                ) : (
+                                                    <View style={[styles.disconnectThumb, { backgroundColor: c.surfaceAlt }]} />
+                                                )}
+                                                <Text style={[styles.disconnectTitle, { color: c.text }]} numberOfLines={1}>
+                                                    {other.title || NODE_LABEL[other.type]}
+                                                </Text>
+                                            </Pressable>
+                                        );
+                                    })}
+                                </ScrollView>
+                            );
+                        }
+
+                        // 画布视图：把相关节点与连线按比例缩到屏幕里，每根线中间一个剪刀
+                        const involvedIds = new Set<string>();
+                        related.forEach((cc) => {
+                            involvedIds.add(cc.fromNodeId);
+                            involvedIds.add(cc.toNodeId);
+                        });
+                        const involved = nodes.filter((n) => involvedIds.has(n.id));
+                        if (!involved.length) return null;
+                        const minX = Math.min(...involved.map((n) => n.position.x));
+                        const minY = Math.min(...involved.map((n) => n.position.y));
+                        const maxX = Math.max(...involved.map((n) => n.position.x + n.width));
+                        const maxY = Math.max(...involved.map((n) => n.position.y + n.height));
+                        const spanW = Math.max(1, maxX - minX);
+                        const spanH = Math.max(1, maxY - minY);
+                        const boxW = Math.max(1, disconnectBox.w - 40);
+                        const boxH = Math.max(1, disconnectBox.h - 40);
+                        const scale = Math.min(boxW / spanW, boxH / spanH, 1);
+                        const offsetX = (disconnectBox.w - spanW * scale) / 2;
+                        const offsetY = (disconnectBox.h - spanH * scale) / 2;
+                        const pos = (n: (typeof involved)[number]) => ({
+                            x: offsetX + (n.position.x - minX) * scale,
+                            y: offsetY + (n.position.y - minY) * scale,
+                        });
+                        return (
+                            <View
+                                style={{ flex: 1 }}
+                                onLayout={(e) => setDisconnectBox({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}
+                            >
+                                <Svg style={StyleSheet.absoluteFill} pointerEvents="none">
+                                    {related.map((cc) => {
+                                        const a = edgeAnchor(cc.fromNodeId, "right");
+                                        const b = edgeAnchor(cc.toNodeId, "left");
+                                        if (!a || !b) return null;
+                                        const x1 = offsetX + (a.x - minX) * scale;
+                                        const y1 = offsetY + (a.y - minY) * scale;
+                                        const x2 = offsetX + (b.x - minX) * scale;
+                                        const y2 = offsetY + (b.y - minY) * scale;
+                                        const bend = Math.max(20, Math.abs(x2 - x1) * 0.4);
+                                        const d = `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`;
+                                        return (
+                                            <Path
+                                                key={cc.id}
+                                                d={d}
+                                                stroke={disconnectPicked.includes(cc.id) ? c.accent : c.edge}
+                                                strokeWidth={disconnectPicked.includes(cc.id) ? 3 : 2}
+                                                fill="none"
+                                            />
+                                        );
+                                    })}
+                                </Svg>
+                                {involved.map((n) => {
+                                    const p = pos(n);
+                                    const uri = imageUriOf(n, serverUrl) ?? mediaUriOf(n, serverUrl);
+                                    const w = Math.max(24, n.width * scale);
+                                    const h = Math.max(24, n.height * scale);
+                                    return (
+                                        <View
+                                            key={n.id}
+                                            pointerEvents="none"
+                                            style={[styles.disconnectNode, { left: p.x, top: p.y, width: w, height: h }]}
+                                        >
+                                            {uri ? (
+                                                <ExpoImage source={{ uri }} style={{ width: "100%", height: "100%", borderRadius: 10 }} contentFit="cover" cachePolicy="memory-disk" />
+                                            ) : (
+                                                <View style={{ flex: 1, backgroundColor: c.surfaceAlt, borderRadius: 10 }} />
+                                            )}
+                                        </View>
+                                    );
+                                })}
+                                {related.map((cc) => {
+                                    const a = edgeAnchor(cc.fromNodeId, "right");
+                                    const b = edgeAnchor(cc.toNodeId, "left");
+                                    if (!a || !b) return null;
+                                    const x1 = offsetX + (a.x - minX) * scale;
+                                    const y1 = offsetY + (a.y - minY) * scale;
+                                    const x2 = offsetX + (b.x - minX) * scale;
+                                    const y2 = offsetY + (b.y - minY) * scale;
+                                    const mx = (x1 + x2) / 2;
+                                    const my = (y1 + y2) / 2;
+                                    return (
+                                        <Pressable
+                                            key={`cut-${cc.id}`}
+                                            onPress={() => toggle(cc.id)}
+                                            style={[styles.disconnectCut, { left: mx - 18, top: my - 18, backgroundColor: c.surface }]}
+                                        >
+                                            <Text style={{ fontSize: 16 }}>✂</Text>
+                                        </Pressable>
+                                    );
+                                })}
+                            </View>
+                        );
+                    })()}
+
+                    <View style={styles.disconnectFooter}>
+                        <Pressable
+                            style={[styles.disconnectBtn, { backgroundColor: c.surfaceAlt, borderColor: c.border }]}
+                            onPress={() => {
+                                setDisconnectOpen(false);
+                                setDisconnectPicked([]);
+                            }}
+                        >
+                            <Text style={[styles.disconnectBtnText, { color: c.text }]}>取消</Text>
+                        </Pressable>
+                        <Pressable
+                            style={[
+                                styles.disconnectBtn,
+                                { backgroundColor: disconnectPicked.length ? c.text : c.surfaceAlt, borderColor: c.border },
+                            ]}
+                            disabled={!disconnectPicked.length}
+                            onPress={() => {
+                                const kill = new Set(disconnectPicked);
+                                patch((p) => ({ ...p, connections: p.connections.filter((cc) => !kill.has(cc.id)) }));
+                                setDisconnectPicked([]);
+                                setDisconnectOpen(false);
+                                h.success();
+                            }}
+                        >
+                            <Text style={[styles.disconnectBtnText, { color: disconnectPicked.length ? c.bg : c.textFaint }]}>确认</Text>
+                        </Pressable>
+                    </View>
+                </View>
             </Modal>
 
             <NodeEditorModal
@@ -3980,7 +4211,21 @@ const useStyles = makeStyles((c) => ({
     nodePanelMeta: { color: c.textFaint, fontSize: font.xs, flexShrink: 1 },
     nodePanelBtn: { color: c.textDim, fontSize: font.sm, fontWeight: "600" },
     nodePanelPrimary: { color: c.accent, fontSize: font.sm, fontWeight: "800" },
-    bottomBar: {
+    disconnectRoot: { flex: 1, paddingHorizontal: 16, backgroundColor: c.bg },
+    disconnectSeg: { flexDirection: "row", alignSelf: "center", borderRadius: 999, padding: 4, gap: 4 },
+    disconnectSegItem: { paddingHorizontal: 18, paddingVertical: 6, borderRadius: 999 },
+    disconnectSegText: { fontSize: 14, fontWeight: "600" },
+    disconnectHint: { textAlign: "center", fontSize: 13, marginTop: 14, marginBottom: 12 },
+    disconnectRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 10 },
+    disconnectCheck: { width: 22, height: 22, borderRadius: 6, borderWidth: 1.5, alignItems: "center", justifyContent: "center" },
+    disconnectCheckMark: { color: "#fff", fontSize: 13, fontWeight: "700" },
+    disconnectThumb: { width: 64, height: 64, borderRadius: 10 },
+    disconnectTitle: { flex: 1, fontSize: 15, fontWeight: "600" },
+    disconnectNode: { position: "absolute", borderRadius: 10, overflow: "hidden" },
+    disconnectCut: { position: "absolute", width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
+    disconnectFooter: { flexDirection: "row", gap: 12, paddingTop: 12 },
+    disconnectBtn: { flex: 1, height: 50, borderRadius: 999, borderWidth: StyleSheet.hairlineWidth, alignItems: "center", justifyContent: "center" },
+    disconnectBtnText: { fontSize: 15, fontWeight: "700" },    bottomBar: {
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "space-between",
@@ -4090,6 +4335,9 @@ const useStyles = makeStyles((c) => ({
     },
     promptAtText: { fontSize: 17, fontWeight: "700" },
     promptInputWrap: { position: "relative" },
+    promptRichText: { color: c.text, fontSize: 14, lineHeight: 20 },
+    mentionChip: { backgroundColor: c.chipBg, color: c.text, borderRadius: 4 },
+    promptInputWrapX: { position: "relative" },
     promptExpandBtn: {
         position: "absolute",
         right: 6,
