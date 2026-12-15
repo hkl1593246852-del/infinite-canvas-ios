@@ -6,6 +6,7 @@ import {
     ActivityIndicator,
     Alert,
     Image as RNImage,
+    Keyboard,
     Modal,
     PanResponder,
     Pressable,
@@ -142,6 +143,52 @@ const KIND_OF_NODE: Record<string, GenKind> = {
     [CanvasNodeType.Image]: "image",
     [CanvasNodeType.Config]: "image",
 };
+
+/**
+ * LibTV 的节点 action 连线关系映射表（解包 libtv.js 得到）。
+ * 键是源节点 action，值是允许成为目标的 action。
+ */
+const LIBTV_LINK_TARGETS: Record<string, readonly string[]> = {
+    text_generate: ["text_generate", "image_generate", "video_generate", "video_edit", "audio_generate", "script_generate"],
+    image_generate: [
+        "text_generate",
+        "image_generate",
+        "image_edit",
+        "video_generate",
+        "video_edit",
+        "audio_generate",
+        "script_generate",
+        "director_console_panorama_input",
+    ],
+    video_generate: ["text_generate", "video_generate", "video_edit", "video_clip_resource", "script_generate"],
+    audio_generate: ["video_generate", "video_edit", "video_clip_resource", "audio_generate"],
+    script_generate: [],
+    director_console_panorama_input: [],
+};
+
+/** 画布节点类型 → LibTV action：生成结果与上传资源在 LibTV 的规则行一致，统一取 *_generate */
+const LIBTV_ACTION_OF_TYPE: Partial<Record<CanvasNodeType, string>> = {
+    [CanvasNodeType.Text]: "text_generate",
+    [CanvasNodeType.Image]: "image_generate",
+    [CanvasNodeType.Panorama]: "image_generate",
+    [CanvasNodeType.Video]: "video_generate",
+    [CanvasNodeType.Audio]: "audio_generate",
+    [CanvasNodeType.Config]: "script_generate",
+    [CanvasNodeType.Director]: "director_console_panorama_input",
+};
+
+function canStartConnectionFrom(node: CanvasNodeData): boolean {
+    const action = LIBTV_ACTION_OF_TYPE[node.type];
+    return !!action && (LIBTV_LINK_TARGETS[action]?.length ?? 0) > 0;
+}
+
+function canConnectNodes(from: CanvasNodeData, to: CanvasNodeData): boolean {
+    if (from.id === to.id) return false;
+    const fromAction = LIBTV_ACTION_OF_TYPE[from.type];
+    const toAction = LIBTV_ACTION_OF_TYPE[to.type];
+    if (!fromAction || !toAction) return false;
+    return LIBTV_LINK_TARGETS[fromAction]?.includes(toAction) ?? false;
+}
 
 /**
  * 内联 base64 太大时先压成 JPEG（宽 1280、质量 0.8）。
@@ -307,14 +354,32 @@ export default function CanvasScreen() {
     const [cameraNode, setCameraNode] = useState<string | null>(null);
     const [sideOpen, setSideOpen] = useState(true);
     const [sideWidth, setSideWidth] = useState(300);
+    const sideWidthRef = useRef(300);
     const resizeSide = useCallback((delta: number) => {
-        setSideWidth((w) => Math.min(420, Math.max(220, w + delta)));
+        // 用 ref 做同步基准：连着拖动时多个 delta 会合批，松手瞬间也要能读到最终宽度
+        const next = Math.min(420, Math.max(0, sideWidthRef.current + delta));
+        sideWidthRef.current = next;
+        setSideWidth(next);
+    }, []);
+    /** 松手时宽度已经很小就直接收起面板，像 LibTV 一样可以整块滑走 */
+    const endSideResize = useCallback(() => {
+        if (sideWidthRef.current < 100) {
+            setSideOpen(false);
+            setSideWidth(300);
+            sideWidthRef.current = 300;
+        } else if (sideWidthRef.current < 220) {
+            setSideWidth(220);
+            sideWidthRef.current = 220;
+        }
     }, []);
     useEffect(() => {
         AsyncStorage.getItem("infinite-canvas:side-width")
             .then((raw) => {
                 const n = Number(raw);
-                if (Number.isFinite(n) && n >= 220 && n <= 420) setSideWidth(n);
+                if (Number.isFinite(n) && n >= 220 && n <= 420) {
+                    sideWidthRef.current = n;
+                    setSideWidth(n);
+                }
             })
             .catch(() => undefined);
     }, []);
@@ -462,11 +527,20 @@ export default function CanvasScreen() {
         const timer = setTimeout(() => setToolbarExpanded(isLandscape), 0);
         return () => clearTimeout(timer);
     }, [isLandscape]);
+    // 只在选中节点变化时同步输入框；生成进度/结果写回节点时保留用户正在编辑的文字
+    const promptSyncKey = useRef("");
     useEffect(() => {
-        // 选中变化时同步输入框：新节点没有提示词就清空，避免上一个节点的文字残留成「自带提示词」
+        const key = selectedIds.length === 1 ? selectedIds[0] : selectedIds.length === 0 ? "" : "__multi__";
+        if (promptSyncKey.current === key) return;
+        promptSyncKey.current = key;
         const sel = selectedIds.length === 1 ? (project?.nodes ?? []).find((n) => n.id === selectedIds[0]) : undefined;
         const text = sel ? String(sel.metadata?.prompt ?? sel.metadata?.content ?? "") : "";
-        const timer = setTimeout(() => setPromptText(text), 0);
+        const timer = setTimeout(() => {
+            setPromptText(text);
+            setPromptFocused(false);
+            setMentionOpen(false);
+            setBoardPop(null);
+        }, 0);
         return () => clearTimeout(timer);
     }, [selectedIds, project?.nodes]);
 
@@ -656,6 +730,12 @@ export default function CanvasScreen() {
     useEffect(() => {
         nodesRef.current = nodes;
     }, [nodes]);
+    /** 连线态下可成为目标的节点集合（按 LibTV 的 action 连线表过滤） */
+    const linkTargets = useMemo(() => {
+        const from = linkSource ? nodes.find((n) => n.id === linkSource) : undefined;
+        if (!from) return new Set<string>();
+        return new Set(nodes.filter((n) => n.id !== from.id && canConnectNodes(from, n)).map((n) => n.id));
+    }, [linkSource, nodes]);
     const credits = user?.credits ?? 0;
     const models = useMemo(() => {
         const list = pickImageModels(catalog);
@@ -792,6 +872,7 @@ export default function CanvasScreen() {
                         // 点空白：取消选中 + 关面板（不管当前是不是框选模式）
                         setSelectedIds([]);
                         setPanelNodeId(null);
+                        setLinkSource(null);
                     }
                     boxingRef.current = false;
                     setBoxArmed(false);
@@ -1183,10 +1264,23 @@ export default function CanvasScreen() {
         [h],
     );
 
+    const canConnectIds = useCallback((fromId: string, toId: string) => {
+        if (fromId === toId) return false;
+        const list = nodesRef.current;
+        const from = list.find((n) => n.id === fromId);
+        const to = list.find((n) => n.id === toId);
+        return Boolean(from && to && canConnectNodes(from, to));
+    }, []);
+
     const finishLink = useCallback(
         (nodeId: string) => {
             if (!linkSource || linkSource === nodeId) {
                 setLinkSource(null);
+                return;
+            }
+            if (!canConnectIds(linkSource, nodeId)) {
+                h.warn();
+                Alert.alert("节点类型与目标不匹配", "这条连线与 LibTV 的节点连线规则不一致。");
                 return;
             }
             const source = linkSource;
@@ -1198,7 +1292,7 @@ export default function CanvasScreen() {
             setLinkSource(null);
             h.success();
         },
-        [h, linkSource, patch],
+        [canConnectIds, h, linkSource, patch],
     );
 
     /* ---------- 拖拽连线：从节点右边缘手柄按住拖到目标节点松手 ---------- */
@@ -1213,8 +1307,10 @@ export default function CanvasScreen() {
      * 和测量时序误差带偏，表现就是线头跑到手指前面。
      */
     const startLinkDrag = useCallback(
-        (nodeId: string, pageX: number, pageY: number) => {
-            const anchor = edgeAnchor(nodeId, "right");
+        (nodeId: string, pageX: number, pageY: number, side: "left" | "right" = "right") => {
+            const fromNode = nodesRef.current.find((x) => x.id === nodeId);
+            if (!fromNode || !canStartConnectionFrom(fromNode)) return;
+            const anchor = edgeAnchor(nodeId, side);
             if (!anchor) return;
             const vpNow = vpRef.current;
             const startX = anchor.x * vpNow.k + vpNow.tx;
@@ -1261,6 +1357,12 @@ export default function CanvasScreen() {
                 return x >= left - pad && x <= right + pad && y >= top - pad && y <= bottom + pad;
             });
             if (!target) return;
+            const fromNode = nodesRef.current.find((x) => x.id === fromId);
+            if (!fromNode || !canConnectNodes(fromNode, target)) {
+                h.warn();
+                Alert.alert("节点类型与目标不匹配", "这条连线与 LibTV 的节点连线规则不一致。");
+                return;
+            }
             patch((p) =>
                 p.connections.some((cc) => cc.fromNodeId === fromId && cc.toNodeId === target.id)
                     ? p
@@ -2112,6 +2214,7 @@ export default function CanvasScreen() {
                     selectedIds={selectedIds}
                     width={sideWidth}
                     onResize={resizeSide}
+                    onResizeEnd={endSideResize}
                     resolveImage={(n) => imageUriOf(n, serverUrl)}
                     onLocate={(nodeId) => {
                         const n = nodes.find((x) => x.id === nodeId);
@@ -2277,9 +2380,10 @@ export default function CanvasScreen() {
                             onResize={(w, hh) => resizeNode(node.id, w, hh)}
                             onResizeEnd={endMove}
                             linkSource={linkSource}
+                            linkTargetable={linkTargets.has(node.id)}
                             onLinkStart={startLink}
                             onLinkEnd={finishLink}
-                            onLinkDragStart={(px, py) => startLinkDrag(node.id, px, py)}
+                            onLinkDragStart={(px, py, side) => startLinkDrag(node.id, px, py, side)}
                             onLinkDragMove={moveLinkDrag}
                             onLinkDragEnd={endLinkDrag}
                         />
@@ -2563,6 +2667,11 @@ export default function CanvasScreen() {
                         <Text style={styles.emptyText}>底栏「图片 / 视频 / 文本」加节点，单指拖动平移，长按空白框选</Text>
                     </View>
                 ) : null}
+                {linkSource ? (
+                    <View pointerEvents="none" style={styles.linkHint}>
+                        <Text style={styles.linkHintText}>点击带高亮 ＋ 的节点完成连线，点空白取消</Text>
+                    </View>
+                ) : null}
             </View>
 
 
@@ -2596,6 +2705,9 @@ export default function CanvasScreen() {
                                                   // 点缩略图把 @图片N 插进正文，明确指定用哪张参考
                                                   if (cited) return;
                                                   setPromptText((prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}@${label} `);
+                                                  Keyboard.dismiss();
+                                                  promptInputRef.current?.blur();
+                                                  setPromptFocused(false);
                                                   h.tap();
                                               }}
                                               style={[styles.promptRefWrap, cited ? { borderColor: c.accent } : null]}
@@ -2743,6 +2855,10 @@ export default function CanvasScreen() {
                                                                   : `${prev}${prev && !prev.endsWith(" ") ? " " : ""}@图片${ri + 1} `,
                                                           );
                                                           setMentionOpen(false);
+                                                          // 选完参考立刻回到带缩略图的 chip 预览（LibTV 的 mention 效果）
+                                                          Keyboard.dismiss();
+                                                          promptInputRef.current?.blur();
+                                                          setPromptFocused(false);
                                                           h.tap();
                                                       }}
                                                   >
@@ -3450,7 +3566,7 @@ type NodeCardProps = {
     onOpen: () => void;
     onLongPress: (event: GestureResponderEvent) => void;
     onOpenViewer: () => void;
-    onLinkDragStart: (pageX: number, pageY: number) => void;
+    onLinkDragStart: (pageX: number, pageY: number, side: "left" | "right") => void;
     onLinkDragMove: (pageX: number, pageY: number) => void;
     onLinkDragEnd: (pageX: number, pageY: number) => void;
     onOpenDirector: () => void;
@@ -3460,9 +3576,58 @@ type NodeCardProps = {
     onResize: (width: number, height: number) => void;
     onResizeEnd: () => void;
     linkSource: string | null;
+    linkTargetable: boolean;
     onLinkStart: (nodeId: string) => void;
     onLinkEnd: (nodeId: string) => void;
 };
+
+/** 连接手柄手势：按住并移动才拉线；轻点进入连线态，或作为连线态的目标完成连接 */
+function makeLinkResponder(
+    side: "left" | "right",
+    live: { current: NodeCardProps },
+    moved: { current: boolean },
+    origin: { current: { x: number; y: number } },
+) {
+    return PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderTerminationRequest: () => false,
+        onPanResponderGrant: (e) => {
+            moved.current = false;
+            origin.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
+        },
+        onPanResponderMove: (e) => {
+            if (!moved.current) {
+                const dx = e.nativeEvent.pageX - origin.current.x;
+                const dy = e.nativeEvent.pageY - origin.current.y;
+                if (Math.abs(dx) + Math.abs(dy) < 8) return;
+                if (!canStartConnectionFrom(live.current.node)) return;
+                moved.current = true;
+                live.current.onLinkDragStart(origin.current.x, origin.current.y, side);
+            }
+            live.current.onLinkDragMove(e.nativeEvent.pageX, e.nativeEvent.pageY);
+        },
+        onPanResponderRelease: (e) => {
+            if (moved.current) {
+                moved.current = false;
+                live.current.onLinkDragEnd(e.nativeEvent.pageX, e.nativeEvent.pageY);
+                return;
+            }
+            const src = live.current.linkSource;
+            if (src && src !== live.current.node.id) {
+                live.current.onLinkEnd(live.current.node.id);
+                return;
+            }
+            if (canStartConnectionFrom(live.current.node)) live.current.onLinkStart(live.current.node.id);
+        },
+        onPanResponderTerminate: () => {
+            if (moved.current) {
+                moved.current = false;
+                live.current.onLinkDragEnd(0, 0);
+            }
+        },
+    });
+}
 
 function NodeCard(props: NodeCardProps) {
     const styles = useStyles();
@@ -3507,9 +3672,23 @@ function NodeCard(props: NodeCardProps) {
     }, []);
     const dragEnd = useCallback(() => live.current.onDragEnd(), []);
     const lastTap = useRef(0);
-    const linking = useRef(false);
-    /** 单击选中，300ms 内再点一次进全屏查看器 */
+    const linkMoved = useRef(false);
+    const linkOrigin = useRef({ x: 0, y: 0 });
+    /* eslint-disable react-hooks/refs -- 手势响应器只在触摸事件里读 ref，编译器无法静态确认 */
+    const linkHandlers = useMemo(
+        () => ({
+            left: makeLinkResponder("left", live, linkMoved, linkOrigin),
+            right: makeLinkResponder("right", live, linkMoved, linkOrigin),
+        }),
+        [],
+    );
+    /* eslint-enable react-hooks/refs */
+    /** 连线态下点击目标节点直接成边；平时单击选中，300ms 内再点一次进全屏查看器 */
     const handleTap = useCallback(() => {
+        if (live.current.linkSource && live.current.linkSource !== live.current.node.id) {
+            live.current.onLinkEnd(live.current.node.id);
+            return;
+        }
         const now = Date.now();
         if (now - lastTap.current < 300) {
             lastTap.current = 0;
@@ -3565,41 +3744,6 @@ function NodeCard(props: NodeCardProps) {
                 { left: screen.left - 28, top: screen.top, width: screen.width + 56, height: screen.height },
             ]}
             {...drag}
-            onStartShouldSetResponderCapture={(e) => {
-                // 右带 28px 在捕获阶段抢下来当拉线起点，否则会被节点卡片的点击吞成「选中」
-                linking.current = e.nativeEvent.locationX >= screen.width + 56 - 28;
-                return linking.current;
-            }}
-            onResponderGrant={(e) => {
-                if (linking.current) {
-                    props.onLinkDragStart(e.nativeEvent.pageX, e.nativeEvent.pageY);
-                    return;
-                }
-                dragGrant();
-            }}
-            onResponderMove={(e) => {
-                if (linking.current) {
-                    props.onLinkDragMove(e.nativeEvent.pageX, e.nativeEvent.pageY);
-                    return;
-                }
-                dragMove(e);
-            }}
-            onResponderRelease={(e) => {
-                if (linking.current) {
-                    linking.current = false;
-                    props.onLinkDragEnd(e.nativeEvent.pageX, e.nativeEvent.pageY);
-                    return;
-                }
-                dragEnd();
-            }}
-            onResponderTerminate={() => {
-                if (linking.current) {
-                    linking.current = false;
-                    props.onLinkDragEnd(0, 0);
-                    return;
-                }
-                dragEnd();
-            }}
         >
             <View
                 style={[
@@ -3617,7 +3761,7 @@ function NodeCard(props: NodeCardProps) {
                     transformOrigin: "top left",
                 }}
             >
-            <Pressable style={{ flex: 1 }} onPress={handleTap} onLongPress={props.onLongPress} delayLongPress={320}>
+            <Pressable style={{ flex: 1 }} onPress={handleTap} onLongPress={props.onLongPress} delayLongPress={2000}>
                 {node.type === CanvasNodeType.Director ? (
                     <View style={styles.directorBody}>
                         <Layers3 size={44} color={c.textDim} strokeWidth={1.8} />
@@ -3673,19 +3817,29 @@ function NodeCard(props: NodeCardProps) {
             ) : null}
             </View>
         </View>
-            {/* 手柄只做视觉：交互全部由外壳捕获阶段处理，点击不会被节点卡片吞成「选中」 */}
-            <View
-                pointerEvents="none"
-                style={[styles.connDot, styles.connDotLeft, props.linkSource && props.linkSource !== node.id ? { borderColor: c.accent } : null]}
-            >
-                <Text style={[styles.connPlus, { color: props.linkSource ? c.accent : c.textFaint }]}>＋</Text>
-            </View>
-            <View
-                pointerEvents="none"
-                style={[styles.connDot, styles.connDotRight, props.linkSource === node.id ? { borderColor: c.accent, backgroundColor: c.accentSoft } : null]}
-            >
-                <Text style={[styles.connPlus, { color: props.linkSource === node.id ? c.accent : c.textFaint }]}>＋</Text>
-            </View>
+            {/* 连接手柄：只有点/拖「＋」才进入连线，节点边角不再抢手势 */}
+            {node.type === CanvasNodeType.Group ? null : (
+                <>
+                    <View style={[styles.connDotWrap, styles.connDotWrapLeft]} {...linkHandlers.left.panHandlers}>
+                        <View
+                            pointerEvents="none"
+                            style={[styles.connDot, props.linkTargetable ? { borderColor: c.accent, backgroundColor: c.accentSoft } : null]}
+                        >
+                            <Text style={[styles.connPlus, { color: props.linkTargetable ? c.accent : c.textFaint }]}>＋</Text>
+                        </View>
+                    </View>
+                    {canStartConnectionFrom(node) ? (
+                        <View style={[styles.connDotWrap, styles.connDotWrapRight]} {...linkHandlers.right.panHandlers}>
+                            <View
+                                pointerEvents="none"
+                                style={[styles.connDot, props.linkSource === node.id ? { borderColor: c.accent, backgroundColor: c.accentSoft } : null]}
+                            >
+                                <Text style={[styles.connPlus, { color: props.linkSource === node.id ? c.accent : c.textFaint }]}>＋</Text>
+                            </View>
+                        </View>
+                    ) : null}
+                </>
+            )}
         </View>
     );
 }
@@ -3701,6 +3855,7 @@ const NodeCardMemo = memo(NodeCard, (a, b) =>
     a.selection === b.selection &&
     a.allPositions === b.allPositions &&
     a.linkSource === b.linkSource &&
+    a.linkTargetable === b.linkTargetable &&
     a.screen.left === b.screen.left &&
     a.screen.top === b.screen.top &&
     a.screen.width === b.screen.width &&
@@ -3861,9 +4016,6 @@ const useStyles = makeStyles((c) => ({
     },
     cardTitleText: { color: "#fff", fontSize: 9 },
     connDot: {
-        position: "absolute",
-        top: "50%",
-        marginTop: -11,
         width: 22,
         height: 22,
         borderRadius: 11,
@@ -3874,8 +4026,31 @@ const useStyles = makeStyles((c) => ({
         justifyContent: "center",
     },
     connPlus: { fontSize: 13, lineHeight: 15, marginTop: -1 },
-    connDotLeft: { left: 3 },
-    connDotRight: { right: 3 },
+    connDotWrap: {
+        position: "absolute",
+        top: "50%",
+        marginTop: -17,
+        width: 34,
+        height: 34,
+        alignItems: "center",
+        justifyContent: "center",
+        zIndex: 25,
+    },
+    connDotWrapLeft: { left: -3 },
+    connDotWrapRight: { right: -3 },
+    linkHint: {
+        position: "absolute",
+        top: 12,
+        alignSelf: "center",
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+        borderRadius: radius.pill,
+        backgroundColor: c.surface,
+        borderWidth: 1,
+        borderColor: c.border,
+        zIndex: 35,
+    },
+    linkHintText: { color: c.text, fontSize: font.xs },
     connDotRing: {
         position: "absolute",
         left: -4,

@@ -52,6 +52,7 @@ export function CanvasSidePanel({
     onClose,
     width = 300,
     onResize,
+    onResizeEnd,
 }: {
     nodes: CanvasNodeData[];
     selectedIds: string[];
@@ -62,6 +63,7 @@ export function CanvasSidePanel({
     onClose: () => void;
     width?: number;
     onResize?: (delta: number) => void;
+    onResizeEnd?: () => void;
 }) {
     const styles = useStyles();
     const c = useColors();
@@ -89,10 +91,13 @@ export function CanvasSidePanel({
     const drag = useMemo(
         () => ({
             onStartShouldSetResponder: () => true,
+            onResponderTerminationRequest: () => false,
             onResponderGrant: onGrant,
             onResponderMove: onMove,
+            onResponderRelease: () => onResizeEnd?.(),
+            onResponderTerminate: () => onResizeEnd?.(),
         }),
-        [onGrant, onMove],
+        [onGrant, onMove, onResizeEnd],
     );
 
     useEffect(() => {
