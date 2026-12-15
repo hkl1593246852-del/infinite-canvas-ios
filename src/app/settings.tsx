@@ -47,7 +47,6 @@ export default function SettingsScreen() {
         logout,
     } = useAppStore();
 
-    const [server, setServer] = useState(serverUrl);
     const [serverLan, setServerLan] = useState(useAppStore.getState().serverUrlLan);
     const [serverWan, setServerWan] = useState(useAppStore.getState().serverUrlWan);
     const [serverModeDraft, setServerModeDraft] = useState<"auto" | "lan" | "wan">(useAppStore.getState().serverMode);
@@ -75,7 +74,6 @@ export default function SettingsScreen() {
 
     useEffect(() => {
         const timer = setTimeout(() => {
-            setServer(serverUrl);
             setServerLan(useAppStore.getState().serverUrlLan);
             setServerWan(useAppStore.getState().serverUrlWan);
             setServerModeDraft(useAppStore.getState().serverMode);
@@ -128,18 +126,24 @@ export default function SettingsScreen() {
         }
         setBusy("login");
         try {
-            const session = await login(server, username.trim(), password);
+            const lan = normalizeServerUrl(serverLan, "http");
+            const wan = normalizeServerUrl(serverWan, "https");
+            // 登录前先按输入框里的地址落地并选中，避免拿旧的 serverUrl 去登录
+            setServerUrls(lan, wan, serverModeDraft);
+            setServerMode(serverModeDraft);
+            const target = await syncServerUrl(true);
+            const session = await login(target, username.trim(), password);
             setSession(session.token, session.user);
-            setServerUrl(server || serverLan || serverWan);
-        setServerUrls(serverLan, serverWan, serverModeDraft);
-        setServerMode(serverModeDraft);
+            setServerUrl(target);
+            setServerLan(lan);
+            setServerWan(wan);
             Alert.alert("登录成功", `已登录为 ${session.user.displayName || session.user.username}`);
         } catch (e) {
             Alert.alert("登录失败", e instanceof Error ? e.message : "未知错误");
         } finally {
             setBusy(null);
         }
-    }, [password, server, setServerUrl, setSession, username]);
+    }, [password, serverModeDraft, serverLan, serverWan, setServerUrl, setServerMode, setServerUrls, setSession, username]);
 
     /** 用三套地址+key 各探一次 /v1/models，把结果摊给用户看 */
     const scanModels = useCallback(async () => {
@@ -189,7 +193,6 @@ export default function SettingsScreen() {
             text: fitKeyTxt,
         });
         void syncServerUrl(true).then((picked) => {
-            setServer(picked);
             setBusy(null);
             Alert.alert("已保存", `当前生效：${picked || "未设置"}`);
         });
