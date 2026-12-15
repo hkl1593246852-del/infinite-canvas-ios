@@ -478,12 +478,18 @@ export default function CanvasScreen() {
         return () => clearTimeout(timer);
     }, [isLandscape]);
     useEffect(() => {
-        // 选中变化时同步输入框：新节点没有提示词就清空，避免上一个节点的文字残留成「自带提示词」
-        const sel = selectedIds.length === 1 ? (project?.nodes ?? []).find((n) => n.id === selectedIds[0]) : undefined;
-        const text = sel ? String(sel.metadata?.prompt ?? sel.metadata?.content ?? "") : "";
+        // 只在“选中变化”时同步输入框：节点数据变化（生成进度等）不能把正在输入的内容覆盖掉
+        const allNodes = projectRef.current?.nodes ?? [];
+        const sel = selectedIds.length === 1 ? allNodes.find((n) => n.id === selectedIds[0]) : undefined;
+        // 只有文本节点把 content 当文本；图片/视频节点的 content 是数据地址，不能塞进提示词输入框
+        const text = !sel
+            ? ""
+            : sel.type === CanvasNodeType.Text
+              ? String(sel.metadata?.prompt ?? sel.metadata?.content ?? "")
+              : String(sel.metadata?.prompt ?? "");
         const timer = setTimeout(() => setPromptText(text), 0);
         return () => clearTimeout(timer);
-    }, [selectedIds, project?.nodes]);
+    }, [selectedIds]);
 
     const pushHistory = useCallback((p: CanvasProject) => {
         undoStack.current.push({ nodes: p.nodes, connections: p.connections });
@@ -743,12 +749,23 @@ export default function CanvasScreen() {
                     stage.current.box = { x: evt.nativeEvent.locationX, y: evt.nativeEvent.locationY };
                     setPanelNodeId(null);
                     stage.current.selAtBoxStart = selectedIdsAtBoxStart.current;
-                    boxingRef.current = !moveMode;
+                    boxingRef.current = false;
                     setBox(null);
                     // 清掉上一次可能残留的手势位移
                     gestureX.value = 0;
                     gestureY.value = 0;
                     gestureScale.value = 1;
+                    // LibTV 式交互：选择模式下拖空白就是平移，长按空白才开始框选
+                    if (longPressTimer.current) clearTimeout(longPressTimer.current);
+                    longPressTimer.current = null;
+                    if (!moveMode) {
+                        longPressTimer.current = setTimeout(() => {
+                            longPressTimer.current = null;
+                            boxingRef.current = true;
+                            setBoxArmed(true);
+                            h.longPress();
+                        }, 420);
+                    }
                 },
                 onPanResponderTerminationRequest: () => false,
                 onPanResponderMove: (evt, g) => {
@@ -781,6 +798,11 @@ export default function CanvasScreen() {
                     }
                     // 双指抬起一根手指后，剩下的手指不再继续平移，避免画布跳动
                     if (stage.current.pinched) return;
+                    // 手指明显移动了就不算长按，取消框选等待
+                    if (longPressTimer.current && Math.abs(g.dx) + Math.abs(g.dy) > 6) {
+                        clearTimeout(longPressTimer.current);
+                        longPressTimer.current = null;
+                    }
                     if (moveMode) boxingRef.current = false;
                     if (boxingRef.current && stage.current.box) {
                         setBox({
@@ -796,6 +818,10 @@ export default function CanvasScreen() {
                     gestureY.value = g.dy;
                 },
                 onPanResponderRelease: (_, g) => {
+                    if (longPressTimer.current) {
+                        clearTimeout(longPressTimer.current);
+                        longPressTimer.current = null;
+                    }
                     const moved = Math.abs(g.dx) + Math.abs(g.dy);
                     const pinched = stage.current.pinched;
                     const pinchK = stage.current.pinchK;
@@ -2655,17 +2681,11 @@ export default function CanvasScreen() {
                                   placeholder={
                                       isText
                                           ? "输入文本内容"
-                                          : isVideo
-                                            ? hasContent
-                                                ? "描述要生成的视频内容"
-                                                : "描述要生成的视频内容"
-                                            : isAudio
-                                              ? "描述要生成的音频内容"
-                                              : isPanorama
-                                                ? "描述想生成的全景，或上传/连接图片作为参考"
-                                                : hasContent
-                                                  ? "请输入你想要把这张图修改成什么"
-                                                  : "描述要生成的图片内容"
+                                          : isAudio
+                                            ? "描述你想要生成的音频内容，@引用素材"
+                                            : isPanorama
+                                              ? "描述你想要生成的全景画面，@引用素材"
+                                              : "描述你想要生成的画面内容，@引用素材"
                                   }
                                   placeholderTextColor={c.textFaint}
                                   multiline
@@ -2821,16 +2841,6 @@ export default function CanvasScreen() {
                 >
                     {/* eslint-disable-next-line react-hooks/refs -- 工具条按钮都是按下才执行的闭包 */}
                     {([
-                    {
-                        key: "tool",
-                        icon: moveMode ? Hand : MousePointer2,
-                        label: moveMode ? "移动" : "选择",
-                        active: true,
-                        onPress: () => {
-                            setMoveMode((v) => !v);
-                            setBoxArmed(false);
-                        },
-                    },
                     { key: "undo", icon: Undo2, label: "撤销", onPress: undo },
                     { key: "redo", icon: Redo2, label: "重做", onPress: redo },
                     { key: "d1", divider: true },
