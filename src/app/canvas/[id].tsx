@@ -3288,20 +3288,6 @@ function NodeCard(props: NodeCardProps) {
     const start = useRef({ x: 0, y: 0, w: 0, h: 0 });
     const dragPositions = useRef<Record<string, { x: number; y: number }>>({});
     const touchOrigin = useRef({ x: 0, y: 0 });
-    /** 单节点拖动：共享值在 UI 线程平移卡片，松手才提交坐标 */
-    const dragOffsetX = useSharedValue(0);
-    const dragOffsetY = useSharedValue(0);
-    const dragCurrent = useRef({ dx: 0, dy: 0 });
-    const localDrag = useRef(true);
-    const dragStyle = useAnimatedStyle(() => ({
-        transform: [{ translateX: dragOffsetX.value }, { translateY: dragOffsetY.value }],
-    }));
-    useLayoutEffect(() => {
-        // 父组件把新坐标渲染下来之后再复位共享值，避免“双重位移”的一帧
-        dragOffsetX.value = 0;
-        dragOffsetY.value = 0;
-    }, [props.screen.left, props.screen.top, dragOffsetX, dragOffsetY]);
-
     const onTouchStart = useCallback((e: GestureResponderEvent) => {
         touchOrigin.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
     }, []);
@@ -3323,32 +3309,15 @@ function NodeCard(props: NodeCardProps) {
             if (p) picked[nid] = { x: p.x, y: p.y };
         });
         dragPositions.current = picked;
-        localDrag.current = ids.size <= 1;
     }, []);
     const dragMove = useCallback((e: GestureResponderEvent) => {
         const dx = e.nativeEvent.pageX - touchOrigin.current.x;
         const dy = e.nativeEvent.pageY - touchOrigin.current.y;
-        if (localDrag.current) {
-            // 单节点：只在 UI 线程平移卡片，不触发整个画布重渲染
-            dragCurrent.current = { dx, dy };
-            dragOffsetX.value = dx;
-            dragOffsetY.value = dy;
-            return;
-        }
+        // 每帧写回坐标：连线是从节点位置算出来的，只动卡片不动坐标的话线会来不及跟
         const scaleNow = live.current.scale;
         live.current.onDragMove(dx / scaleNow, dy / scaleNow, dragPositions.current);
-    }, [dragOffsetX, dragOffsetY]);
-    const dragEnd = useCallback(() => {
-        if (localDrag.current) {
-            const { dx, dy } = dragCurrent.current;
-            if (dx !== 0 || dy !== 0) {
-                const scaleNow = live.current.scale;
-                live.current.onDragMove(dx / scaleNow, dy / scaleNow, dragPositions.current);
-            }
-            dragCurrent.current = { dx: 0, dy: 0 };
-        }
-        live.current.onDragEnd();
     }, []);
+    const dragEnd = useCallback(() => live.current.onDragEnd(), []);
     const lastTap = useRef(0);
     const linking = useRef(false);
     /** 单击选中，300ms 内再点一次进全屏查看器 */
@@ -3402,11 +3371,10 @@ function NodeCard(props: NodeCardProps) {
 
     return (
         /* 外壳比卡片左右各宽 28px，把两颗连接手柄包进触摸范围内（贴父容器外侧会被裁掉点不到） */
-        <Animated.View
+        <View
             style={[
                 styles.cardShell,
                 { left: screen.left - 28, top: screen.top, width: screen.width + 56, height: screen.height },
-                dragStyle,
             ]}
             {...drag}
             onStartShouldSetResponderCapture={(e) => {
@@ -3530,7 +3498,7 @@ function NodeCard(props: NodeCardProps) {
             >
                 <Text style={[styles.connPlus, { color: props.linkSource === node.id ? c.accent : c.textFaint }]}>＋</Text>
             </View>
-        </Animated.View>
+        </View>
     );
 }
 
