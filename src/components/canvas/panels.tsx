@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { FlatList, Image, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChevronDown, Library, Maximize2, Settings2 } from "lucide-react-native";
@@ -185,6 +185,13 @@ export function PromptSheet({
     const [libraryOpen, setLibraryOpen] = useState(false);
     const [expanded, setExpanded] = useState(false);
     const [libraryItems, setLibraryItems] = useState<PromptItem[]>([]);
+    const promptInputRef = useRef<TextInput>(null);
+
+    useEffect(() => {
+        if (!visible) return;
+        const timer = setTimeout(() => promptInputRef.current?.focus(), 350);
+        return () => clearTimeout(timer);
+    }, [visible]);
 
     const activeAspect = activeAspectOf(size) ?? ASPECT_OPTIONS[0];
     const dims = readSizeDimensions(size, activeAspect);
@@ -236,6 +243,7 @@ export function PromptSheet({
                 </ScrollView>
 
                 <TextInput
+                    ref={promptInputRef}
                     value={prompt}
                     onChangeText={onPromptChange}
                     placeholder="描述你要的画面或镜头，可以用 @图片1 引用上面的参考图"

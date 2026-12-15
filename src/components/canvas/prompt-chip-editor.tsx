@@ -1,5 +1,5 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
-import { StyleSheet } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
 import type { Palette } from "../../lib/theme";
@@ -22,6 +22,8 @@ type Props = {
     onChange: (value: string) => void;
     onMentionChange: (query: string | null) => void;
     onImagePreview: (uri: string) => void;
+    onFocus?: () => void;
+    onBlur?: () => void;
 };
 
 function paletteCss(palette: Palette) {
@@ -512,6 +514,7 @@ window.__insertRef = function (label) {
 };
 
 editor.addEventListener("focus", function () {
+    post({ type: "focus" });
     setTimeout(syncMention, 0);
 });
 
@@ -725,7 +728,7 @@ ${EDITOR_SCRIPT}
 }
 
 export const PromptChipEditor = forwardRef<PromptChipEditorHandle, Props>(function PromptChipEditor(
-    { value, refs, placeholder, palette, height = 128, onChange, onMentionChange, onImagePreview },
+    { value, refs, placeholder, palette, height = 128, onChange, onMentionChange, onImagePreview, onFocus, onBlur },
     ref,
 ) {
     const webRef = useRef<WebView>(null);
@@ -743,9 +746,18 @@ export const PromptChipEditor = forwardRef<PromptChipEditorHandle, Props>(functi
     useImperativeHandle(
         ref,
         () => ({
-            insertRef: (label: string) => inject(`window.__insertRef(${js(label)});`),
-            insertText: (text: string) => inject(`window.__insertText(${js(text)});`),
-            focus: () => inject("window.__focus();"),
+            insertRef: (label: string) => {
+                inject(`window.__insertRef(${js(label)});`);
+                webRef.current?.requestFocus();
+            },
+            insertText: (text: string) => {
+                inject(`window.__insertText(${js(text)});`);
+                webRef.current?.requestFocus();
+            },
+            focus: () => {
+                inject("window.__focus();");
+                webRef.current?.requestFocus();
+            },
             blur: () => inject("window.__blur();"),
         }),
         [inject],
@@ -789,9 +801,13 @@ export const PromptChipEditor = forwardRef<PromptChipEditorHandle, Props>(functi
                 onMentionChange(typeof message.query === "string" ? message.query : null);
             } else if (message.type === "preview" && typeof message.uri === "string") {
                 onImagePreview(message.uri);
+            } else if (message.type === "focus") {
+                onFocus?.();
+            } else if (message.type === "blur") {
+                onBlur?.();
             }
         },
-        [onChange, onImagePreview, onMentionChange],
+        [onBlur, onChange, onFocus, onImagePreview, onMentionChange],
     );
 
     const handleLoadEnd = () => {
@@ -804,29 +820,32 @@ export const PromptChipEditor = forwardRef<PromptChipEditorHandle, Props>(functi
     };
 
     return (
-        <WebView
-            ref={webRef}
-            originWhitelist={["*"]}
-            source={source}
-            style={[editorStyles.web, { height }]}
-            containerStyle={editorStyles.container}
-            javaScriptEnabled
-            scrollEnabled={false}
-            bounces={false}
-            overScrollMode="never"
-            showsHorizontalScrollIndicator={false}
-            showsVerticalScrollIndicator={false}
-            dataDetectorTypes="none"
-            keyboardDisplayRequiresUserAction={false}
-            automaticallyAdjustContentInsets={false}
-            contentInsetAdjustmentBehavior="never"
-            onMessage={handleMessage}
-            onLoadEnd={handleLoadEnd}
-        />
+        <View style={[editorStyles.frame, { height }]}>
+            <WebView
+                ref={webRef}
+                originWhitelist={["*"]}
+                source={source}
+                style={editorStyles.web}
+                containerStyle={editorStyles.container}
+                javaScriptEnabled
+                scrollEnabled={false}
+                bounces={false}
+                overScrollMode="never"
+                showsHorizontalScrollIndicator={false}
+                showsVerticalScrollIndicator={false}
+                dataDetectorTypes="none"
+                keyboardDisplayRequiresUserAction={false}
+                automaticallyAdjustContentInsets={false}
+                contentInsetAdjustmentBehavior="never"
+                onMessage={handleMessage}
+                onLoadEnd={handleLoadEnd}
+            />
+        </View>
     );
 });
 
 const editorStyles = StyleSheet.create({
+    frame: { width: "100%", overflow: "hidden" },
     web: { width: "100%", backgroundColor: "transparent" },
     container: { backgroundColor: "transparent" },
 });

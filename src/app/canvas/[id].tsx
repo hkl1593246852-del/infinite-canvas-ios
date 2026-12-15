@@ -8,6 +8,7 @@ import {
     Modal,
     PanResponder,
     Pressable,
+    Keyboard,
     KeyboardAvoidingView,
     Platform,
     ScrollView,
@@ -49,6 +50,7 @@ import {
     Image as ImageIcon,
     Layers,
     Layers3,
+    MessageSquare,
     MousePointer2,
     Music,
     Maximize2,
@@ -575,6 +577,11 @@ export default function CanvasScreen() {
     const [mentionOpen, setMentionOpen] = useState(false);
     /** LibTV 式富文本输入框：@图片N 一直是 24px 缩略图 chip，点击看大图 */
     const promptEditorRef = useRef<PromptChipEditorHandle | null>(null);
+    /** 内联提示词面板高度，键盘弹出后用来把面板顶到可见区域 */
+    const panelHeightRef = useRef(0);
+    const promptFocusedNodeIdRef = useRef<string | null>(null);
+    const promptPanelNodeIdRef = useRef<string | null>(null);
+    const promptFocusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     /** 当前 @ 查询词，交给原生渲染 mention 菜单 */
     const [mentionQuery, setMentionQuery] = useState("");
     /** 断开引用：列表/画布两种视图 */
@@ -874,6 +881,52 @@ export default function CanvasScreen() {
     useEffect(() => {
         nodesRef.current = nodes;
     }, [nodes]);
+
+    const keepPromptPanelVisible = useCallback((nodeId: string) => {
+        const node = nodesRef.current.find((x) => x.id === nodeId);
+        const panelHeight = panelHeightRef.current;
+        if (!node || !panelHeight) return;
+        const vpNow = vpRef.current;
+        const panelBottom = node.position.y * vpNow.k + vpNow.ty + node.height * vpNow.k + 16 + panelHeight;
+        const limit = stageSizeRef.current.h - 12;
+        if (panelBottom > limit) {
+            setVp((prev) => ({ ...prev, ty: prev.ty - (panelBottom - limit) }));
+        }
+    }, []);
+
+    useEffect(() => {
+        promptPanelNodeIdRef.current = panelNodeId;
+        if (panelNodeId === null) panelHeightRef.current = 0;
+    }, [panelNodeId]);
+
+    useEffect(() => {
+        const sub = Keyboard.addListener("keyboardDidShow", () => {
+            const id = promptFocusedNodeIdRef.current;
+            if (id && promptPanelNodeIdRef.current === id) keepPromptPanelVisible(id);
+        });
+        return () => sub.remove();
+    }, [keepPromptPanelVisible]);
+
+    const handlePromptFocus = useCallback(() => {
+        const nodeId = promptPanelNodeIdRef.current;
+        if (!nodeId) return;
+        promptFocusedNodeIdRef.current = nodeId;
+        if (promptFocusTimerRef.current) clearTimeout(promptFocusTimerRef.current);
+        promptFocusTimerRef.current = setTimeout(() => {
+            promptFocusTimerRef.current = null;
+            if (promptFocusedNodeIdRef.current === nodeId && promptPanelNodeIdRef.current === nodeId) {
+                keepPromptPanelVisible(nodeId);
+            }
+        }, 450);
+    }, [keepPromptPanelVisible]);
+
+    const handlePromptBlur = useCallback(() => {
+        promptFocusedNodeIdRef.current = null;
+        if (promptFocusTimerRef.current) {
+            clearTimeout(promptFocusTimerRef.current);
+            promptFocusTimerRef.current = null;
+        }
+    }, []);
     /**
      * 连线态下的候选目标：右「＋」发起的是出边，候选节点左「＋」高亮；
      * 左「＋」发起的是入边，候选节点右「＋」高亮。与 LibTV 的 from→to 方向一致。
@@ -2433,6 +2486,7 @@ export default function CanvasScreen() {
                     onClose={() => setSideOpen(false)}
                 />
             ) : null}
+            <View style={styles.canvasLayer}>
             <View
                 style={styles.stage}
                 {...stagePan.panHandlers}
@@ -2620,6 +2674,19 @@ export default function CanvasScreen() {
                             icon: <Trash2 size={15} color="#f87171" strokeWidth={2} />,
                             onPress: () => deleteNodeById(n.id),
                         },
+                        ...(n.type === CanvasNodeType.Text ||
+                        n.type === CanvasNodeType.Image ||
+                        n.type === CanvasNodeType.Panorama ||
+                        n.type === CanvasNodeType.Video
+                            ? [
+                                  {
+                                      key: "edit",
+                                      label: "编辑",
+                                      icon: <MessageSquare size={15} color="#f3f3f3" strokeWidth={2} />,
+                                      onPress: () => setPanelNodeId((cur) => (cur === n.id ? null : n.id)),
+                                  } satisfies NodeTool,
+                              ]
+                            : []),
                     ];
                     if ((n.metadata?.references?.length ?? 0) > 1) {
                         // eslint-disable-next-line react-hooks/refs -- 菜单项 onPress 只在点按时执行
@@ -2866,10 +2933,6 @@ export default function CanvasScreen() {
                     </View>
                 ) : null}
             </View>
-
-
-            </View>
-
             {panelNodeId !== null
                 ? (() => {
                       const n = nodes.find((x) => x.id === panelNodeId);
@@ -2903,8 +2966,23 @@ export default function CanvasScreen() {
                                 : hasContent
                                   ? "请输入你想要把这张图修改成什么"
                                   : "描述要生成的图片内容";
+                      const stageWidth = stageSize.w || 390;
+                      const mediaPanel = isImage || isVideo || isAudio || isPanorama;
+                      const panelWidth = Math.min(mediaPanel ? 682 : 500, Math.max(240, stageWidth - 24));
+                      const panelCenterX = n.position.x * vp.k + vp.tx + (n.width * vp.k) / 2;
+                      const panelLeft = clamp(panelCenterX - panelWidth / 2, 12, Math.max(12, stageWidth - panelWidth - 12));
+                      const panelTop = n.position.y * vp.k + vp.ty + n.height * vp.k + 16;
                       return (
-                          <View style={styles.promptCard}>
+                          <View
+                              style={[
+                                  styles.promptCard,
+                                  styles.nodePromptCard,
+                                  { left: panelLeft, top: panelTop, width: panelWidth },
+                              ]}
+                              onLayout={(e) => {
+                                  panelHeightRef.current = e.nativeEvent.layout.height;
+                              }}
+                          >
                               <Text style={styles.promptRefLabel}>参考内容</Text>
                               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.promptRefRow}>
                                   {refs.map((uri, i) => {
@@ -2941,6 +3019,8 @@ export default function CanvasScreen() {
                                   palette={c}
                                   placeholder={promptPlaceholder}
                                   onChange={setPromptText}
+                                  onFocus={handlePromptFocus}
+                                  onBlur={handlePromptBlur}
                                   onMentionChange={(query) => {
                                       setMentionOpen(query !== null);
                                       setMentionQuery(query ?? "");
@@ -3046,6 +3126,7 @@ export default function CanvasScreen() {
                                   </Pressable>
                               </View>
 
+
                               {/* 输入 @ 时的参考引用列表：位置和行高对齐 LibTV 的 MentionMenu（256 宽 / 224 高 / 36 缩略图） */}
                               {mentionOpen && mentionMatches.length > 0 ? (
                                   <View style={styles.mentionMenu}>
@@ -3143,6 +3224,11 @@ export default function CanvasScreen() {
                       );
                   })()
                 : null}
+            </View>
+
+
+            </View>
+
             <View style={[styles.bottomBar, { paddingBottom: insets.bottom + gap.sm }]}>
 
                 {/* 一行工具条，横向滑动，不占额外高度 */}
@@ -3901,12 +3987,22 @@ function NodeCard(props: NodeCardProps) {
             return;
         }
         const now = Date.now();
+        const node = live.current.node;
         if (now - lastTap.current < 300) {
             lastTap.current = 0;
-            live.current.onOpenViewer();
-            return;
+            // 对齐网页端：只有带内容的图片 / 全景 / 视频双击才进全屏预览；文本双击进入编辑
+            const media = node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Panorama || node.type === CanvasNodeType.Video;
+            if (media && node.metadata?.content) {
+                live.current.onOpenViewer();
+                return;
+            }
+            if (node.type === CanvasNodeType.Text) {
+                live.current.onOpen();
+                return;
+            }
+        } else {
+            lastTap.current = now;
         }
-        lastTap.current = now;
         live.current.onSelect();
     }, []);
     const drag = useMemo(
@@ -4214,6 +4310,7 @@ const useStyles = makeStyles((c) => ({
     zoomBtn: { color: c.text, fontSize: font.lg, paddingHorizontal: 4 },
     zoomPct: { color: c.textDim, fontSize: font.xs, paddingHorizontal: 4, minWidth: 38, textAlign: "right" },
     stage: { flex: 1, overflow: "hidden" },
+    canvasLayer: { flex: 1, position: "relative" },
     cardShell: { position: "absolute" },
     cardWrap: {
         position: "absolute",
@@ -4563,6 +4660,14 @@ const useStyles = makeStyles((c) => ({
         shadowRadius: 12,
         shadowOffset: { width: 0, height: 4 },
         elevation: 3,
+    },
+    nodePromptCard: {
+        position: "absolute",
+        zIndex: 70,
+        marginHorizontal: 0,
+        marginTop: 0,
+        marginBottom: 0,
+        elevation: 12,
     },
     promptRefLabel: { color: c.textDim, fontSize: 11, fontWeight: "500", marginBottom: 6 },
     promptRefRow: { flexDirection: "row", gap: gap.sm, alignItems: "center", minHeight: 48, paddingBottom: 4, paddingRight: gap.sm },
