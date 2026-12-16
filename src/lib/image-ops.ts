@@ -19,10 +19,75 @@ export async function pickImageDataUrl(): Promise<string | null> {
     return asset.uri ?? null;
 }
 
-function getSize(uri: string): Promise<{ w: number; h: number }> {
+export function getSize(uri: string): Promise<{ w: number; h: number }> {
     return new Promise((resolve, reject) => {
         Image.getSize(uri, (w, h) => resolve({ w, h }), reject);
     });
+}
+
+/** 读取图片原始像素尺寸 */
+export async function getImageSize(uri: string): Promise<{ width: number; height: number }> {
+    const { w, h } = await getSize(uri);
+    return { width: w, height: h };
+}
+
+export type ImageRect = { x: number; y: number; width: number; height: number };
+
+/** 按像素区域裁剪，返回 PNG data URL */
+export async function cropImageRect(uri: string, rect: ImageRect): Promise<string> {
+    const result = await ImageManipulator.manipulateAsync(
+        uri,
+        [
+            {
+                crop: {
+                    originX: Math.max(0, Math.round(rect.x)),
+                    originY: Math.max(0, Math.round(rect.y)),
+                    width: Math.max(1, Math.round(rect.width)),
+                    height: Math.max(1, Math.round(rect.height)),
+                },
+            },
+        ],
+        { compress: 1, format: ImageManipulator.SaveFormat.PNG, base64: true },
+    );
+    return toDataUrl(result.uri, result.base64);
+}
+
+/** 把图片放大到指定长边（只放大，超出源尺寸才处理），返回 PNG data URL 与输出尺寸 */
+export async function upscaleToLongEdge(uri: string, targetLongEdge: number): Promise<{ dataUrl: string; width: number; height: number }> {
+    const { width, height } = await getImageSize(uri);
+    const longEdge = Math.max(width, height);
+    const scale = targetLongEdge / Math.max(1, longEdge);
+    const outW = Math.max(1, Math.round(width * scale));
+    const outH = Math.max(1, Math.round(height * scale));
+    const result = await ImageManipulator.manipulateAsync(uri, [{ resize: { width: outW, height: outH } }], {
+        compress: 1,
+        format: ImageManipulator.SaveFormat.PNG,
+        base64: true,
+    });
+    return { dataUrl: await toDataUrl(result.uri, result.base64), width: outW, height: outH };
+}
+
+/** 按均匀行列把图片切成多张，返回 PNG data URL 列表（行优先） */
+export async function splitImageGrid(uri: string, rows: number, cols: number): Promise<string[]> {
+    const { width, height } = await getImageSize(uri);
+    const safeRows = Math.max(1, Math.min(12, Math.round(rows)));
+    const safeCols = Math.max(1, Math.min(12, Math.round(cols)));
+    const cellW = Math.max(1, Math.floor(width / safeCols));
+    const cellH = Math.max(1, Math.floor(height / safeRows));
+    const pieces: string[] = [];
+    for (let row = 0; row < safeRows; row++) {
+        for (let col = 0; col < safeCols; col++) {
+            const cw = col === safeCols - 1 ? width - col * cellW : cellW;
+            const ch = row === safeRows - 1 ? height - row * cellH : cellH;
+            const result = await ImageManipulator.manipulateAsync(
+                uri,
+                [{ crop: { originX: col * cellW, originY: row * cellH, width: cw, height: ch } }],
+                { compress: 1, format: ImageManipulator.SaveFormat.PNG, base64: true },
+            );
+            pieces.push(await toDataUrl(result.uri, result.base64));
+        }
+    }
+    return pieces;
 }
 
 async function toDataUrl(uri: string, base64?: string | null) {

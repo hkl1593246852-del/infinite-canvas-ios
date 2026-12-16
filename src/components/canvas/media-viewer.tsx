@@ -142,7 +142,7 @@ export function MediaViewer({
                     ) : kind === "audio" ? (
                         <VideoView style={styles.media} player={player} nativeControls contentFit="contain" />
                     ) : (
-                        <Image source={{ uri }} style={styles.media} resizeMode="contain" />
+                        <ZoomableImage uri={uri} />
                     )}
                     <View style={styles.aiTag}>
                         <Text style={styles.aiTagText}>AI 生成</Text>
@@ -171,6 +171,35 @@ export function MediaViewer({
                 </View>
             </View>
         </Modal>
+    );
+}
+
+/** 图片全屏查看：iOS ScrollView 原生双指缩放 + 拖动（对齐网页端 FullscreenPreview 的缩放/平移） */
+function ZoomableImage({ uri }: { uri: string }) {
+    const [box, setBox] = useState({ width: 0, height: 0 });
+    return (
+        <View
+            style={{ flex: 1, width: "100%" }}
+            onLayout={(e) => {
+                const { width, height } = e.nativeEvent.layout;
+                setBox({ width, height });
+            }}
+        >
+            <ScrollView
+                style={{ flex: 1 }}
+                contentContainerStyle={{ flexGrow: 1, alignItems: "center", justifyContent: "center" }}
+                minimumZoomScale={1}
+                maximumZoomScale={6}
+                bouncesZoom
+                centerContent
+                showsVerticalScrollIndicator={false}
+                showsHorizontalScrollIndicator={false}
+            >
+                {box.width > 0 && box.height > 0 ? (
+                    <Image source={{ uri }} style={{ width: box.width, height: box.height }} resizeMode="contain" />
+                ) : null}
+            </ScrollView>
+        </View>
     );
 }
 

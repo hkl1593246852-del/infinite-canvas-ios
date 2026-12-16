@@ -220,8 +220,17 @@ export async function generateImages(req: ImageGenRequest & { timeoutMs?: number
         if (req.quality) form.append("quality", req.quality);
         if (req.format) form.append("output_format", req.format);
         refs.forEach((uri, i) => {
-            const name = `ref-${i}.png`;
-            form.append("image", { uri, name, type: "image/png" } as unknown as Blob);
+            const extMatch = /\.(jpe?g|webp|png|gif)(?:\?|$)/i.exec(uri);
+            let ext = extMatch ? extMatch[1].toLowerCase() : "png";
+            let type = ext === "jpg" || ext === "jpeg" ? "image/jpeg" : ext === "webp" ? "image/webp" : ext === "gif" ? "image/gif" : "image/png";
+            const dataMime = /^data:([^;]+)/i.exec(uri);
+            if (dataMime) {
+                type = dataMime[1];
+                if (type === "image/jpeg") ext = "jpg";
+                else if (type === "image/webp") ext = "webp";
+                else if (type === "image/gif") ext = "gif";
+            }
+            form.append("image", { uri, name: `ref-${i}.${ext}`, type } as unknown as Blob);
         });
         try {
         const res = await fetch(`${base}/v1/images/edits`, {

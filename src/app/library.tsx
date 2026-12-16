@@ -47,7 +47,7 @@ export default function LibraryScreen() {
     const serverUrl = useAppStore((s) => s.serverUrl);
     const token = useAppStore((s) => s.token);
 
-    const routeParams = useLocalSearchParams<{ tab?: string }>();
+    const routeParams = useLocalSearchParams<{ tab?: string; canvasId?: string }>();
     const initialTab: Tab = routeParams.tab === "library" || routeParams.tab === "mine" ? routeParams.tab : "prompts";
     const [tab, setTab] = useState<Tab>(initialTab);
     const [keyword, setKeyword] = useState("");
@@ -162,6 +162,14 @@ export default function LibraryScreen() {
                     Alert.alert("还没有画布", "先回首页点「新建画布」，再回来插入。");
                     return;
                 }
+                const targetCanvasId = typeof routeParams.canvasId === "string" ? routeParams.canvasId : "";
+                if (targetCanvasId) {
+                    const target = list.find((p) => p.id === targetCanvasId);
+                    if (target) {
+                        await appendToCanvas(target, payload);
+                        return;
+                    }
+                }
                 const options = list.slice(0, 4);
                 Alert.alert(
                     "插入到哪张画布",
@@ -178,7 +186,7 @@ export default function LibraryScreen() {
                 Alert.alert("读取画布失败", e instanceof Error ? e.message : "未知错误");
             }
         },
-        [appendToCanvas, serverUrl, token],
+        [appendToCanvas, routeParams.canvasId, serverUrl, token],
     );
 
     /** 我的素材：整表提交（与网页端同一接口） */

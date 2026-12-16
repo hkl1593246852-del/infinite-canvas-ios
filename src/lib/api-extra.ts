@@ -118,6 +118,28 @@ export function fetchMyAssets(baseUrl: string, token: string) {
     return apiRequest<{ assets: MyAsset[] }>(baseUrl, "/api/v1/user-data/assets", { token });
 }
 
+/** 把一条素材（图片/视频/文本）追加进「我的素材」，整表提交 */
+export async function saveMyAsset(baseUrl: string, token: string, item: Omit<MyAsset, "id"> & { id?: string }) {
+    const current = await fetchMyAssets(baseUrl, token);
+    const now = new Date().toISOString();
+    const next: MyAsset[] = [
+        {
+            ...item,
+            id: item.id || `asset-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+            tags: item.tags ?? [],
+            category: item.category ?? "画布",
+            createdAt: item.createdAt || now,
+        },
+        ...(current.assets ?? []),
+    ];
+    return apiRequest<unknown>(baseUrl, "/api/v1/user-data/assets", {
+        method: "POST",
+        token,
+        timeoutMs: 40000,
+        body: { data: { assets: next.map(toStoredMyAsset) } },
+    });
+}
+
 /* ---------------- Agent Skill ---------------- */
 
 export type AgentSkill = {
@@ -328,7 +350,8 @@ export async function pollVideo(params: {
 
 /* ---------------- 文本对话（直连 GouGouAPI） ---------------- */
 
-export type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
+export type ChatContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
+export type ChatMessage = { role: "system" | "user" | "assistant"; content: string | ChatContentPart[] };
 
 export type ChatOptions = {
     fitBaseUrl: string;
