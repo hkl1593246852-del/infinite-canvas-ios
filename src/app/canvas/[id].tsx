@@ -1128,22 +1128,6 @@ export default function CanvasScreen() {
         setVp((prev) => ({ ...prev, ty: prev.ty + shift }));
     }, []);
 
-    const keepPromptPanelVisible = useCallback((nodeId: string) => {
-        if (promptShiftedRef.current) return;
-        const node = nodesRef.current.find((x) => x.id === nodeId);
-        const panelHeight = panelHeightRef.current;
-        if (!node || !panelHeight) return;
-        const vpNow = vpRef.current;
-        const panelBottom = node.position.y * vpNow.k + vpNow.ty + node.height * vpNow.k + 16 + panelHeight;
-        const limit = stageSizeRef.current.h - 12;
-        const delta = panelBottom - limit;
-        if (delta > 0) {
-            promptShiftedRef.current = true;
-            keyboardShiftRef.current += delta;
-            setVp((prev) => ({ ...prev, ty: prev.ty - delta }));
-        }
-    }, []);
-
     useEffect(() => {
         promptPanelNodeIdRef.current = panelNodeId;
         if (panelNodeId === null) {
@@ -1155,8 +1139,6 @@ export default function CanvasScreen() {
     useEffect(() => {
         const didShow = Keyboard.addListener("keyboardDidShow", () => {
             keyboardVisibleRef.current = true;
-            const id = promptFocusedNodeIdRef.current;
-            if (id && promptPanelNodeIdRef.current === id) keepPromptPanelVisible(id);
         });
         const willShow = Keyboard.addListener("keyboardWillShow", () => {
             keyboardVisibleRef.current = true;
@@ -1176,22 +1158,14 @@ export default function CanvasScreen() {
             willHide.remove();
             didHide.remove();
         };
-    }, [keepPromptPanelVisible, restorePromptViewport]);
+    }, [restorePromptViewport]);
 
     const handlePromptFocus = useCallback(() => {
         const nodeId = promptPanelNodeIdRef.current;
         if (!nodeId) return;
         promptFocusedNodeIdRef.current = nodeId;
         promptShiftedRef.current = false;
-        if (promptFocusTimerRef.current) clearTimeout(promptFocusTimerRef.current);
-        promptFocusTimerRef.current = setTimeout(() => {
-            promptFocusTimerRef.current = null;
-            if (!keyboardVisibleRef.current) return;
-            if (promptFocusedNodeIdRef.current === nodeId && promptPanelNodeIdRef.current === nodeId) {
-                keepPromptPanelVisible(nodeId);
-            }
-        }, 450);
-    }, [keepPromptPanelVisible]);
+    }, []);
 
     const handlePromptBlur = useCallback(() => {
         promptFocusedNodeIdRef.current = null;
@@ -3445,23 +3419,24 @@ export default function CanvasScreen() {
                                 : hasContent
                                   ? "请输入你想要把这张图修改成什么"
                                   : "描述要生成的图片内容";
-                      const stageWidth = stageSize.w || 390;
-                      const mediaPanel = isImage || isVideo || isAudio || isPanorama;
-                      const panelWidth = Math.min(mediaPanel ? 682 : 500, Math.max(240, stageWidth - 24));
-                      const panelCenterX = n.position.x * vp.k + vp.tx + (n.width * vp.k) / 2;
-                      const panelLeft = clamp(panelCenterX - panelWidth / 2, 12, Math.max(12, stageWidth - panelWidth - 12));
-                      const panelTop = n.position.y * vp.k + vp.ty + n.height * vp.k + 16;
+                      const panelMaxHeight = Math.max(200, stageSize.h - 24);
                       return (
                           <View
                               style={[
                                   styles.promptCard,
                                   styles.nodePromptCard,
-                                  { left: panelLeft, top: panelTop, width: panelWidth },
+                                  { left: 8, right: 8, bottom: 8, maxHeight: panelMaxHeight },
                               ]}
                               onLayout={(e) => {
                                   panelHeightRef.current = e.nativeEvent.layout.height;
                               }}
                           >
+                              <ScrollView
+                                  style={{ flexShrink: 1 }}
+                                  contentContainerStyle={{ gap: gap.sm }}
+                                  keyboardShouldPersistTaps="handled"
+                                  showsVerticalScrollIndicator={false}
+                              >
                               <Text style={styles.promptRefLabel}>参考内容</Text>
                               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.promptRefRow}>
                                   {refs.map((uri, i) => {
@@ -3642,7 +3617,7 @@ export default function CanvasScreen() {
                                       )}
                                   </Pressable>
                               </View>
-
+                              </ScrollView>
 
                               {/* 输入 @ 时的参考引用列表：位置和行高对齐 LibTV 的 MentionMenu（256 宽 / 224 高 / 36 缩略图） */}
                               {mentionOpen && mentionMatches.length > 0 ? (
