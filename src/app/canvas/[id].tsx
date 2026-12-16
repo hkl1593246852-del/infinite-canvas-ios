@@ -113,6 +113,8 @@ import { BottomSheet, NodeTypeSheet, SheetList, type SheetItem } from "../../com
 type Viewport = { tx: number; ty: number; k: number };
 type Box = { x1: number; y1: number; x2: number; y2: number } | null;
 type Snapshot = { nodes: CanvasNodeData[]; connections: CanvasConnection[] };
+type ResizeCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
+const RESIZE_CORNERS: ResizeCorner[] = ["top-left", "top-right", "bottom-left", "bottom-right"];
 
 /**
  * LibTV Q4 画布的真实缩放约定：
@@ -1550,23 +1552,19 @@ export default function CanvasScreen() {
     }, [pushHistory]);
 
     const resizeNode = useCallback(
-        (nodeId: string, width: number, height: number) => {
+        (nodeId: string, width: number, height: number, position?: { x: number; y: number }) => {
             setProject((prev) =>
                 prev
                     ? {
                           ...prev,
                           nodes: prev.nodes.map((n) => {
                               if (n.id !== nodeId) return n;
-                              const w = Math.max(MIN_SIZE, width);
-                              const h = Math.max(MIN_SIZE, height);
-                              // 图片 / 视频 / 全景保持原始比例，只按宽度推高度（与网页端同一约束）
-                              const keepRatio =
-                                  n.type === CanvasNodeType.Image ||
-                                  n.type === CanvasNodeType.Video ||
-                                  n.type === CanvasNodeType.Panorama;
-                              if (!keepRatio) return { ...n, width: w, height: h };
-                              const ratio = n.width > 0 && n.height > 0 ? n.width / n.height : 1;
-                              return { ...n, width: w, height: Math.max(MIN_SIZE, w / ratio) };
+                              return {
+                                  ...n,
+                                  width: Math.max(MIN_SIZE, width),
+                                  height: Math.max(MIN_SIZE, height),
+                                  position: position ? { x: position.x, y: position.y } : n.position,
+                              };
                           }),
                       }
                     : prev,
@@ -2996,7 +2994,7 @@ export default function CanvasScreen() {
                             onDragStart={() => startDrag(node.id)}
                             onDragMove={(dx, dy, positions) => moveSelection(node.id, dx, dy, positions)}
                             onDragEnd={endMove}
-                            onResize={(w, hh) => resizeNode(node.id, w, hh)}
+                            onResize={(w, hh, position) => resizeNode(node.id, w, hh, position)}
                             onResizeEnd={endMove}
                             linkAnchorId={linkAnchor?.id ?? null}
                             linkAnchorSide={linkAnchor?.side ?? null}
@@ -4321,7 +4319,7 @@ type NodeCardProps = {
     onDragStart: () => void;
     onDragMove: (dx: number, dy: number, positions: Record<string, { x: number; y: number }>) => void;
     onDragEnd: () => void;
-    onResize: (width: number, height: number) => void;
+    onResize: (width: number, height: number, position?: { x: number; y: number }) => void;
     onResizeEnd: () => void;
     linkAnchorId: string | null;
     linkAnchorSide: "left" | "right" | null;
@@ -4401,6 +4399,7 @@ function NodeCard(props: NodeCardProps) {
     const start = useRef({ x: 0, y: 0, w: 0, h: 0 });
     const dragPositions = useRef<Record<string, { x: number; y: number }>>({});
     const touchOrigin = useRef({ x: 0, y: 0 });
+    const resizeCorner = useRef<ResizeCorner>("bottom-right");
 
     const onTouchStart = useCallback((e: GestureResponderEvent) => {
         touchOrigin.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
@@ -4487,24 +4486,60 @@ function NodeCard(props: NodeCardProps) {
         const n = live.current.node;
         start.current = { ...start.current, x: n.position.x, y: n.position.y, w: n.width, h: n.height };
     }, []);
+    const startResizeTouch = useCallback((corner: ResizeCorner, e: GestureResponderEvent) => {
+        resizeCorner.current = corner;
+        touchOrigin.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
+    }, []);
     const resizeMove = useCallback((e: GestureResponderEvent) => {
-        const dx = e.nativeEvent.pageX - touchOrigin.current.x;
-        const dy = e.nativeEvent.pageY - touchOrigin.current.y;
+        const n = live.current.node;
         const scaleNow = live.current.scale;
-        live.current.onResize(start.current.w + dx / scaleNow, start.current.h + dy / scaleNow);
+        const dx = (e.nativeEvent.pageX - touchOrigin.current.x) / scaleNow;
+        const dy = (e.nativeEvent.pageY - touchOrigin.current.y) / scaleNow;
+        const corner = resizeCorner.current;
+        const fromLeft = corner === "top-left" || corner === "bottom-left";
+        const fromTop = corner === "top-left" || corner === "top-right";
+        const startW = start.current.w;
+        const startH = start.current.h;
+        let width = Math.max(MIN_SIZE, startW + (fromLeft ? -dx : dx));
+        let height = Math.max(MIN_SIZE, startH + (fromTop ? -dy : dy));
+        const freeResize = Boolean(n.metadata?.freeResize);
+        const keepRatio =
+            !freeResize &&
+            (n.type === CanvasNodeType.Image || n.type === CanvasNodeType.Video || n.type === CanvasNodeType.Panorama);
+        if (keepRatio) {
+            // 与网页端 canvas-node 一致：取移动量更大的轴，另一轴按比例推出
+            const ratio = startW > 0 && startH > 0 ? startW / startH : 1;
+            if (Math.abs(dx) >= Math.abs(dy)) {
+                height = width / ratio;
+            } else {
+                width = height * ratio;
+            }
+            if (height < MIN_SIZE) {
+                height = MIN_SIZE;
+                width = height * ratio;
+            }
+            if (width < MIN_SIZE) {
+                width = MIN_SIZE;
+                height = width / ratio;
+            }
+        }
+        live.current.onResize(width, height, {
+            x: fromLeft ? start.current.x + startW - width : start.current.x,
+            y: fromTop ? start.current.y + startH - height : start.current.y,
+        });
     }, []);
     const resizeEnd = useCallback(() => live.current.onResizeEnd(), []);
     const resize = useMemo(
         () => ({
-            onTouchStart,
             onStartShouldSetResponder: () => true,
             onMoveShouldSetResponder: () => true,
+            onResponderTerminationRequest: (evt: GestureResponderEvent) => (evt.nativeEvent.touches?.length ?? 0) >= 2,
             onResponderGrant: resizeGrant,
             onResponderMove: resizeMove,
             onResponderRelease: resizeEnd,
             onResponderTerminate: resizeEnd,
         }),
-        [onTouchStart, resizeEnd, resizeGrant, resizeMove],
+        [resizeEnd, resizeGrant, resizeMove],
     );
 
     return (
@@ -4581,11 +4616,30 @@ function NodeCard(props: NodeCardProps) {
                 </View>
             ) : null}
             {node.metadata?.status === "error" ? <View style={[styles.errorDot, { backgroundColor: c.danger }]} /> : null}
-            {selected ? (
-                <View style={[styles.resizeHandle, { backgroundColor: c.accent }]} {...resize}>
-                    <Text style={styles.resizeGlyph}>⤡</Text>
-                </View>
-            ) : null}
+            {selected
+                ? RESIZE_CORNERS.map((corner) => (
+                      <View
+                          key={corner}
+                          style={[
+                              styles.resizeHandle,
+                              corner === "top-left"
+                                  ? styles.resizeHandleTL
+                                  : corner === "top-right"
+                                    ? styles.resizeHandleTR
+                                    : corner === "bottom-left"
+                                      ? styles.resizeHandleBL
+                                      : styles.resizeHandleBR,
+                          ]}
+                          {...resize}
+                          onTouchStart={(e) => startResizeTouch(corner, e)}
+                      >
+                          <View
+                              pointerEvents="none"
+                              style={[styles.resizeGrip, { borderColor: c.info, backgroundColor: c.surface }]}
+                          />
+                      </View>
+                  ))
+                : null}
             </View>
         </View>
             {/* 连接手柄：只有点/拖「＋」才进入连线，节点边角不再抢手势 */}
@@ -4877,15 +4931,15 @@ const useStyles = makeStyles((c) => ({
     batchBadgeText: { fontSize: 9, fontWeight: "700" },
     resizeHandle: {
         position: "absolute",
-        right: 0,
-        bottom: 0,
-        width: 22,
-        height: 22,
-        borderTopLeftRadius: 8,
-        alignItems: "center",
-        justifyContent: "center",
+        width: 30,
+        height: 30,
+        zIndex: 50,
     },
-    resizeGlyph: { color: "#0b0b0b", fontSize: 11, fontWeight: "900" },
+    resizeHandleTL: { left: 0, top: 0, alignItems: "flex-start", justifyContent: "flex-start" },
+    resizeHandleTR: { right: 0, top: 0, alignItems: "flex-end", justifyContent: "flex-start" },
+    resizeHandleBL: { left: 0, bottom: 0, alignItems: "flex-start", justifyContent: "flex-end" },
+    resizeHandleBR: { right: 0, bottom: 0, alignItems: "flex-end", justifyContent: "flex-end" },
+    resizeGrip: { width: 9, height: 9, borderRadius: 5, borderWidth: 1.5 },
     camLabel: { color: c.textDim, fontSize: font.sm, fontWeight: "600" },
     camRow: { flexDirection: "row", gap: gap.sm, flexWrap: "wrap" },
     camHint: { color: c.accent, fontSize: font.sm },
