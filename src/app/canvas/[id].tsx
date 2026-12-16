@@ -3198,6 +3198,7 @@ export default function CanvasScreen() {
                                               onPress={() => {
                                                   setMentionOpen(false);
                                                   setMentionQuery("");
+                                                  Keyboard.dismiss();
                                                   setBoardPop((v) => (v === "model" ? null : "model"));
                                               }}
                                           >
@@ -3213,6 +3214,7 @@ export default function CanvasScreen() {
                                               onPress={() => {
                                                   setMentionOpen(false);
                                                   setMentionQuery("");
+                                                  Keyboard.dismiss();
                                                   setBoardPop((v) => (v === "settings" ? null : "settings"));
                                               }}
                                           >
@@ -3297,65 +3299,65 @@ export default function CanvasScreen() {
                                   </View>
                               ) : null}
 
-                              {/* 就地浮层：模型 / 图像设置，向上展开，点卡片外收起 */}
-                              {boardPop ? (
-                                  <>
-                                      <Pressable style={styles.boardScrim} onPress={() => setBoardPop(null)} />
-                                      <View style={styles.boardPop}>
-                                          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
-                                              <Text style={styles.boardPopTitle}>{boardPop === "model" ? "选择模型" : "图像设置"}</Text>
-                                              <Pressable onPress={() => setBoardPop(null)} hitSlop={10}>
-                                                  <X size={16} color={c.textDim} strokeWidth={2} />
+                              {/* 模型 / 图像设置：底部弹层，键盘收起后从底部出现，避免顶出屏幕 */}
+                              {boardPop === "model" ? (
+                                  <BottomSheet visible onClose={() => setBoardPop(null)} title="选择模型" maxHeight="70%">
+                                      <ScrollView contentContainerStyle={{ paddingHorizontal: gap.md, paddingBottom: gap.lg }} keyboardShouldPersistTaps="handled">
+                                          {genModels.map((m) => (
+                                              <Pressable
+                                                  key={m}
+                                                  style={styles.boardRow}
+                                                  onPress={() => {
+                                                      setGenModel(m);
+                                                      setImageModel(m);
+                                                      setBoardPop(null);
+                                                  }}
+                                              >
+                                                  <Text style={[styles.boardRowText, m === imageModel ? { color: c.accent } : null]} numberOfLines={1}>
+                                                      {m}
+                                                  </Text>
+                                                  {m === imageModel ? <Text style={{ color: c.accent }}>✓</Text> : null}
                                               </Pressable>
-                                          </View>
-                                          {boardPop === "model" ? (
-                                              <ScrollView style={{ maxHeight: 240 }} keyboardShouldPersistTaps="handled">
-                                                  {genModels.map((m) => (
-                                                      <Pressable
-                                                          key={m}
-                                                          style={styles.boardRow}
-                                                          onPress={() => {
-                                                              setGenModel(m);
-                                                              setImageModel(m);
-                                                              setBoardPop(null);
-                                                          }}
-                                                      >
-                                                          <Text style={[styles.boardRowText, m === imageModel ? { color: c.accent } : null]} numberOfLines={1}>
-                                                              {m}
-                                                          </Text>
-                                                          {m === imageModel ? <Text style={{ color: c.accent }}>✓</Text> : null}
-                                                      </Pressable>
-                                                  ))}
-                                              </ScrollView>
-                                          ) : isVideo ? (
-                                              <ScrollView style={{ maxHeight: 400 }} keyboardShouldPersistTaps="handled">
-                                                  <VideoSettingsContent
-                                                      quality={String((n.metadata as { vquality?: string } | undefined)?.vquality ?? "720p")}
-                                                      size={String((n.metadata as { size?: string } | undefined)?.size ?? "1280x720")}
-                                                      onQuality={(v) => patchNodeMeta(n.id, { vquality: v })}
-                                                      onSize={(v) => patchNodeMeta(n.id, { size: v })}
-                                                  />
-                                              </ScrollView>
+                                          ))}
+                                      </ScrollView>
+                                  </BottomSheet>
+                              ) : null}
+                              {boardPop === "settings" ? (
+                                  <BottomSheet
+                                      visible
+                                      onClose={() => setBoardPop(null)}
+                                      title={isVideo ? "视频设置" : "图像设置"}
+                                      maxHeight="82%"
+                                  >
+                                      <ScrollView
+                                          contentContainerStyle={{ paddingHorizontal: gap.md, paddingBottom: gap.lg, gap: 10 }}
+                                          keyboardShouldPersistTaps="handled"
+                                      >
+                                          {isVideo ? (
+                                              <VideoSettingsContent
+                                                  quality={String((n.metadata as { vquality?: string } | undefined)?.vquality ?? "720p")}
+                                                  size={String((n.metadata as { size?: string } | undefined)?.size ?? "1280x720")}
+                                                  onQuality={(v) => patchNodeMeta(n.id, { vquality: v })}
+                                                  onSize={(v) => patchNodeMeta(n.id, { size: v })}
+                                              />
                                           ) : (
-                                              <ScrollView style={{ maxHeight: 420 }} keyboardShouldPersistTaps="handled">
-                                                  <ImageSettingsContent
-                                                      quality={boardQuality}
-                                                      size={boardSize}
-                                                      count={boardCount}
-                                                      format={boardFormat}
-                                                      snap16={boardSnap16}
-                                                      showSize={!isPanorama}
-                                                      showCount={!isVideo && !isAudio}
-                                                      onQuality={setBoardQuality}
-                                                      onSize={setBoardSize}
-                                                      onCount={setBoardCount}
-                                                      onFormat={setBoardFormat}
-                                                      onSnap16={setBoardSnap16}
-                                                  />
-                                              </ScrollView>
+                                              <ImageSettingsContent
+                                                  quality={boardQuality}
+                                                  size={boardSize}
+                                                  count={boardCount}
+                                                  format={boardFormat}
+                                                  snap16={boardSnap16}
+                                                  showSize={!isPanorama}
+                                                  showCount={!isVideo && !isAudio}
+                                                  onQuality={setBoardQuality}
+                                                  onSize={setBoardSize}
+                                                  onCount={setBoardCount}
+                                                  onFormat={setBoardFormat}
+                                                  onSnap16={setBoardSnap16}
+                                              />
                                           )}
-                                      </View>
-                                  </>
+                                      </ScrollView>
+                                  </BottomSheet>
                               ) : null}
                           </View>
                       );

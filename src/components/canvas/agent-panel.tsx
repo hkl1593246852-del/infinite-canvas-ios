@@ -800,6 +800,14 @@ export function CanvasAgentPanel({
 
             {contextOpen ? (
                 <View style={styles.popCard}>
+                <Text style={styles.popTitle}>上下文预算占用</Text>
+                    <Text style={styles.contextHero}>{contextTokens} / 8192 Token</Text>
+                    <Text style={styles.skillDesc}>剩余 {Math.max(0, 8192 - contextTokens)} · 会话估算，不是计费 Token</Text>
+                    <View style={{ height: 8, borderRadius: 4, backgroundColor: c.border, marginTop: 10, overflow: "hidden" }}>
+                        <View style={{ width: `${Math.min(100, (contextTokens / 8192) * 100)}%`, height: 8, backgroundColor: c.accent }} />
+                    </View>
+                </View>
+            ) : null}
                 {/* Agent 设置：官方 CanvasAgentConfig 的三项 + 文本模型 */}
             {settingsOpen ? (
                 <View style={[styles.popCard, { maxHeight: 460 }]}>
@@ -875,14 +883,6 @@ export function CanvasAgentPanel({
                     <Pressable style={[styles.doneBtn, { backgroundColor: c.text }]} onPress={() => setSettingsOpen(false)}>
                         <Text style={[styles.doneText, { color: c.bg }]}>完成</Text>
                     </Pressable>
-                </View>
-            ) : null}
-                <Text style={styles.popTitle}>上下文预算占用</Text>
-                    <Text style={styles.contextHero}>{contextTokens} / 8192 Token</Text>
-                    <Text style={styles.skillDesc}>剩余 {Math.max(0, 8192 - contextTokens)} · 会话估算，不是计费 Token</Text>
-                    <View style={{ height: 8, borderRadius: 4, backgroundColor: c.border, marginTop: 10, overflow: "hidden" }}>
-                        <View style={{ width: `${Math.min(100, (contextTokens / 8192) * 100)}%`, height: 8, backgroundColor: c.accent }} />
-                    </View>
                 </View>
             ) : null}
         </Animated.View>
