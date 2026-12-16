@@ -115,7 +115,8 @@ type Box = { x1: number; y1: number; x2: number; y2: number } | null;
 type Snapshot = { nodes: CanvasNodeData[]; connections: CanvasConnection[] };
 
 const MIN_ZOOM = 0.05;
-const MAX_ZOOM = 5;
+/** LibTV canvas 的 clampScale 上限：SCALE_MAX = 1.1428571428571428 */
+const MAX_ZOOM = 1.1428571428571428;
 const STEP_X = 178;
 const STEP_Y = 190;
 const SNAP_PX = 8;
@@ -673,6 +674,7 @@ export default function CanvasScreen() {
     const stage = useRef({
         pinch: 0,
         pinchStart: null as null | { dist: number; focalX: number; focalY: number; tx: number; ty: number; k: number },
+        wasPinch: false,
         gestureDx: 0,
         gestureDy: 0,
         box: null as null | { x: number; y: number },
@@ -1111,6 +1113,42 @@ export default function CanvasScreen() {
         [],
     );
 
+    /**
+     * LibTV 的 pinch 以「两指刚按下」时的 viewport / focal / 距离为 segment 起点，
+     * 之后用 RNGH event.scale（等价于距离比）算；不能在第一次 move 才取起点，否则会漏掉第一帧缩放。
+     */
+    const beginPinch = useCallback((evt: GestureResponderEvent, gestureDx: number, gestureDy: number) => {
+        const touches = evt.nativeEvent.touches;
+        if (!touches || touches.length < 2) return;
+        if (longPressTimer.current) {
+            clearTimeout(longPressTimer.current);
+            longPressTimer.current = null;
+        }
+        temporaryPanRef.current = false;
+        boxingRef.current = false;
+        setTemporaryPan(false);
+        setBoxArmed(false);
+        setBox(null);
+        const midPageX = (touches[0].pageX + touches[1].pageX) / 2;
+        const midPageY = (touches[0].pageY + touches[1].pageY) / 2;
+        const dx = touches[0].pageX - touches[1].pageX;
+        const dy = touches[0].pageY - touches[1].pageY;
+        const dist = Math.max(Math.sqrt(dx * dx + dy * dy), 1);
+        stage.current.pinch = dist;
+        stage.current.wasPinch = true;
+        stage.current.pinchStart = {
+            dist,
+            focalX: midPageX - stageOrigin.current.x,
+            focalY: midPageY - stageOrigin.current.y,
+            tx: vpRef.current.tx,
+            ty: vpRef.current.ty,
+            k: vpRef.current.k,
+        };
+        stage.current.gestureDx = gestureDx;
+        stage.current.gestureDy = gestureDy;
+        lastPan.current = { dx: gestureDx, dy: gestureDy };
+    }, []);
+
     const stagePan = useMemo(
         () =>
             // eslint-disable-next-line react-hooks/refs -- 手势响应器只在触摸事件里读 ref，编译器无法静态确认
@@ -1137,6 +1175,7 @@ export default function CanvasScreen() {
                     lastPan.current = { dx: 0, dy: 0 };
                     stage.current.pinch = 0;
                     stage.current.pinchStart = null;
+                    stage.current.wasPinch = false;
                     stage.current.gestureDx = 0;
                     stage.current.gestureDy = 0;
                     stage.current.box = { x: evt.nativeEvent.locationX, y: evt.nativeEvent.locationY };
@@ -1162,9 +1201,13 @@ export default function CanvasScreen() {
                             lastPan.current = { dx: stage.current.gestureDx, dy: stage.current.gestureDy };
                         }, 320);
                     }
+                    if ((evt.nativeEvent.touches?.length ?? 0) >= 2) beginPinch(evt, g.dx, g.dy);
                     stageRef.current?.measureInWindow((x, y) => {
                         stageOrigin.current = { x, y };
                     });
+                },
+                onPanResponderStart: (evt, g) => {
+                    if ((evt.nativeEvent.touches?.length ?? 0) >= 2) beginPinch(evt, g.dx, g.dy);
                 },
                 onPanResponderTerminationRequest: () => false,
                 onPanResponderMove: (evt, g) => {
@@ -1194,16 +1237,7 @@ export default function CanvasScreen() {
                         const dy = touches[0].pageY - touches[1].pageY;
                         const dist = Math.sqrt(dx * dx + dy * dy);
                         if (stage.current.pinch === 0 || !stage.current.pinchStart) {
-                            stage.current.pinch = dist;
-                            stage.current.pinchStart = {
-                                dist,
-                                focalX,
-                                focalY,
-                                tx: vpRef.current.tx,
-                                ty: vpRef.current.ty,
-                                k: vpRef.current.k,
-                            };
-                            lastPan.current = { dx: g.dx, dy: g.dy };
+                            beginPinch(evt, g.dx, g.dy);
                             return;
                         }
                         const start = stage.current.pinchStart;
@@ -1216,7 +1250,7 @@ export default function CanvasScreen() {
                             tx: focalX - worldX * nextK,
                             ty: focalY - worldY * nextK,
                         });
-                        stage.current.pinch = dist;
+                        stage.current.pinch = Math.max(dist, 1);
                         return;
                     }
                     if (longPressTimer.current && Math.abs(g.dx) + Math.abs(g.dy) > 6) {
@@ -1237,6 +1271,18 @@ export default function CanvasScreen() {
                     const ddy = g.dy - lastPan.current.dy;
                     lastPan.current = { dx: g.dx, dy: g.dy };
                     setVp((prev) => ({ ...prev, tx: prev.tx + ddx, ty: prev.ty + ddy }));
+                },
+                onPanResponderEnd: (evt, g) => {
+                    const touches = evt.nativeEvent.touches;
+                    if ((touches?.length ?? 0) >= 2) {
+                        beginPinch(evt, g.dx, g.dy);
+                        return;
+                    }
+                    if (stage.current.pinch !== 0 || stage.current.pinchStart) {
+                        stage.current.pinch = 0;
+                        stage.current.pinchStart = null;
+                        lastPan.current = { dx: g.dx, dy: g.dy };
+                    }
                 },
                 onPanResponderRelease: (_, g) => {
                     if (longPressTimer.current) {
@@ -1263,7 +1309,7 @@ export default function CanvasScreen() {
                         setSelectedIds(stage.current.selAtBoxStart.length ? Array.from(new Set([...stage.current.selAtBoxStart, ...hit])) : hit);
                         setPanelNodeId(null);
                         h.select();
-                    } else if (moved < 6) {
+                    } else if (moved < 6 && !stage.current.wasPinch) {
                         // 点空白：取消选中 + 关面板（不管当前是不是框选模式）
                         setSelectedIds([]);
                         setPanelNodeId(null);
@@ -1276,6 +1322,7 @@ export default function CanvasScreen() {
                     setBox(null);
                     stage.current.pinch = 0;
                     stage.current.pinchStart = null;
+                    stage.current.wasPinch = false;
                     stage.current.box = null;
                 },
                 onPanResponderTerminate: () => {
@@ -1289,9 +1336,10 @@ export default function CanvasScreen() {
                     setBox(null);
                     stage.current.pinch = 0;
                     stage.current.pinchStart = null;
+                    stage.current.wasPinch = false;
                 },
             }),
-        [h, moveMode],
+        [beginPinch, h, moveMode],
     );
 
     /* ---------- 节点操作 ---------- */
@@ -3618,7 +3666,7 @@ export default function CanvasScreen() {
                     {[
                         ["单指拖动", "选择模式下框选节点；抓手模式下平移画布"],
                         ["双指拖动", "选择 / 抓手两种模式都能平移画布"],
-                        ["双指捏合", "以两指中点为中心放大或缩小，范围 5%–500%"],
+                        ["双指捏合", "以两指中点为中心放大或缩小，范围 5%–114%"],
                         ["长按空白后拖动", "临时抓手，松开回到选择（对应网页端按住 Space）"],
                         ["切换工具", "点底部「选择 / 抓手」按钮；抓手模式下拖任何位置都平移画布"],
                     ].map(([title, desc]) => (
@@ -4165,7 +4213,8 @@ function makeLinkResponder(
     return PanResponder.create({
         onStartShouldSetPanResponder: () => true,
         onMoveShouldSetPanResponder: () => true,
-        onPanResponderTerminationRequest: () => false,
+        // 双指捏合优先：节点/连线手柄在第二根手指加入时让画布接管
+        onPanResponderTerminationRequest: (evt) => (evt.nativeEvent.touches?.length ?? 0) >= 2,
         onPanResponderGrant: (e) => {
             moved.current = false;
             origin.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
@@ -4295,7 +4344,8 @@ function NodeCard(props: NodeCardProps) {
             onTouchStart,
             onStartShouldSetResponder: () => false,
             onMoveShouldSetResponder: shouldDrag,
-            onResponderTerminationRequest: () => false,
+            // 双指捏合优先：节点拖动在第二根手指加入时让画布接管
+            onResponderTerminationRequest: (evt: GestureResponderEvent) => (evt.nativeEvent.touches?.length ?? 0) >= 2,
             onResponderGrant: dragGrant,
             onResponderMove: dragMove,
             onResponderRelease: dragEnd,
