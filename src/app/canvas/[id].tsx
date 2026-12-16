@@ -70,7 +70,7 @@ import * as DocumentPicker from "expo-document-picker";
 import * as ImageManipulator from "expo-image-manipulator";
 import { Image as ExpoImage } from "expo-image";
 import { VideoView, useVideoPlayer } from "expo-video";
-import Svg, { Circle, Defs, G, Line, Path, Pattern, Rect } from "react-native-svg";
+import Svg, { Circle, Defs, Line, Path, Pattern, Rect } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { deleteCanvasProjects, fetchCurrentUser, generateAudio, generateImages, listCanvasProjects, saveCanvasProject, storageUrl, uploadFileToServer } from "../../lib/api";
@@ -117,32 +117,35 @@ type ResizeCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 const RESIZE_CORNERS: ResizeCorner[] = ["top-left", "top-right", "bottom-left", "bottom-right"];
 
 /**
- * LibTV Q4 画布的真实缩放约定：
- * 默认 0.286、聚焦 0.571；clampScale 下限 0.05、上限 1.1428571428571428。
- * 我们的节点世界尺寸约为 LibTV Q4 media 节点的 1/2.38（350/147、525/220 的高度比），
- * 所以内部 zoom = Q4 zoom × 2.38；界面仍按 LibTV 的百分比显示。
+ * 与开源网页端 infinite-canvas 同一套视口约定：
+ * viewport.k 就是缩放比例（默认 1、范围 0.05–5），百分比直接显示 k×100。
+ * 节点世界坐标与网页端一致（图片节点约 220×147），不再做 Q4 缩放归一化。
  */
-const LIBTV_ZOOM_MIN = 0.05;
-const LIBTV_ZOOM_MAX = 1.1428571428571428;
-const LIBTV_ZOOM_DEFAULT = 0.286;
-const LIBTV_ZOOM_FOCUS = 0.571;
-const Q4_ZOOM_SCALE = 2.38;
-const MIN_ZOOM = LIBTV_ZOOM_MIN * Q4_ZOOM_SCALE;
-const MAX_ZOOM = LIBTV_ZOOM_MAX * Q4_ZOOM_SCALE;
-const DEFAULT_ZOOM = LIBTV_ZOOM_DEFAULT * Q4_ZOOM_SCALE;
-const FOCUS_ZOOM = LIBTV_ZOOM_FOCUS * Q4_ZOOM_SCALE;
+const MIN_ZOOM = 0.05;
+const MAX_ZOOM = 5;
+const DEFAULT_ZOOM = 1;
 /**
- * LibTV 的点阵背景在画布世界坐标系里：间距约 Q4 default 屏幕 30.625px，
- * 随 viewport 缩放和平移。用世界坐标 pattern + G transform 绘制，避免屏幕 patternTransform
- * 在 RN SVG 上缩放时整块消失的问题。
+ * 网页端 CanvasGrid：backgroundSize = 48 * k（屏幕像素），点半径 1.15px
+ * （k < 0.12 时 0.8px），点阵/线阵跟随 viewport 平移。
  */
-const BACKGROUND_WORLD_GAP = (30.625 / LIBTV_ZOOM_DEFAULT) / Q4_ZOOM_SCALE;
-const BACKGROUND_DOT_SCREEN_RADIUS = 1.3;
-const BACKGROUND_LINE_SCREEN_WIDTH = 1;
+const BACKGROUND_GRID_WORLD = 48;
+const BACKGROUND_DOT_SCREEN_RADIUS = 1.15;
+const BACKGROUND_DOT_SCREEN_RADIUS_FAR = 0.8;
 const STEP_X = 178;
 const STEP_Y = 190;
 const SNAP_PX = 8;
 const MIN_SIZE = 60;
+
+/** 小地图节点配色与网页端 canvas-mini-map 一致，图片/视频/音频/配置分类型着色 */
+const minimapNodeColor = (type: CanvasNodeType, fallback: string) => {
+    if (type === CanvasNodeType.Image || type === CanvasNodeType.Panorama) return "#10b981";
+    if (type === CanvasNodeType.Video) return "#f97316";
+    if (type === CanvasNodeType.Audio) return "#a855f7";
+    if (type === CanvasNodeType.Config) return "#60a5fa";
+    return fallback;
+};
+const MINIMAP_WIDTH = 156;
+const MINIMAP_HEIGHT = 108;
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 const uid = (p: string) => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -194,6 +197,36 @@ const zoomViewportAround = (vp: Viewport, nextScale: number, x: number, y: numbe
         k,
         tx: x - ((x - vp.tx) / vp.k) * k,
         ty: y - ((y - vp.ty) / vp.k) * k,
+    };
+};
+
+/** 把所有节点框进屏幕（网页端 focusNode 的适配思路，上限 100%，留 48px 边距） */
+const fitNodesViewport = (nodes: CanvasNodeData[], stageWidth: number, stageHeight: number): Viewport => {
+    if (!nodes.length || stageWidth <= 0 || stageHeight <= 0) {
+        return { tx: stageWidth / 2, ty: stageHeight / 2, k: DEFAULT_ZOOM };
+    }
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const node of nodes) {
+        minX = Math.min(minX, node.position.x);
+        minY = Math.min(minY, node.position.y);
+        maxX = Math.max(maxX, node.position.x + node.width);
+        maxY = Math.max(maxY, node.position.y + node.height);
+    }
+    const padding = 48;
+    const boundsW = Math.max(1, maxX - minX);
+    const boundsH = Math.max(1, maxY - minY);
+    const k = clamp(
+        Math.min((stageWidth - padding * 2) / boundsW, (stageHeight - padding * 2) / boundsH),
+        MIN_ZOOM,
+        DEFAULT_ZOOM,
+    );
+    return {
+        k,
+        tx: stageWidth / 2 - ((minX + maxX) / 2) * k,
+        ty: stageHeight / 2 - ((minY + maxY) / 2) * k,
     };
 };
 
@@ -601,7 +634,7 @@ export default function CanvasScreen() {
     }, [project]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
-    const [vp, setVp] = useState<Viewport>({ tx: 16, ty: 16, k: DEFAULT_ZOOM });
+    const [vp, setVp] = useState<Viewport>({ tx: 0, ty: 0, k: DEFAULT_ZOOM });
     const [selectedIds, setSelectedIds] = useState<string[]>([]);
     const [boxArmed, setBoxArmed] = useState(false);
     const [moveMode, setMoveMode] = useState(false);
@@ -727,6 +760,9 @@ export default function CanvasScreen() {
     const clipboard = useRef<Snapshot | null>(null);
     const [clipCount, setClipCount] = useState(0);
     const vpRef = useRef(vp);
+    /** 每个画布只做一次首屏定位：有保存的视口就用，没有就把全部节点框进屏幕 */
+    const initViewportFor = useRef<string | null>(null);
+    const lastViewportSaved = useRef("");
     useEffect(() => {
         selectedIdsAtBoxStart.current = selectedIds;
     }, [selectedIds]);
@@ -813,6 +849,39 @@ export default function CanvasScreen() {
     useEffect(() => {
         navigation.setOptions({ headerShown: false });
     }, [navigation]);
+
+    // 首屏视口：优先恢复项目保存的 viewport，否则把所有节点框进屏幕，避免打开后找不到节点
+    useEffect(() => {
+        if (loading || !project || stageSize.w <= 0 || stageSize.h <= 0) return;
+        if (initViewportFor.current === project.id) return;
+        initViewportFor.current = project.id;
+        const saved = project.viewport;
+        const validSaved =
+            saved &&
+            Number.isFinite(saved.x) &&
+            Number.isFinite(saved.y) &&
+            Number.isFinite(saved.k) &&
+            saved.k > 0 &&
+            !(saved.x === 0 && saved.y === 0 && saved.k === 1);
+        setVp(
+            validSaved
+                ? { tx: saved.x, ty: saved.y, k: clamp(saved.k, MIN_ZOOM, MAX_ZOOM) }
+                : fitNodesViewport(project.nodes, stageSize.w, stageSize.h),
+        );
+    }, [loading, project, stageSize.w, stageSize.h]);
+
+    // 平移/缩放停下来后把视口写回项目（与网页端 project.viewport 同构），刷新或换设备回来还在原位
+    useEffect(() => {
+        if (loading || !project) return;
+        const t = setTimeout(() => {
+            const key = `${vp.tx.toFixed(1)},${vp.ty.toFixed(1)},${vp.k.toFixed(4)}`;
+            if (lastViewportSaved.current === key) return;
+            lastViewportSaved.current = key;
+            setProject((prev) => (prev ? { ...prev, viewport: { x: vp.tx, y: vp.ty, k: vp.k } } : prev));
+            setDirty(true);
+        }, 700);
+        return () => clearTimeout(t);
+    }, [vp, loading, project]);
 
     useEffect(() => {
         const timer = setTimeout(() => setToolbarExpanded(isLandscape), 0);
@@ -1008,7 +1077,12 @@ export default function CanvasScreen() {
                     return changed ? { ...node, metadata: meta } : node;
                 }),
             );
-            const payload = { ...snapshot, nodes: migratedNodes, updatedAt: new Date().toISOString() };
+            const payload = {
+                ...snapshot,
+                nodes: migratedNodes,
+                viewport: { x: vpRef.current.tx, y: vpRef.current.ty, k: vpRef.current.k },
+                updatedAt: new Date().toISOString(),
+            };
             await saveCanvasProject(serverUrl, token, payload);
             if (projectRef.current === snapshot) {
                 setProject(payload);
@@ -1244,8 +1318,8 @@ export default function CanvasScreen() {
                     if (x < 60 && y < 60) return false;
                     // 左下：缩放坞
                     if (x < 250 && y > size.h - 76) return false;
-                    // 右下：小地图
-                    if (miniMapRef.current && x > size.w - 140 && y > size.h - 150) return false;
+                    // 右下：小地图（156×108，留出边距）
+                    if (miniMapRef.current && x > size.w - 190 && y > size.h - 170) return false;
                     return true;
                 },
                 onMoveShouldSetPanResponderCapture: (evt) => moveMode || (evt.nativeEvent.touches?.length ?? 0) >= 2,
@@ -1962,18 +2036,21 @@ export default function CanvasScreen() {
 
     const arrange = useCallback(() => {
         h.tap();
-        patch((p) => {
-            const cols = Math.max(1, Math.round(Math.sqrt(p.nodes.length)));
-            return {
-                ...p,
-                nodes: p.nodes.map((n, i) => ({
-                    ...n,
-                    position: { x: 32 + (i % cols) * STEP_X, y: 56 + Math.floor(i / cols) * STEP_Y },
-                })),
-            };
-        });
-        setVp({ tx: 12, ty: 12, k: DEFAULT_ZOOM });
-    }, [h, patch]);
+        const cols = Math.max(1, Math.round(Math.sqrt(project?.nodes.length ?? 0)));
+        const arranged = (project?.nodes ?? []).map((n, i) => ({
+            ...n,
+            position: { x: 32 + (i % cols) * STEP_X, y: 56 + Math.floor(i / cols) * STEP_Y },
+        }));
+        patch((p) => ({
+            ...p,
+            nodes: p.nodes.map((n, i) => ({
+                ...n,
+                position: { x: 32 + (i % cols) * STEP_X, y: 56 + Math.floor(i / cols) * STEP_Y },
+            })),
+        }));
+        const size = stageSizeRef.current;
+        setVp(fitNodesViewport(arranged, size.w, size.h));
+    }, [h, patch, project?.nodes]);
 
     const CAMERAS = ["ARRI Alexa 35", "RED Komodo 6K", "Sony VENICE 2", "Canon C500 II"];
     const LENSES = ["24mm 广角", "35mm 人文", "50mm 定焦", "85mm 长焦"];
@@ -2165,32 +2242,55 @@ export default function CanvasScreen() {
         const maxY = Math.max(...nodes.map((n) => n.position.y + n.height)) + pad;
         const w = Math.max(1, maxX - minX);
         const h = Math.max(1, maxY - minY);
-        const size = 92;
-        const scale = Math.min(size / w, size / h);
+        const scale = Math.min(MINIMAP_WIDTH / w, MINIMAP_HEIGHT / h);
+        const offsetX = (MINIMAP_WIDTH - w * scale) / 2;
+        const offsetY = (MINIMAP_HEIGHT - h * scale) / 2;
         const view = {
-            x: (-vp.tx / vp.k - minX) * scale,
-            y: (-vp.ty / vp.k - minY) * scale,
+            x: (-vp.tx / vp.k - minX) * scale + offsetX,
+            y: (-vp.ty / vp.k - minY) * scale + offsetY,
             w: (stageSize.w / vp.k) * scale,
             h: (stageSize.h / vp.k) * scale,
         };
-        return { minX, minY, scale, size, view };
+        return { minX, minY, scale, offsetX, offsetY, width: MINIMAP_WIDTH, height: MINIMAP_HEIGHT, view };
     }, [nodes, stageSize, vp.k, vp.tx, vp.ty]);
 
     const jumpFromMinimap = useCallback(
         (lx: number, ly: number) => {
             const mm = minimap;
             if (!mm) return;
-            const wx = lx / mm.scale + mm.minX;
-            const wy = ly / mm.scale + mm.minY;
+            const wx = (lx - mm.offsetX) / mm.scale + mm.minX;
+            const wy = (ly - mm.offsetY) / mm.scale + mm.minY;
             setVp((prev) => ({
                 ...prev,
                 tx: -wx * prev.k + stageSize.w / 2,
                 ty: -wy * prev.k + stageSize.h / 2,
             }));
-            h.tap();
         },
-        [h, minimap, stageSize.h, stageSize.w],
+        [minimap, stageSize.h, stageSize.w],
     );
+
+    /** 小地图原点（屏幕坐标），用于把触点换算成小地图内部坐标 */
+    const minimapOrigin = useRef({ x: 0, y: 0 });
+    const minimapViewRef = useRef<View>(null);
+    /* eslint-disable react-hooks/refs -- 手势响应器只在触摸事件里读 ref，编译器无法静态确认 */
+    const minimapPan = useMemo(
+        () =>
+            PanResponder.create({
+                onStartShouldSetPanResponder: () => true,
+                onStartShouldSetPanResponderCapture: () => true,
+                onMoveShouldSetPanResponder: () => true,
+                onPanResponderTerminationRequest: () => false,
+                onPanResponderGrant: (evt) => {
+                    h.tap();
+                    jumpFromMinimap(evt.nativeEvent.pageX - minimapOrigin.current.x, evt.nativeEvent.pageY - minimapOrigin.current.y);
+                },
+                onPanResponderMove: (evt) => {
+                    jumpFromMinimap(evt.nativeEvent.pageX - minimapOrigin.current.x, evt.nativeEvent.pageY - minimapOrigin.current.y);
+                },
+            }),
+        [h, jumpFromMinimap],
+    );
+    /* eslint-enable react-hooks/refs */
 
     const deleteNodeById = useCallback(
         (id: string) => {
@@ -2354,13 +2454,13 @@ export default function CanvasScreen() {
 
     const resetView = useCallback(() => {
         h.select();
-        setVp({ tx: 16, ty: 16, k: DEFAULT_ZOOM });
-    }, [h]);
-    /** 滑块值是 LibTV Q4 的真实 zoom（0.05–1.142857），内部按 Q4_ZOOM_SCALE 换算；以画布中心为锚点 */
-    const setZoomAtCenter = useCallback((libtvScale: number) => {
         const size = stageSizeRef.current;
-        const internal = libtvScale * Q4_ZOOM_SCALE;
-        setVp((prev) => zoomViewportAround(prev, internal, size.w / 2, size.h / 2));
+        setVp(fitNodesViewport(nodesRef.current, size.w, size.h));
+    }, [h]);
+    /** 滑块值就是视口缩放（0.05–5），以画布中心为锚点 */
+    const setZoomAtCenter = useCallback((scale: number) => {
+        const size = stageSizeRef.current;
+        setVp((prev) => zoomViewportAround(prev, scale, size.w / 2, size.h / 2));
     }, []);
 
     /* ---------- 生成任务：文本 / 图片 / 全景 / 视频 / 音频，按官方 handleGenerateNode 的 mode 分派 ---------- */
@@ -2741,13 +2841,10 @@ export default function CanvasScreen() {
     }
 
     const editorNode = nodes.find((n) => n.id === editorId) ?? null;
-    const bgGap = BACKGROUND_WORLD_GAP;
-    const bgDotRadius = BACKGROUND_DOT_SCREEN_RADIUS / vp.k;
-    const bgLineWidth = BACKGROUND_LINE_SCREEN_WIDTH / vp.k;
-    const bgLeft = -vp.tx / vp.k - 2;
-    const bgTop = -vp.ty / vp.k - 2;
-    const bgWidth = stageSize.w / vp.k + 4;
-    const bgHeight = stageSize.h / vp.k + 4;
+    const bgGap = Math.max(1, BACKGROUND_GRID_WORLD * vp.k);
+    const bgDotRadius = vp.k < 0.12 ? BACKGROUND_DOT_SCREEN_RADIUS_FAR : BACKGROUND_DOT_SCREEN_RADIUS;
+    const bgOffsetX = ((vp.tx % bgGap) + bgGap) % bgGap;
+    const bgOffsetY = ((vp.ty % bgGap) + bgGap) % bgGap;
 
     return (
         <View style={{ flex: 1 }}>
@@ -2847,6 +2944,8 @@ export default function CanvasScreen() {
                         {background === "dots" ? (
                             <Pattern
                                 id="bg"
+                                x={bgOffsetX}
+                                y={bgOffsetY}
                                 width={bgGap}
                                 height={bgGap}
                                 patternUnits="userSpaceOnUse"
@@ -2857,6 +2956,8 @@ export default function CanvasScreen() {
                         ) : background === "grid" ? (
                             <Pattern
                                 id="bg"
+                                x={bgOffsetX}
+                                y={bgOffsetY}
                                 width={bgGap}
                                 height={bgGap}
                                 patternUnits="userSpaceOnUse"
@@ -2865,8 +2966,9 @@ export default function CanvasScreen() {
                                 <Path
                                     d={`M ${bgGap} 0 L 0 0 L 0 ${bgGap}`}
                                     stroke={c.dot}
-                                    strokeWidth={bgLineWidth}
+                                    strokeWidth={1}
                                     fill="none"
+                                    opacity={0.45}
                                 />
                             </Pattern>
                         ) : (
@@ -2875,11 +2977,7 @@ export default function CanvasScreen() {
                             </Pattern>
                         )}
                     </Defs>
-                    {background !== "blank" ? (
-                        <G transform={`translate(${vp.tx}, ${vp.ty}) scale(${vp.k})`}>
-                            <Rect x={bgLeft} y={bgTop} width={bgWidth} height={bgHeight} fill="url(#bg)" />
-                        </G>
-                    ) : null}
+                    {background !== "blank" ? <Rect width="100%" height="100%" fill="url(#bg)" /> : null}
 
                     {!hideConnections
                         ? connections.map((cc) => {
@@ -2972,16 +3070,6 @@ export default function CanvasScreen() {
                                         ? null
                                         : node.id,
                                 );
-                                // LibTV Q4：选中/聚焦节点时放大到 focus target（0.571）
-                                setVp((prev) => {
-                                    const k = Math.max(prev.k, FOCUS_ZOOM);
-                                    const size = stageSizeRef.current;
-                                    return {
-                                        k,
-                                        tx: size.w / 2 - (node.position.x + node.width / 2) * k,
-                                        ty: size.h / 2 - (node.position.y + node.height / 2) * k,
-                                    };
-                                });
                             }}
                             onOpen={() => setEditorId(node.id)}
                             onOpenViewer={() => setViewerId(node.id)}
@@ -3048,15 +3136,15 @@ export default function CanvasScreen() {
                     </Pressable>
                     <Slider
                         style={{ width: 84, height: 24 }}
-                        minimumValue={LIBTV_ZOOM_MIN}
-                        maximumValue={LIBTV_ZOOM_MAX}
-                        value={vp.k / Q4_ZOOM_SCALE}
+                        minimumValue={MIN_ZOOM}
+                        maximumValue={MAX_ZOOM}
+                        value={vp.k}
                         onValueChange={setZoomAtCenter}
                         minimumTrackTintColor={c.accent}
                         maximumTrackTintColor={c.border}
                         thumbTintColor={c.accent}
                     />
-                    <Text style={styles.zoomPct}>{Math.round((vp.k / Q4_ZOOM_SCALE) * 100)}%</Text>
+                    <Text style={styles.zoomPct}>{Math.round(vp.k * 100)}%</Text>
                     <Pressable
                         style={styles.zoomIconBtn}
                         onPress={() => {
@@ -3128,21 +3216,27 @@ export default function CanvasScreen() {
 
                 {miniMapOpen && minimap ? (
                     <View style={styles.miniWrap}>
-                        <Pressable
-                            style={styles.miniMap}
-                            onPress={(e) => jumpFromMinimap(e.nativeEvent.locationX, e.nativeEvent.locationY)}
+                        <View
+                            ref={minimapViewRef}
+                            style={[styles.miniMap, { width: minimap.width, height: minimap.height }]}
+                            onLayout={() => {
+                                minimapViewRef.current?.measureInWindow((x, y) => {
+                                    minimapOrigin.current = { x, y };
+                                });
+                            }}
+                            {...minimapPan.panHandlers}
                         >
-                            <Svg width={minimap.size} height={minimap.size}>
+                            <Svg width={minimap.width} height={minimap.height}>
                                 {nodes.map((n) => (
                                     <Rect
                                         key={n.id}
-                                        x={(n.position.x - minimap.minX) * minimap.scale}
-                                        y={(n.position.y - minimap.minY) * minimap.scale}
+                                        x={(n.position.x - minimap.minX) * minimap.scale + minimap.offsetX}
+                                        y={(n.position.y - minimap.minY) * minimap.scale + minimap.offsetY}
                                         width={Math.max(2, n.width * minimap.scale)}
                                         height={Math.max(2, n.height * minimap.scale)}
                                         rx={1.5}
-                                        fill={selectedSet.has(n.id) ? c.accent : c.textFaint}
-                                        opacity={selectedSet.has(n.id) ? 1 : 0.55}
+                                        fill={selectedSet.has(n.id) ? c.accent : minimapNodeColor(n.type, c.textDim)}
+                                        opacity={selectedSet.has(n.id) ? 1 : 0.8}
                                     />
                                 ))}
                                 <Rect
@@ -3150,12 +3244,12 @@ export default function CanvasScreen() {
                                     y={minimap.view.y}
                                     width={Math.max(6, minimap.view.w)}
                                     height={Math.max(6, minimap.view.h)}
-                                    stroke={c.accent}
-                                    strokeWidth={1}
-                                    fill="transparent"
+                                    stroke={c.info}
+                                    strokeWidth={1.2}
+                                    fill={c.accentSoft}
                                 />
                             </Svg>
-                        </Pressable>
+                        </View>
                     </View>
                 ) : null}
                 {selectedIds.length > 1
@@ -4482,14 +4576,6 @@ function NodeCard(props: NodeCardProps) {
         [dragEnd, dragGrant, dragMove, onTouchStart, shouldDrag],
     );
 
-    const resizeGrant = useCallback(() => {
-        const n = live.current.node;
-        start.current = { ...start.current, x: n.position.x, y: n.position.y, w: n.width, h: n.height };
-    }, []);
-    const startResizeTouch = useCallback((corner: ResizeCorner, e: GestureResponderEvent) => {
-        resizeCorner.current = corner;
-        touchOrigin.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
-    }, []);
     const resizeMove = useCallback((e: GestureResponderEvent) => {
         const n = live.current.node;
         const scaleNow = live.current.scale;
@@ -4529,18 +4615,34 @@ function NodeCard(props: NodeCardProps) {
         });
     }, []);
     const resizeEnd = useCallback(() => live.current.onResizeEnd(), []);
-    const resize = useMemo(
-        () => ({
+    /** 四个角各自一套响应器：在 grant 里直接记录起点，避免依赖 onTouchStart 的触发顺序 */
+    /* eslint-disable react-hooks/refs -- 手势响应器只在触摸事件里读 ref，编译器无法静态确认 */
+    const resizeHandlers = useMemo(() => {
+        const make = (corner: ResizeCorner) => ({
             onStartShouldSetResponder: () => true,
+            onStartShouldSetResponderCapture: () => true,
             onMoveShouldSetResponder: () => true,
-            onResponderTerminationRequest: (evt: GestureResponderEvent) => (evt.nativeEvent.touches?.length ?? 0) >= 2,
-            onResponderGrant: resizeGrant,
+            onMoveShouldSetResponderCapture: () => true,
+            onResponderTerminationRequest: (evt: GestureResponderEvent) =>
+                (evt.nativeEvent.touches?.length ?? 0) >= 2,
+            onResponderGrant: (e: GestureResponderEvent) => {
+                const n = live.current.node;
+                start.current = { x: n.position.x, y: n.position.y, w: n.width, h: n.height };
+                touchOrigin.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
+                resizeCorner.current = corner;
+            },
             onResponderMove: resizeMove,
             onResponderRelease: resizeEnd,
             onResponderTerminate: resizeEnd,
-        }),
-        [resizeEnd, resizeGrant, resizeMove],
-    );
+        });
+        return {
+            "top-left": make("top-left"),
+            "top-right": make("top-right"),
+            "bottom-left": make("bottom-left"),
+            "bottom-right": make("bottom-right"),
+        };
+    }, [resizeEnd, resizeMove]);
+    /* eslint-enable react-hooks/refs */
 
     return (
         /* 外壳比卡片左右各宽 28px，把两颗连接手柄包进触摸范围内（贴父容器外侧会被裁掉点不到） */
@@ -4616,32 +4718,29 @@ function NodeCard(props: NodeCardProps) {
                 </View>
             ) : null}
             {node.metadata?.status === "error" ? <View style={[styles.errorDot, { backgroundColor: c.danger }]} /> : null}
-            {selected
-                ? RESIZE_CORNERS.map((corner) => (
-                      <View
-                          key={corner}
-                          style={[
-                              styles.resizeHandle,
-                              corner === "top-left"
-                                  ? styles.resizeHandleTL
-                                  : corner === "top-right"
-                                    ? styles.resizeHandleTR
-                                    : corner === "bottom-left"
-                                      ? styles.resizeHandleBL
-                                      : styles.resizeHandleBR,
-                          ]}
-                          {...resize}
-                          onTouchStart={(e) => startResizeTouch(corner, e)}
-                      >
-                          <View
-                              pointerEvents="none"
-                              style={[styles.resizeGrip, { borderColor: c.info, backgroundColor: c.surface }]}
-                          />
-                      </View>
-                  ))
-                : null}
             </View>
         </View>
+            {/* 四角缩放手柄放在卡片外层（屏幕坐标），触控区固定 36px，不随画布缩放变小 */}
+            {selected
+                ? RESIZE_CORNERS.map((corner) => {
+                      const isLeft = corner === "top-left" || corner === "bottom-left";
+                      const isTop = corner === "top-left" || corner === "top-right";
+                      const cornerX = isLeft ? 28 : 28 + screen.width;
+                      const cornerY = isTop ? 0 : screen.height;
+                      return (
+                          <View
+                              key={corner}
+                              style={[styles.resizeHandle, { left: cornerX - 18, top: cornerY - 18 }]}
+                              {...resizeHandlers[corner]}
+                          >
+                              <View
+                                  pointerEvents="none"
+                                  style={[styles.resizeGrip, { borderColor: c.info, backgroundColor: c.surface }]}
+                              />
+                          </View>
+                      );
+                  })
+                : null}
             {/* 连接手柄：只有点/拖「＋」才进入连线，节点边角不再抢手势 */}
             {node.type === CanvasNodeType.Group ? null : (
                 <>
@@ -4931,14 +5030,12 @@ const useStyles = makeStyles((c) => ({
     batchBadgeText: { fontSize: 9, fontWeight: "700" },
     resizeHandle: {
         position: "absolute",
-        width: 30,
-        height: 30,
-        zIndex: 50,
+        width: 36,
+        height: 36,
+        zIndex: 60,
+        alignItems: "center",
+        justifyContent: "center",
     },
-    resizeHandleTL: { left: 0, top: 0, alignItems: "flex-start", justifyContent: "flex-start" },
-    resizeHandleTR: { right: 0, top: 0, alignItems: "flex-end", justifyContent: "flex-start" },
-    resizeHandleBL: { left: 0, bottom: 0, alignItems: "flex-start", justifyContent: "flex-end" },
-    resizeHandleBR: { right: 0, bottom: 0, alignItems: "flex-end", justifyContent: "flex-end" },
     resizeGrip: { width: 9, height: 9, borderRadius: 5, borderWidth: 1.5 },
     camLabel: { color: c.textDim, fontSize: font.sm, fontWeight: "600" },
     camRow: { flexDirection: "row", gap: gap.sm, flexWrap: "wrap" },
