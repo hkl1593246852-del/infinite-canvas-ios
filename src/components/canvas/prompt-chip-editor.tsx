@@ -50,7 +50,7 @@ function js(value: unknown): string {
 
 /**
  * 编辑器的全部逻辑沿用上游 canvas-prompt-chip-input.tsx：
- * - 图片引用是 24px 的 inline 缩略图（不带文字），点击放大预览，chip 始终留在正文里
+ * - 图片引用是 24px 缩略图 + 「图片 1」标签的 inline chip，点击放大预览，chip 始终留在正文里
  * - input 时把 @图片N 解析为 chip，删除键整块删掉
  * - 只有 @查询 才上报 mention，菜单交给原生渲染，以便浮在输入框上方
  */
@@ -79,10 +79,24 @@ function applyPalette(palette) {
     }
 }
 
+function compactLabel(value) {
+    return (value || "").replace(/\\s+/g, "");
+}
+
 function rebuildRefs(list) {
     REFS = Array.isArray(list) ? list.slice() : [];
     REF_MAP = {};
     for (var i = 0; i < REFS.length; i++) REF_MAP[REFS[i].label] = REFS[i];
+}
+
+function refForToken(label) {
+    var bare = label && label.charAt(0) === "@" ? label.slice(1) : label;
+    if (REF_MAP[bare]) return REF_MAP[bare];
+    var compact = compactLabel(bare);
+    for (var i = 0; i < REFS.length; i++) {
+        if (compactLabel(REFS[i].label) === compact) return REFS[i];
+    }
+    return null;
 }
 
 function makeChip(ref) {
@@ -96,6 +110,10 @@ function makeChip(ref) {
         img.alt = ref.label;
         img.draggable = false;
         chip.appendChild(img);
+        var name = document.createElement("span");
+        name.className = "chipLabel";
+        name.textContent = ref.displayLabel || ref.label;
+        chip.appendChild(name);
         chip.addEventListener("click", function (event) {
             event.preventDefault();
             event.stopPropagation();
@@ -119,11 +137,16 @@ function buildTokens(value) {
         var matched = null;
         for (var j = 0; j < labels.length; j++) {
             var label = labels[j];
+            var variants = [label, compactLabel(label)];
             var start = value.charAt(index) === "@" ? index + 1 : index;
-            if (value.slice(start, start + label.length) === label) {
-                matched = { start: index, end: start + label.length, text: value.slice(index, start + label.length) };
-                break;
+            for (var k = 0; k < variants.length; k++) {
+                var variant = variants[k];
+                if (variant && value.slice(start, start + variant.length) === variant) {
+                    matched = { start: index, end: start + variant.length, text: value.slice(index, start + variant.length) };
+                    break;
+                }
             }
+            if (matched) break;
         }
         if (matched) {
             if (matched.start > last) tokens.push({ type: "text", value: value.slice(last, matched.start) });
@@ -146,8 +169,7 @@ function appendTokens(value) {
             editor.appendChild(document.createTextNode(token.value));
             continue;
         }
-        var bare = token.label.charAt(0) === "@" ? token.label.slice(1) : token.label;
-        var ref = REF_MAP[bare];
+        var ref = refForToken(token.label);
         editor.appendChild(ref ? makeChip(ref) : document.createTextNode(token.label));
     }
 }
@@ -481,8 +503,7 @@ window.__insertText = function (text) {
 };
 
 window.__insertRef = function (label) {
-    var bare = label && label.charAt(0) === "@" ? label.slice(1) : label;
-    var ref = REF_MAP[bare];
+    var ref = refForToken(label);
     if (!ref) return;
     editor.focus({ preventScroll: true });
     var range = savedCaretRange();
@@ -678,12 +699,12 @@ const HTML_HEAD = `<!doctype html>
     .chip {
         display: inline-flex;
         align-items: center;
-        justify-content: center;
-        width: 24px;
+        justify-content: flex-start;
+        gap: 4px;
         height: 24px;
         margin: 0 1px;
-        overflow: hidden;
-        border-radius: 4px;
+        max-width: 170px;
+        border-radius: 6px;
         vertical-align: middle;
         user-select: none;
         -webkit-user-select: none;
@@ -691,11 +712,23 @@ const HTML_HEAD = `<!doctype html>
     }
     .chip img {
         display: block;
+        flex: none;
         width: 24px;
         height: 24px;
+        border-radius: 6px;
         object-fit: cover;
         pointer-events: none;
         -webkit-touch-callout: none;
+    }
+    .chip .chipLabel {
+        min-width: 0;
+        overflow: hidden;
+        color: var(--text);
+        font-size: 13px;
+        line-height: 24px;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        pointer-events: none;
     }
     .chip.textChip {
         width: auto;

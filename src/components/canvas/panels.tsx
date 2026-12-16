@@ -5,6 +5,7 @@ import { ChevronDown, Library, Maximize2, Settings2 } from "lucide-react-native"
 
 import { fetchPrompts, type PromptItem } from "../../lib/api-extra";
 import { ImageSettingsContent } from "./gen-settings";
+import { PromptChipEditor, type PromptChipEditorHandle } from "./prompt-chip-editor";
 import {
     activeAspectOf,
     alignDimension,
@@ -185,13 +186,33 @@ export function PromptSheet({
     const [libraryOpen, setLibraryOpen] = useState(false);
     const [expanded, setExpanded] = useState(false);
     const [libraryItems, setLibraryItems] = useState<PromptItem[]>([]);
-    const promptInputRef = useRef<TextInput>(null);
+    const promptInputRef = useRef<PromptChipEditorHandle>(null);
+    const [editorHeight, setEditorHeight] = useState(0);
+    const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+    const [previewUri, setPreviewUri] = useState<string | null>(null);
+    const [hiddenRefIds, setHiddenRefIds] = useState<Set<string>>(new Set());
 
     useEffect(() => {
         if (!visible) return;
         const timer = setTimeout(() => promptInputRef.current?.focus(), 350);
         return () => clearTimeout(timer);
     }, [visible]);
+
+    const visibleReferences = useMemo(
+        () =>
+            references
+                .map((r, i) => ({ ...r, number: i + 1 }))
+                .filter((r) => !hiddenRefIds.has(r.id)),
+        [hiddenRefIds, references],
+    );
+    const promptRefs = useMemo(
+        () => visibleReferences.map((r) => ({ label: r.label, uri: r.uri ?? "" })),
+        [visibleReferences],
+    );
+    const mentionMatches = useMemo(() => {
+        const q = (mentionQuery ?? "").trim().toLowerCase();
+        return promptRefs.filter((r) => !q || r.label.toLowerCase().includes(q));
+    }, [mentionQuery, promptRefs]);
 
     const activeAspect = activeAspectOf(size) ?? ASPECT_OPTIONS[0];
     const dims = readSizeDimensions(size, activeAspect);
@@ -205,7 +226,12 @@ export function PromptSheet({
         setSize(`${alignDimension(width, snap16)}x${alignDimension(height, snap16)}`);
     };
 
-    const insertRef = (label: string) => onPromptChange(`${prompt}${prompt && !prompt.endsWith(" ") ? " " : ""}@${label} `);
+    const insertRef = (label: string) => {
+        promptInputRef.current?.insertRef(label);
+    };
+    const removeRefCitation = (number: number) => {
+        onPromptChange(prompt.replace(new RegExp(`@图片\\s*${number}(?!\\d)`, "g"), ""));
+    };
 
     const openLibrary = () => {
         setLibraryOpen(true);
@@ -228,29 +254,86 @@ export function PromptSheet({
                 </View>
 
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.refRow}>
-                    <View style={styles.refAdd}>
+                    <Pressable
+                        style={styles.refAdd}
+                        onPress={() => {
+                            setHiddenRefIds(new Set());
+                            promptInputRef.current?.focus();
+                        }}
+                    >
                         <Text style={styles.refAddText}>＋</Text>
                         <Text style={styles.refAddLabel}>添加参考</Text>
-                    </View>
-                    {references.map((r) => (
-                        <Pressable key={r.id} style={styles.refItem} onPress={() => insertRef(r.label)}>
-                            {r.uri ? <Image source={{ uri: r.uri }} style={styles.refImg} /> : <View style={[styles.refImg, styles.refImgEmpty]} />}
-                            <View style={styles.refBadge}>
-                                <Text style={styles.refBadgeText}>@{r.label}</Text>
+                    </Pressable>
+                    {visibleReferences.map((r) => (
+                        <View key={r.id} style={styles.refItem}>
+                            <Pressable style={styles.refPress} onPress={() => insertRef(r.label)}>
+                                {r.uri ? (
+                                    <Image source={{ uri: r.uri }} style={styles.refImg} />
+                                ) : (
+                                    <View style={[styles.refImg, styles.refImgEmpty]} />
+                                )}
+                            </Pressable>
+                            <View pointerEvents="none" style={styles.refBadge}>
+                                <Text style={styles.refBadgeText}>@{r.number}</Text>
                             </View>
-                        </Pressable>
+                            <Pressable
+                                style={styles.refRemove}
+                                hitSlop={8}
+                                onPress={() => {
+                                    setHiddenRefIds((prev) => new Set(prev).add(r.id));
+                                    removeRefCitation(r.number);
+                                }}
+                            >
+                                <Text style={styles.refRemoveText}>×</Text>
+                            </Pressable>
+                        </View>
                     ))}
                 </ScrollView>
 
-                <TextInput
-                    ref={promptInputRef}
-                    value={prompt}
-                    onChangeText={onPromptChange}
-                    placeholder="描述你要的画面或镜头，可以用 @图片1 引用上面的参考图"
-                    placeholderTextColor={c.textFaint}
-                    multiline
-                    style={styles.promptInput}
-                />
+                {mentionQuery !== null ? (
+                    <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        keyboardShouldPersistTaps="handled"
+                        contentContainerStyle={styles.sheetMentionRow}
+                    >
+                        {mentionMatches.map((r) => (
+                            <Pressable
+                                key={r.label}
+                                style={styles.sheetMentionItem}
+                                onPress={() => {
+                                    insertRef(r.label);
+                                    setMentionQuery(null);
+                                }}
+                            >
+                                {r.uri ? <Image source={{ uri: r.uri }} style={styles.sheetMentionThumb} /> : null}
+                                <Text style={styles.sheetMentionText}>{r.label}</Text>
+                            </Pressable>
+                        ))}
+                    </ScrollView>
+                ) : null}
+
+                <View
+                    style={styles.promptEditorWrap}
+                    onLayout={(event) => {
+                        const next = Math.round(event.nativeEvent.layout.height);
+                        if (next > 0 && Math.abs(next - editorHeight) > 1) setEditorHeight(next);
+                    }}
+                >
+                    {editorHeight > 0 ? (
+                        <PromptChipEditor
+                            ref={promptInputRef}
+                            value={prompt}
+                            refs={promptRefs}
+                            palette={c}
+                            height={editorHeight}
+                            placeholder="描述你要的画面或镜头，可以用 @图片 1 引用上面的参考图"
+                            onChange={onPromptChange}
+                            onMentionChange={setMentionQuery}
+                            onImagePreview={(uri) => setPreviewUri(uri)}
+                        />
+                    ) : null}
+                </View>
 
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.modeRow}>
                     {(
@@ -412,6 +495,11 @@ export function PromptSheet({
                     />
                 </View>
             </Modal>
+            <Modal visible={!!previewUri} transparent animationType="fade" onRequestClose={() => setPreviewUri(null)}>
+                <Pressable style={styles.sheetPreviewBackdrop} onPress={() => setPreviewUri(null)}>
+                    {previewUri ? <Image source={{ uri: previewUri }} style={styles.sheetPreviewImage} resizeMode="contain" /> : null}
+                </Pressable>
+            </Modal>
         </Modal>
     );
 }
@@ -465,8 +553,8 @@ const useStyles = makeStyles((c) => ({
     polishText: { color: c.text, fontSize: 13, fontWeight: "600" },
     refRow: { paddingHorizontal: 14, paddingVertical: 12, gap: 10, alignItems: "center" },
     refAdd: {
-        width: 64,
-        height: 64,
+        width: 56,
+        height: 56,
         borderRadius: radius.md,
         borderWidth: StyleSheet.hairlineWidth,
         borderColor: c.border,
@@ -477,19 +565,41 @@ const useStyles = makeStyles((c) => ({
     },
     refAddText: { color: c.textDim, fontSize: 18 },
     refAddLabel: { color: c.textFaint, fontSize: 9 },
-    refItem: { width: 64, height: 64, borderRadius: radius.md, overflow: "hidden", backgroundColor: c.surfaceAlt },
+    refItem: {
+        width: 56,
+        height: 56,
+        borderRadius: radius.md,
+        backgroundColor: c.surfaceAlt,
+        borderWidth: 2,
+        borderColor: "transparent",
+    },
+    refPress: { flex: 1, borderRadius: radius.md - 2, overflow: "hidden" },
     refImg: { width: "100%", height: "100%" },
     refImgEmpty: { backgroundColor: c.surface },
     refBadge: {
         position: "absolute",
         left: 3,
-        bottom: 3,
-        backgroundColor: "rgba(0,0,0,0.6)",
+        top: 3,
+        backgroundColor: "rgba(0,0,0,0.55)",
         borderRadius: 4,
         paddingHorizontal: 4,
         paddingVertical: 1,
+        zIndex: 2,
     },
-    refBadgeText: { color: c.text, fontSize: 9 },
+    refBadgeText: { color: "#ffffff", fontSize: 9, lineHeight: 12, fontWeight: "700" },
+    refRemove: {
+        position: "absolute",
+        right: -5,
+        top: -5,
+        width: 18,
+        height: 18,
+        borderRadius: 9,
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: "rgba(0,0,0,0.72)",
+        zIndex: 3,
+    },
+    refRemoveText: { color: "#ffffff", fontSize: 14, lineHeight: 16, marginTop: -1, fontWeight: "600" },
     promptInput: {
         flex: 1,
         marginHorizontal: 14,
@@ -503,6 +613,42 @@ const useStyles = makeStyles((c) => ({
         borderWidth: StyleSheet.hairlineWidth,
         borderColor: c.border,
     },
+    promptEditorWrap: {
+        flex: 1,
+        marginHorizontal: 14,
+        backgroundColor: c.surface,
+        borderRadius: radius.lg,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: c.border,
+        overflow: "hidden",
+    },
+    sheetMentionRow: {
+        paddingHorizontal: 14,
+        paddingBottom: 8,
+        gap: 8,
+        alignItems: "center",
+    },
+    sheetMentionItem: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        paddingHorizontal: 8,
+        height: 32,
+        borderRadius: 16,
+        backgroundColor: c.surfaceAlt,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: c.border,
+    },
+    sheetMentionThumb: { width: 22, height: 22, borderRadius: 5, backgroundColor: c.surface },
+    sheetMentionText: { color: c.text, fontSize: 12, fontWeight: "500" },
+    sheetPreviewBackdrop: {
+        flex: 1,
+        backgroundColor: "rgba(0, 0, 0, 0.86)",
+        alignItems: "center",
+        justifyContent: "center",
+        padding: 18,
+    },
+    sheetPreviewImage: { width: "100%", height: "80%" },
     optRow: { paddingHorizontal: 12, paddingVertical: 10, gap: 8, alignItems: "center" },
     modeRow: { paddingHorizontal: 12, paddingVertical: 8, gap: 8, alignItems: "center" },
     modeChip: {

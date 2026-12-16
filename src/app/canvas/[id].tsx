@@ -187,9 +187,6 @@ const LIBTV_LINK_TARGETS: Record<string, readonly string[]> = {
 
 /** LibTV checkActionTable 的 video* → audio_generate 特例放行 */
 const LIBTV_VIDEO_TO_AUDIO: readonly string[] = ["video_generate", "video_edit", "video_resource", "video_clip_resource"];
-const LIBTV_ALL_SOURCE_ACTIONS: readonly string[] = Array.from(
-    new Set([...Object.keys(LIBTV_LINK_TARGETS), ...LIBTV_VIDEO_TO_AUDIO]),
-);
 
 function canConnectActions(fromAction: string | null, toAction: string | null): boolean {
     if (!fromAction || !toAction) return false;
@@ -250,22 +247,14 @@ function canConnectNodes(from: CanvasNodeData, to: CanvasNodeData): boolean {
     return canConnectActions(libtvActionOf(from), libtvActionOf(to));
 }
 
-/** 右侧「＋」：节点是否存在任何允许的出边 */
+/** 手柄可用性：除 Group 外都能起手；Config 只有左侧手柄。合法性在落点时由 linkRejection 判定 */
 function canStartConnectionFrom(node: CanvasNodeData): boolean {
-    if (node.type === CanvasNodeType.Group || node.type === CanvasNodeType.Config) return false;
-    if (node.type === CanvasNodeType.Director) return true;
-    const action = libtvActionOf(node);
-    if (!action) return false;
-    return (LIBTV_LINK_TARGETS[action]?.length ?? 0) > 0;
+    return node.type !== CanvasNodeType.Group && node.type !== CanvasNodeType.Config;
 }
 
-/** 左侧「＋」：节点是否存在任何允许的入边（Config / Director 也在这里） */
+/** 左侧「＋」：除 Group 外都能起手（Config 也在这里接收） */
 function canReceiveConnection(node: CanvasNodeData): boolean {
-    if (node.type === CanvasNodeType.Group) return false;
-    if (node.type === CanvasNodeType.Config) return true;
-    const action = libtvActionOf(node);
-    if (!action) return false;
-    return LIBTV_ALL_SOURCE_ACTIONS.some((source) => canConnectActions(source, action));
+    return node.type !== CanvasNodeType.Group;
 }
 
 /** 连线锚点 → (from,to)：右侧是出边，左侧是入边 */
@@ -1222,9 +1211,8 @@ export default function CanvasScreen() {
                 if (prev.includes(nodeId)) return prev;
                 return childIds.length ? [nodeId, ...childIds] : [nodeId];
             });
-            h.grab();
         },
-        [h],
+        [],
     );
 
     /** 批次展开：把节点 references 里的其余图片摊成独立节点（官方 batch root 展开的等价操作） */
@@ -1339,8 +1327,7 @@ export default function CanvasScreen() {
             return prev;
         });
         setDirty(true);
-        h.soft();
-    }, [h, pushHistory]);
+    }, [pushHistory]);
 
     const resizeNode = useCallback(
         (nodeId: string, width: number, height: number) => {
@@ -1682,9 +1669,8 @@ export default function CanvasScreen() {
     }, []);
 
     /**
-     * 松手命中：LibTV 的 getConnectionDropTarget 会跳过类型不允许的节点，
-     * 所以这里只在「方向 + 类型都合法」的节点里找；重复边和环路仍走
-     * linkRejection 给出明确提示。命中顺序取视觉上的最上层（nodes 逆序）。
+     * 松手命中：先取手指下最上层的非自身节点，再统一走 linkRejection 判定方向 / 类型 /
+     * 重复边与环路，失败时给出明确提示。命中顺序取视觉上的最上层（nodes 逆序）。
      */
     const endLinkDrag = useCallback(
         (pageX: number, pageY: number) => {
@@ -1702,9 +1688,6 @@ export default function CanvasScreen() {
             if (!anchorNode) return;
             const target = [...list].reverse().find((n) => {
                 if (n.id === st.anchor.id) return false;
-                const fromNode = st.anchor.side === "right" ? anchorNode : n;
-                const toNode = st.anchor.side === "right" ? n : anchorNode;
-                if (!canConnectNodes(fromNode, toNode)) return false;
                 const left = n.position.x * vpNow.k + vpNow.tx;
                 const top = n.position.y * vpNow.k + vpNow.ty;
                 const right = left + n.width * vpNow.k;
@@ -2162,13 +2145,13 @@ export default function CanvasScreen() {
         setDirty(true);
     }, []);
     /** 停止某个节点的生成：标记取消 + 状态归位（按钮回调里调，避免在渲染期直接碰 ref） */
-    /** 当前节点自己的参考图，按正文里的 @图片N 过滤；没有 @ 就全带上 */
+    /** 当前节点自己的参考图，按正文里的 @图片 N 过滤；没有 @ 就全带上 */
     const nodeRefsFor = useCallback(
         (nodeId: string, text: string) => {
             const proj = projectRef.current;
             const node = proj?.nodes.find((n) => n.id === nodeId);
             const list = ((node?.metadata?.references ?? []) as string[]).filter(Boolean);
-            const cited = [...text.matchAll(/@图片(\d+)/g)]
+            const cited = [...text.matchAll(/@图片\s*(\d+)/g)]
                 .map((m) => Number(m[1]) - 1)
                 .filter((i) => i >= 0 && i < list.length);
             const picked = cited.length ? [...new Set(cited)].map((i) => list[i]) : list;
@@ -2507,7 +2490,7 @@ export default function CanvasScreen() {
             nodes
                 .filter((n) => imageUriOf(n, serverUrl))
                 .slice(0, 6)
-                .map((n, i) => ({ id: n.id, uri: imageUriOf(n, serverUrl), label: `图片${i + 1}` })),
+                .map((n, i) => ({ id: n.id, uri: imageUriOf(n, serverUrl), label: `图片 ${i + 1}` })),
         [nodes, serverUrl],
     );
 
@@ -3066,7 +3049,7 @@ export default function CanvasScreen() {
                           (uri) => typeof uri === "string" && uri.length > 0,
                       );
                       const promptRefs = refs.map((uri, i) => ({
-                          label: "图片" + (i + 1),
+                          label: `图片 ${i + 1}`,
                           uri: /^(https?:|data:)/i.test(uri) ? uri : storageUrl(serverUrl, uri),
                       }));
                       const mentionMatches = promptRefs.filter((item) => {
@@ -3104,30 +3087,65 @@ export default function CanvasScreen() {
                               <Text style={styles.promptRefLabel}>参考内容</Text>
                               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.promptRefRow}>
                                   {refs.map((uri, i) => {
-                                      const label = `图片${i + 1}`;
-                                      const cited = promptText.includes(`@${label}`);
+                                      const label = `图片 ${i + 1}`;
+                                      const cited = new RegExp(`@图片\\s*${i + 1}(?!\\d)`).test(promptText);
                                       return (
-                                          <Pressable
+                                          <View
                                               key={n.id + "-ref-" + String(i)}
-                                              onPress={() => {
-                                                  // 点缩略图把 @图片N 插进正文，编辑器里直接落成 24px 缩略图 chip
-                                                  // eslint-disable-next-line react-hooks/refs -- 按下缩略图才执行的引用插入
-                                                  promptEditorRef.current?.insertRef(label);
-                                                  h.tap();
-                                              }}
                                               style={[styles.promptRefWrap, cited ? { borderColor: c.accent } : null]}
                                           >
-                                              <ExpoImage
-                                                  source={{ uri: promptRefs[i].uri }}
-                                                  style={styles.promptRefTile}
-                                                  contentFit="cover"
-                                                  cachePolicy="memory-disk"
-                                              />
-                                          </Pressable>
+                                              <Pressable
+                                                  style={styles.promptRefPress}
+                                                  onPress={() => {
+                                                      // 点缩略图把 @图片 N 插进正文，编辑器里落成缩略图 + 名称 chip
+                                                      // eslint-disable-next-line react-hooks/refs -- 按下缩略图才执行的引用插入
+                                                      promptEditorRef.current?.insertRef(label);
+                                                      h.tap();
+                                                  }}
+                                              >
+                                                  <ExpoImage
+                                                      source={{ uri: promptRefs[i].uri }}
+                                                      style={styles.promptRefTile}
+                                                      contentFit="cover"
+                                                      cachePolicy="memory-disk"
+                                                  />
+                                              </Pressable>
+                                              <View pointerEvents="none" style={styles.promptRefIndex}>
+                                                  <Text style={styles.promptRefIndexText}>@{i + 1}</Text>
+                                              </View>
+                                              <Pressable
+                                                  style={styles.promptRefRemove}
+                                                  hitSlop={8}
+                                                  onPress={() => {
+                                                      const nextRefs = refs.filter((_, k) => k !== i);
+                                                      patch((prev) => ({
+                                                          ...prev,
+                                                          nodes: prev.nodes.map((item) =>
+                                                              item.id === n.id
+                                                                  ? { ...item, metadata: { ...item.metadata, references: nextRefs } }
+                                                                  : item,
+                                                          ),
+                                                      }));
+                                                      const num = i + 1;
+                                                      setPromptText((prev) => {
+                                                          const out = prev
+                                                              .replace(new RegExp(`@图片\\s*${num}(?!\\d)`, "g"), "")
+                                                              .replace(/@图片\s*(\d+)/g, (m, d) =>
+                                                                  Number(d) > num ? `@图片 ${Number(d) - 1}` : m,
+                                                              );
+                                                          return out;
+                                                      });
+                                                      h.tap();
+                                                  }}
+                                              >
+                                                  <X size={11} color="#ffffff" strokeWidth={2.4} />
+                                              </Pressable>
+                                          </View>
                                       );
                                   })}
                                   <Pressable style={styles.promptRefAddTile} onPress={() => setRefPickFor(n.id)} hitSlop={6}>
-                                      <Plus size={18} color={c.textDim} strokeWidth={1.8} />
+                                      <Plus size={16} color={c.textDim} strokeWidth={1.8} />
+                                      <Text style={[styles.promptRefAddText, { color: c.textDim }]}>添加参考</Text>
                                   </Pressable>
                               </ScrollView>
 
@@ -4183,7 +4201,6 @@ function NodeCard(props: NodeCardProps) {
                 styles.cardShell,
                 { left: screen.left - 28, top: screen.top, width: screen.width + 56, height: screen.height },
             ]}
-            {...drag}
         >
             <View
                 style={[
@@ -4191,6 +4208,7 @@ function NodeCard(props: NodeCardProps) {
                     { left: 28, top: 0, width: screen.width, height: screen.height },
                     selected && { borderColor: c.info, borderWidth: 2 },
                 ]}
+                {...drag}
             >
             {/* 节点内容按世界坐标排布，再整体 scale，保证文字/图标跟着画布缩放 */}
             <View
@@ -4805,24 +4823,56 @@ const useStyles = makeStyles((c) => ({
     promptRefLabel: { color: c.textDim, fontSize: 11, fontWeight: "500", marginBottom: 6 },
     promptRefRow: { flexDirection: "row", gap: gap.sm, alignItems: "center", minHeight: 48, paddingBottom: 4, paddingRight: gap.sm },
     promptRefTile: {
-        width: 48,
-        height: 48,
-        borderRadius: 12,
+        width: 44,
+        height: 44,
+        borderRadius: 10,
         backgroundColor: c.surfaceAlt,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: c.border,
     },
     mentionThumb: { width: 36, height: 36, borderRadius: 6, backgroundColor: c.surfaceAlt },
-    promptRefWrap: { borderWidth: 2, borderColor: "transparent", borderRadius: 14 },
-    promptRefAddTile: {
+    promptRefWrap: {
         width: 48,
+        height: 48,
+        borderWidth: 2,
+        borderColor: "transparent",
+        borderRadius: 14,
+    },
+    promptRefPress: { flex: 1, borderRadius: 10, overflow: "hidden" },
+    promptRefIndex: {
+        position: "absolute",
+        top: 3,
+        left: 3,
+        height: 15,
+        minWidth: 20,
+        paddingHorizontal: 4,
+        borderRadius: 4,
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: "rgba(0, 0, 0, 0.55)",
+    },
+    promptRefIndexText: { color: "#ffffff", fontSize: 9, lineHeight: 13, fontWeight: "700" },
+    promptRefRemove: {
+        position: "absolute",
+        top: 1,
+        right: 1,
+        width: 18,
+        height: 18,
+        borderRadius: 9,
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: "rgba(0, 0, 0, 0.72)",
+        zIndex: 4,
+    },
+    promptRefAddTile: {
+        width: 56,
         height: 48,
         borderRadius: radius.sm,
         borderWidth: 1,
         borderColor: c.border,
         alignItems: "center",
         justifyContent: "center",
+        gap: 2,
     },
+    promptRefAddText: { fontSize: 9, lineHeight: 11, fontWeight: "500" },
     promptToolRow: { flexDirection: "row", alignItems: "center", gap: gap.sm, marginTop: 8 },
     promptTools: { flexDirection: "row", alignItems: "center", gap: gap.sm, paddingRight: gap.sm },
     promptIconBtn: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
