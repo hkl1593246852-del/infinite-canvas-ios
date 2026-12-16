@@ -28,13 +28,14 @@ async function apiRequestOnce<T>(baseUrl: string, path: string, options: Request
         throw new ApiError("还没填画布服务器地址，去「设置 → 画布服务器」填一个手机能访问的地址", 0);
     }
     const url = `${normalizeBase(baseUrl)}${path.startsWith("/") ? path : `/${path}`}`;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    // timeoutMs <= 0 时不设上限：外网比局域网慢，加载/保存画布给足时间
+    const controller = timeoutMs > 0 ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
 
     try {
         const res = await fetch(url, {
             method,
-            signal: controller.signal,
+            signal: controller?.signal,
             headers: {
                 Accept: "application/json",
                 ...(body ? { "Content-Type": "application/json" } : {}),
@@ -70,7 +71,7 @@ async function apiRequestOnce<T>(baseUrl: string, path: string, options: Request
         }
         throw new ApiError(error instanceof Error ? `连接失败：${message}` : "连接失败，检查服务器地址", 0);
     } finally {
-        clearTimeout(timer);
+        if (timer) clearTimeout(timer);
     }
 }
 
@@ -102,12 +103,13 @@ export function login(baseUrl: string, username: string, password: string) {
 }
 
 export function fetchCurrentUser(baseUrl: string, token: string) {
-    return apiRequest<AuthUser>(baseUrl, "/api/auth/me", { token });
+    // 外网加载慢，账号信息跟随画布加载一起等待，不设超时
+    return apiRequest<AuthUser>(baseUrl, "/api/auth/me", { token, timeoutMs: 0 });
 }
 
 export function listCanvasProjects(baseUrl: string, token: string) {
-    // 画布列表要拉全部节点，弱网下 20s 容易被打断，单独放宽到 45s
-    return apiRequest<CanvasProject[]>(baseUrl, "/api/v1/canvas/projects", { token, timeoutMs: 45000 });
+    // 画布列表要拉全部节点，外网弱网下 45s 也可能被打断，这里不设超时
+    return apiRequest<CanvasProject[]>(baseUrl, "/api/v1/canvas/projects", { token, timeoutMs: 0 });
 }
 
 /** 画布图片/音视频经服务端存储时，前端用这个路径取回二进制。 */
@@ -166,7 +168,7 @@ export function saveCanvasProject<T extends { id: string }>(baseUrl: string, tok
         method: "POST",
         body: { data: project },
         token,
-        timeoutMs: 60000,
+        timeoutMs: 0,
         retries: 2,
     });
 }

@@ -647,7 +647,6 @@ export default function CanvasScreen() {
     const [previewMedia, setPreviewMedia] = useState<string | null>(null);
     /** 连线锚点：右侧「＋」是出边，左侧「＋」是入边；再点候选节点成边 */
     const [linkAnchor, setLinkAnchor] = useState<{ id: string; side: "left" | "right" } | null>(null);
-    const [cameraNode, setCameraNode] = useState<string | null>(null);
     const [sideOpen, setSideOpen] = useState(true);
     const [sideWidth, setSideWidth] = useState(300);
     const sideWidthRef = useRef(300);
@@ -726,7 +725,7 @@ export default function CanvasScreen() {
     const [textModel, setTextModel] = useState(prefTextModel);
     const [promptText, setPromptText] = useState("");
     // 节点卡片上的就地浮层：与网页端 node prompt panel 的 popover 一致，点一下展开而不是跳页
-    const [boardPop, setBoardPop] = useState<null | "model" | "settings">(null);
+    const [boardPop, setBoardPop] = useState<null | "model" | "settings" | "camera">(null);
     const [boardQuality, setBoardQuality] = useState("auto");
     const [boardSize, setBoardSize] = useState("auto");
     const [boardFormat, setBoardFormat] = useState("");
@@ -3440,7 +3439,125 @@ export default function CanvasScreen() {
                                   keyboardShouldPersistTaps="handled"
                                   showsVerticalScrollIndicator={false}
                               >
-                              {composerCollapsed ? (
+                              {boardPop === "model" ? (
+                                  <View style={{ gap: 2 }}>
+                                      <View style={styles.boardPopHeader}>
+                                          <Text style={styles.boardPopTitle}>选择模型</Text>
+                                          <Pressable onPress={() => setBoardPop(null)} hitSlop={8}>
+                                              <X size={15} color={c.textDim} strokeWidth={2} />
+                                          </Pressable>
+                                      </View>
+                                      {genModels.map((m) => (
+                                          <Pressable
+                                              key={m}
+                                              style={styles.boardRow}
+                                              onPress={() => {
+                                                  setGenModel(m);
+                                                  setImageModel(m);
+                                                  setBoardPop(null);
+                                              }}
+                                          >
+                                              <Text style={[styles.boardRowText, m === imageModel ? { color: c.accent } : null]} numberOfLines={1}>
+                                                  {m}
+                                              </Text>
+                                              {m === imageModel ? <Text style={{ color: c.accent }}>✓</Text> : null}
+                                          </Pressable>
+                                      ))}
+                                  </View>
+                              ) : boardPop === "settings" ? (
+                                  <View style={{ gap: 10 }}>
+                                      <View style={styles.boardPopHeader}>
+                                          <Text style={styles.boardPopTitle}>{isVideo ? "视频设置" : "图像设置"}</Text>
+                                          <Pressable onPress={() => setBoardPop(null)} hitSlop={8}>
+                                              <X size={15} color={c.textDim} strokeWidth={2} />
+                                          </Pressable>
+                                      </View>
+                                      {isVideo ? (
+                                          <VideoSettingsContent
+                                              quality={String((n.metadata as { vquality?: string } | undefined)?.vquality ?? "720p")}
+                                              size={String((n.metadata as { size?: string } | undefined)?.size ?? "1280x720")}
+                                              onQuality={(v) => patchNodeMeta(n.id, { vquality: v })}
+                                              onSize={(v) => {
+                                                  patchNodeMeta(n.id, { size: v });
+                                                  resizeNodeToAspect(n.id, aspectFromSetting(v));
+                                              }}
+                                          />
+                                      ) : (
+                                          <ImageSettingsContent
+                                              quality={boardQuality}
+                                              size={boardSize}
+                                              count={boardCount}
+                                              format={boardFormat}
+                                              snap16={boardSnap16}
+                                              showSize={!isPanorama}
+                                              showCount={!isVideo && !isAudio}
+                                              onQuality={setBoardQuality}
+                                              onSize={(v) => {
+                                                  setBoardSize(v);
+                                                  resizeNodeToAspect(n.id, aspectFromSetting(v));
+                                              }}
+                                              onCount={setBoardCount}
+                                              onFormat={setBoardFormat}
+                                              onSnap16={setBoardSnap16}
+                                          />
+                                      )}
+                                  </View>
+                              ) : boardPop === "camera" ? (
+                                  <View style={{ gap: gap.sm }}>
+                                      <View style={styles.boardPopHeader}>
+                                          <Text style={styles.boardPopTitle}>摄像机参数</Text>
+                                          <Pressable onPress={() => setBoardPop(null)} hitSlop={8}>
+                                              <X size={15} color={c.textDim} strokeWidth={2} />
+                                          </Pressable>
+                                      </View>
+                                      <Text style={styles.camLabel}>相机</Text>
+                                      <View style={styles.camRow}>
+                                          {CAMERAS.map((v) => (
+                                              <Chip
+                                                  key={v}
+                                                  label={v}
+                                                  active={((n.metadata?.cameraControl as { camera?: string } | undefined)?.camera ?? "") === v}
+                                                  onPress={() => setCameraControl(n.id, { enabled: true, camera: v })}
+                                              />
+                                          ))}
+                                      </View>
+                                      <Text style={styles.camLabel}>镜头</Text>
+                                      <View style={styles.camRow}>
+                                          {LENSES.map((v) => (
+                                              <Chip
+                                                  key={v}
+                                                  label={v}
+                                                  active={((n.metadata?.cameraControl as { lens?: string } | undefined)?.lens ?? "") === v}
+                                                  onPress={() => setCameraControl(n.id, { enabled: true, lens: v })}
+                                              />
+                                          ))}
+                                      </View>
+                                      <Text style={styles.camLabel}>焦距</Text>
+                                      <View style={styles.camRow}>
+                                          {[24, 35, 50, 85].map((v) => (
+                                              <Chip
+                                                  key={v}
+                                                  label={`${v}mm`}
+                                                  active={Number((n.metadata?.cameraControl as { focalLength?: number } | undefined)?.focalLength) === v}
+                                                  onPress={() => setCameraControl(n.id, { enabled: true, focalLength: v })}
+                                              />
+                                          ))}
+                                      </View>
+                                      <Text style={styles.camLabel}>光圈</Text>
+                                      <View style={styles.camRow}>
+                                          {APERTURES.map((v) => (
+                                              <Chip
+                                                  key={v}
+                                                  label={`f/${v}`}
+                                                  active={String((n.metadata?.cameraControl as { aperture?: number } | undefined)?.aperture ?? "") === v}
+                                                  onPress={() => setCameraControl(n.id, { enabled: true, aperture: Number(v) })}
+                                              />
+                                          ))}
+                                      </View>
+                                      <Text style={styles.camHint}>{cameraHint(n.metadata) || "还没选参数"}</Text>
+                                      <Button title="清除摄像机参数" variant="ghost" onPress={() => setCameraControl(n.id, null)} />
+                                  </View>
+                              ) : composerCollapsed ? (
                                   <Pressable style={styles.promptCollapsedRow} onPress={() => setComposerCollapsed(false)} hitSlop={6}>
                                       <Text
                                           style={[styles.promptCollapsedText, { color: promptText.trim() ? c.text : c.textDim }]}
@@ -3613,7 +3730,8 @@ export default function CanvasScreen() {
                                               onPress={() => {
                                                   setMentionOpen(false);
                                                   setMentionQuery("");
-                                                  setCameraNode(n.id);
+                                                  Keyboard.dismiss();
+                                                  setBoardPop((v) => (v === "camera" ? null : "camera"));
                                               }}
                                           >
                                               <Aperture size={13} color={c.textDim} strokeWidth={2} />
@@ -3681,72 +3799,6 @@ export default function CanvasScreen() {
                                   </View>
                               ) : null}
 
-                              {/* 模型 / 图像设置：底部弹层，键盘收起后从底部出现，避免顶出屏幕 */}
-                              {boardPop === "model" ? (
-                                  <BottomSheet visible onClose={() => setBoardPop(null)} title="选择模型" maxHeight="70%">
-                                      <ScrollView contentContainerStyle={{ paddingHorizontal: gap.md, paddingBottom: gap.lg }} keyboardShouldPersistTaps="handled">
-                                          {genModels.map((m) => (
-                                              <Pressable
-                                                  key={m}
-                                                  style={styles.boardRow}
-                                                  onPress={() => {
-                                                      setGenModel(m);
-                                                      setImageModel(m);
-                                                      setBoardPop(null);
-                                                  }}
-                                              >
-                                                  <Text style={[styles.boardRowText, m === imageModel ? { color: c.accent } : null]} numberOfLines={1}>
-                                                      {m}
-                                                  </Text>
-                                                  {m === imageModel ? <Text style={{ color: c.accent }}>✓</Text> : null}
-                                              </Pressable>
-                                          ))}
-                                      </ScrollView>
-                                  </BottomSheet>
-                              ) : null}
-                              {boardPop === "settings" ? (
-                                  <BottomSheet
-                                      visible
-                                      onClose={() => setBoardPop(null)}
-                                      title={isVideo ? "视频设置" : "图像设置"}
-                                      maxHeight="82%"
-                                  >
-                                      <ScrollView
-                                          contentContainerStyle={{ paddingHorizontal: gap.md, paddingBottom: gap.lg, gap: 10 }}
-                                          keyboardShouldPersistTaps="handled"
-                                      >
-                                          {isVideo ? (
-                                              <VideoSettingsContent
-                                                  quality={String((n.metadata as { vquality?: string } | undefined)?.vquality ?? "720p")}
-                                                  size={String((n.metadata as { size?: string } | undefined)?.size ?? "1280x720")}
-                                                  onQuality={(v) => patchNodeMeta(n.id, { vquality: v })}
-                                                  onSize={(v) => {
-                                                      patchNodeMeta(n.id, { size: v });
-                                                      resizeNodeToAspect(n.id, aspectFromSetting(v));
-                                                  }}
-                                              />
-                                          ) : (
-                                              <ImageSettingsContent
-                                                  quality={boardQuality}
-                                                  size={boardSize}
-                                                  count={boardCount}
-                                                  format={boardFormat}
-                                                  snap16={boardSnap16}
-                                                  showSize={!isPanorama}
-                                                  showCount={!isVideo && !isAudio}
-                                                  onQuality={setBoardQuality}
-                                                  onSize={(v) => {
-                                                      setBoardSize(v);
-                                                      resizeNodeToAspect(n.id, aspectFromSetting(v));
-                                                  }}
-                                                  onCount={setBoardCount}
-                                                  onFormat={setBoardFormat}
-                                                  onSnap16={setBoardSnap16}
-                                              />
-                                          )}
-                                      </ScrollView>
-                                  </BottomSheet>
-                              ) : null}
                           </View>
                       );
                   })()
@@ -4055,60 +4107,6 @@ export default function CanvasScreen() {
             </BottomSheet>
 
 
-            <BottomSheet visible={cameraNode !== null} onClose={() => setCameraNode(null)} title="摄像机参数">
-                {cameraNode ? (
-                    <View style={{ paddingHorizontal: gap.sm, paddingBottom: gap.md, gap: gap.md }}>
-                        <Text style={styles.camLabel}>相机</Text>
-                        <View style={styles.camRow}>
-                            {CAMERAS.map((v) => (
-                                <Chip
-                                    key={v}
-                                    label={v}
-                                    active={((nodes.find((n) => n.id === cameraNode)?.metadata?.cameraControl as { camera?: string })?.camera ?? "") === v}
-                                    onPress={() => setCameraControl(cameraNode, { enabled: true, camera: v })}
-                                />
-                            ))}
-                        </View>
-                        <Text style={styles.camLabel}>镜头</Text>
-                        <View style={styles.camRow}>
-                            {LENSES.map((v) => (
-                                <Chip
-                                    key={v}
-                                    label={v}
-                                    active={((nodes.find((n) => n.id === cameraNode)?.metadata?.cameraControl as { lens?: string })?.lens ?? "") === v}
-                                    onPress={() => setCameraControl(cameraNode, { enabled: true, lens: v })}
-                                />
-                            ))}
-                        </View>
-                        <Text style={styles.camLabel}>焦距</Text>
-                        <View style={styles.camRow}>
-                            {[24, 35, 50, 85].map((v) => (
-                                <Chip
-                                    key={v}
-                                    label={`${v}mm`}
-                                    active={Number((nodes.find((n) => n.id === cameraNode)?.metadata?.cameraControl as { focalLength?: number })?.focalLength) === v}
-                                    onPress={() => setCameraControl(cameraNode, { enabled: true, focalLength: v })}
-                                />
-                            ))}
-                        </View>
-                        <Text style={styles.camLabel}>光圈</Text>
-                        <View style={styles.camRow}>
-                            {APERTURES.map((v) => (
-                                <Chip
-                                    key={v}
-                                    label={`f/${v}`}
-                                    active={String((nodes.find((n) => n.id === cameraNode)?.metadata?.cameraControl as { aperture?: number })?.aperture ?? "") === v}
-                                    onPress={() => setCameraControl(cameraNode, { enabled: true, aperture: Number(v) })}
-                                />
-                            ))}
-                        </View>
-                        <Text style={styles.camHint}>
-                            {cameraHint(nodes.find((n) => n.id === cameraNode)?.metadata) || "还没选参数"}
-                        </Text>
-                        <Button title="清除摄像机参数" variant="ghost" onPress={() => setCameraControl(cameraNode, null)} />
-                    </View>
-                ) : null}
-            </BottomSheet>
             <NodeListDrawer
                 visible={listOpen}
                 nodes={nodes}
@@ -5368,6 +5366,7 @@ const useStyles = makeStyles((c) => ({
         shadowOffset: { width: 0, height: 10 },
         elevation: 16,
     },
+    boardPopHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingBottom: 4 },
     boardPopTitle: { color: c.text, fontSize: font.md, fontWeight: "700" },
     boardRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.borderSoft },
     boardRowText: { color: c.text, fontSize: font.sm, flex: 1 },
