@@ -1429,6 +1429,7 @@ export default function CanvasScreen() {
                 lastBlankTapRef.current = { t: tapNow, x: tapX, y: tapY };
                 setSelectedIds([]);
                 setPanelNodeId(null);
+                setBoardPop(null);
                 setLinkAnchor(null);
             }
         },
@@ -1911,6 +1912,7 @@ export default function CanvasScreen() {
                 ],
             }));
             setSelectedIds([id]);
+            setBoardPop(null);
             setNodeCreateMenu(null);
             if (
                 type === CanvasNodeType.Image ||
@@ -4006,6 +4008,7 @@ export default function CanvasScreen() {
                                     return;
                                 }
                                 setSelectedIds([node.id]);
+                                setBoardPop(null);
                                 setPanelNodeId(
                                     node.type === CanvasNodeType.Text ||
                                         node.type === CanvasNodeType.Group ||
@@ -4320,8 +4323,9 @@ export default function CanvasScreen() {
                       })()
                     : null}
                 {(() => {
-                    // 输入面板与工具条同时存在时，工具条层级低于面板（被面板盖住而不是叠在面板上），
-                    // 节点在面板上方时仍可直接使用工具条。
+                    // 选中节点就显示工具条；只有正在选择模型/图像设置/摄像机参数（面板内弹出选项）时
+                    // 临时收起，选完或关闭选项后自动恢复；重叠部分由输入面板盖在最上层。
+                    if (boardPop !== null) return null;
                     if (selectedIds.length !== 1) return null;
                     const n = nodes.find((x) => x.id === selectedIds[0]);
                     if (!n) return null;
