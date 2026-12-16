@@ -127,6 +127,8 @@ import { ImageSettingsContent, VideoSettingsContent } from "../../components/can
 import { MediaViewer, type ViewerAction } from "../../components/canvas/media-viewer";
 import { CanvasNodeToolbar, type NodeTool } from "../../components/canvas/node-toolbar";
 import { ImageToolbarSettingsModal, type ToolbarSettingTool } from "../../components/canvas/image-toolbar-settings";
+import { SmartToolsSheet } from "../../components/canvas/smart-tools-sheet";
+import { generateJimengImages } from "../../lib/jimeng";
 import { AngleDialog, AudioTrimDialog, CropDialog, MaskEditDialog, SplitDialog, UpscaleDialog } from "../../components/canvas/image-tools-dialogs";
 import { BottomSheet, NodeTypeSheet, SheetList, type SheetItem } from "../../components/canvas/sheets";
 
@@ -244,6 +246,31 @@ const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(mi
 const uid = (p: string) => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 
 /** 设置里的比例字符串 / WxH 都折算成宽高比 */
+/** 从宽高估算即梦支持的 ratio（1:1、4:3、3:4、16:9、9:16、3:2、2:3、21:9） */
+const JIMENG_RATIOS: { label: string; value: number }[] = [
+    { label: "1:1", value: 1 },
+    { label: "4:3", value: 4 / 3 },
+    { label: "3:4", value: 3 / 4 },
+    { label: "16:9", value: 16 / 9 },
+    { label: "9:16", value: 9 / 16 },
+    { label: "3:2", value: 3 / 2 },
+    { label: "2:3", value: 2 / 3 },
+    { label: "21:9", value: 21 / 9 },
+];
+function jimengRatioOf(width: number, height: number): string {
+    const target = width > 0 && height > 0 ? width / height : 1;
+    let best = "1:1";
+    let diff = Number.POSITIVE_INFINITY;
+    for (const ratio of JIMENG_RATIOS) {
+        const d = Math.abs(Math.log(ratio.value / target));
+        if (d < diff) {
+            diff = d;
+            best = ratio.label;
+        }
+    }
+    return best;
+}
+
 function aspectFromSetting(size: string | undefined): number | null {
     const value = (size ?? "").trim();
     if (!value) return null;
@@ -721,6 +748,9 @@ export default function CanvasScreen() {
     const serverUrl = useAppStore((s) => s.serverUrl);
     const token = useAppStore((s) => s.token);
     const fitBaseUrl = useImageBase();
+    const jimengBaseUrl = useAppStore((s) => s.jimengBaseUrl);
+    const jimengToken = useAppStore((s) => s.jimengToken);
+    const jimengModel = useAppStore((s) => s.jimengModel);
     const videoBaseUrl = useVideoBase();
     const textBaseUrl = useTextBase();
     const fitKey = useImageKey();
@@ -819,6 +849,7 @@ export default function CanvasScreen() {
     const [imageQuickConfig, setImageQuickConfig] = useState<ImageQuickConfig>({ ids: IMAGE_QUICK_DEFAULT, showLabels: true });
     const [panoramaQuickConfig, setPanoramaQuickConfig] = useState<ImageQuickConfig>({ ids: PANORAMA_QUICK_DEFAULT, showLabels: true });
     const [toolbarSettingsOpen, setToolbarSettingsOpen] = useState(false);
+    const [smartToolsFor, setSmartToolsFor] = useState<string | null>(null);
     const [nodeCreateMenu, setNodeCreateMenu] = useState<null | { screenX: number; screenY: number; worldX: number; worldY: number }>(null);
     const [imageToolDialog, setImageToolDialog] = useState<null | {
         kind: "crop" | "split" | "upscale" | "angle" | "maskEdit" | "trimAudio";
@@ -3269,14 +3300,20 @@ export default function CanvasScreen() {
         return `data:${mime};base64,${base64}`;
     }, []);
     const generateImageFromSource = useCallback(
-        async (source: CanvasNodeData, prompt: string, title: string, overrideUri?: string) => {
-            const uri = overrideUri || imageUriOf(source, serverUrl);
+        async (
+            source: CanvasNodeData,
+            prompt: string,
+            title: string,
+            options?: { overrideUri?: string; ratio?: string; resolution?: "1k" | "2k" | "4k" },
+        ) => {
+            const uri = options?.overrideUri || imageUriOf(source, serverUrl);
             if (!uri) {
                 Alert.alert("图片节点为空", "先给这个节点放一张图片。");
                 return;
             }
-            if (!fitKey) {
-                Alert.alert("还没填令牌", "去设置里填 GouGouAPI 令牌。");
+            const useJimeng = Boolean(jimengBaseUrl.trim() && jimengToken.trim());
+            if (!useJimeng && !fitKey) {
+                Alert.alert("还没填令牌", "去设置里填 GouGouAPI 令牌，或填好即梦通道。");
                 return;
             }
             let localUri: string;
@@ -3287,8 +3324,20 @@ export default function CanvasScreen() {
                 return;
             }
             const rawSize = typeof source.metadata?.size === "string" && source.metadata.size !== "auto" ? source.metadata.size : "1024x1024";
-            const size = resolveRequestSize(rawSize);
-            const model = String(source.metadata?.model || genModel || imageModel);
+            const size = resolveRequestSize(options?.ratio || rawSize);
+            const model = useJimeng ? jimengModel || "jimeng-4.5" : String(source.metadata?.model || genModel || imageModel);
+            const targetRatio = options?.ratio || jimengRatioOf(source.width, source.height);
+            const targetResolution = options?.resolution || "2k";
+            let childWidth = source.width;
+            let childHeight = source.height;
+            if (options?.ratio) {
+                const aspect = aspectFromSetting(options.ratio);
+                if (aspect) {
+                    const dims = mediaNodeSizeForAspect(aspect);
+                    childWidth = dims.width;
+                    childHeight = dims.height;
+                }
+            }
             const childId = uid("image");
             patch((prev) => ({
                 ...prev,
@@ -3299,36 +3348,67 @@ export default function CanvasScreen() {
                         type: CanvasNodeType.Image,
                         title,
                         position: { x: source.position.x + source.width + 64, y: source.position.y },
-                        width: source.width,
-                        height: source.height,
-                        metadata: { status: "loading", prompt, model, size, progress: 0, elapsedSec: undefined },
+                        width: childWidth,
+                        height: childHeight,
+                        metadata: {
+                            status: "loading",
+                            prompt,
+                            model,
+                            size: options?.ratio || size,
+                            progress: 0,
+                            elapsedSec: undefined,
+                        },
                     },
                 ],
                 connections: [...prev.connections, { id: uid("conn"), fromNodeId: source.id, toNodeId: childId }],
             }));
             setSelectedIds([childId]);
             try {
-                const items = await generateImages({
-                    fitBaseUrl,
-                    fitKey,
-                    model,
-                    prompt,
-                    size,
-                    quality: typeof source.metadata?.quality === "string" ? source.metadata.quality : undefined,
-                    format: typeof source.metadata?.format === "string" ? source.metadata.format : undefined,
-                    n: 1,
-                    imageUris: [localUri],
-                });
+                const items: { b64_json?: string; url?: string }[] = useJimeng
+                    ? await generateJimengImages({
+                          baseUrl: jimengBaseUrl,
+                          token: jimengToken,
+                          prompt,
+                          model,
+                          images: [localUri],
+                          ratio: targetRatio,
+                          resolution: targetResolution,
+                      })
+                    : await generateImages({
+                          fitBaseUrl,
+                          fitKey,
+                          model,
+                          prompt,
+                          size,
+                          quality: typeof source.metadata?.quality === "string" ? source.metadata.quality : undefined,
+                          format: typeof source.metadata?.format === "string" ? source.metadata.format : undefined,
+                          n: 1,
+                          imageUris: [localUri],
+                      });
                 const item = items[0];
-                const resultUri = item?.b64_json ? `data:image/png;base64,${item.b64_json}` : item?.url || "";
+                let resultUri = item?.b64_json ? `data:image/png;base64,${item.b64_json}` : item?.url || "";
                 if (!resultUri) throw new Error("接口没返回图片");
                 let stored = resultUri;
                 let storageKey: string | undefined;
-                if (token && resultUri.startsWith("data:")) {
+                if (resultUri.startsWith("data:") && token) {
                     const key = await uploadFileToServer(serverUrl, token, resultUri, `edit-${Date.now()}`);
                     if (key) {
                         stored = storageUrl(serverUrl, key) || resultUri;
                         storageKey = key;
+                    }
+                } else if (/^https?:/i.test(resultUri) && token) {
+                    try {
+                        const dest = `${FileSystem.cacheDirectory ?? ""}${uid("jimeng-result")}.png`;
+                        const dl = await FileSystem.downloadAsync(resultUri, dest);
+                        const key = await uploadFileToServer(serverUrl, token, dl.uri, `jimeng-${Date.now()}.png`);
+                        if (key) {
+                            stored = storageUrl(serverUrl, key) || resultUri;
+                            storageKey = key;
+                        } else {
+                            stored = resultUri;
+                        }
+                    } catch {
+                        stored = resultUri;
                     }
                 }
                 patch((prev) => ({
@@ -3343,7 +3423,7 @@ export default function CanvasScreen() {
                                       content: stored,
                                       references: [stored],
                                       storageKey,
-                                      size,
+                                      size: options?.ratio || size,
                                       progress: 100,
                                       elapsedSec: undefined,
                                   },
@@ -3364,7 +3444,7 @@ export default function CanvasScreen() {
                 h.error();
             }
         },
-        [ensureLocalImageUri, fitBaseUrl, fitKey, genModel, h, imageModel, patch, serverUrl, token],
+        [ensureLocalImageUri, fitBaseUrl, fitKey, genModel, h, imageModel, jimengBaseUrl, jimengModel, jimengToken, patch, serverUrl, token],
     );
     const reversePromptNode = useCallback(
         async (node: CanvasNodeData) => {
@@ -3552,7 +3632,9 @@ export default function CanvasScreen() {
             setImageToolDialog(null);
             const prefix =
                 "参考图中蓝色高亮覆盖区域是需要修改的位置，蓝色只是编辑标记，不要保留在最终图像中。只修改蓝色高亮区域，其他区域的构图、人物、文字、光影和风格保持不变。修改要求：";
-            await generateImageFromSource(source, `${prefix}${prompt}`, prompt.slice(0, 32) || "局部编辑结果", markedDataUrl);
+            await generateImageFromSource(source, `${prefix}${prompt}`, prompt.slice(0, 32) || "局部编辑结果", {
+                overrideUri: markedDataUrl,
+            });
         },
         [generateImageFromSource],
     );
@@ -4664,12 +4746,21 @@ export default function CanvasScreen() {
                               onPress: () => setToolbarSettingsOpen(true),
                           }
                         : undefined;
+                    const leading: NodeTool | undefined = hasImage
+                        ? {
+                              key: "smartTools",
+                              label: "智能",
+                              icon: <Sparkles size={15} color={c.text} strokeWidth={2} />,
+                              onPress: () => setSmartToolsFor(n.id),
+                          }
+                        : undefined;
                     return (
                         <CanvasNodeToolbar
                             centerX={n.position.x * vp.k + vp.tx + (n.width * vp.k) / 2}
                             nodeTop={n.position.y * vp.k + vp.ty}
                             items={items}
                             showLabels={hasImage ? quickConfig.showLabels : true}
+                            leading={leading}
                             trailing={trailing}
                         />
                     );
@@ -5281,6 +5372,48 @@ export default function CanvasScreen() {
                 }}
                 actions={viewerActions}
             />
+            {smartToolsFor
+                ? (() => {
+                      const node = nodes.find((n) => n.id === smartToolsFor);
+                      if (!node) return null;
+                      return (
+                          <SmartToolsSheet
+                              onClose={() => setSmartToolsFor(null)}
+                              onMaskEdit={() => {
+                                  setSmartToolsFor(null);
+                                  setImageToolDialog({ kind: "maskEdit", nodeId: node.id });
+                              }}
+                              onUpscale={() => {
+                                  setSmartToolsFor(null);
+                                  setImageToolDialog({ kind: "upscale", nodeId: node.id });
+                              }}
+                              onAngle={() => {
+                                  setSmartToolsFor(null);
+                                  setImageToolDialog({ kind: "angle", nodeId: node.id });
+                              }}
+                              onCrop={() => {
+                                  setSmartToolsFor(null);
+                                  setImageToolDialog({ kind: "crop", nodeId: node.id });
+                              }}
+                              onSplit={() => {
+                                  setSmartToolsFor(null);
+                                  setImageToolDialog({ kind: "split", nodeId: node.id });
+                              }}
+                              onToolbarSettings={() => {
+                                  setSmartToolsFor(null);
+                                  setToolbarSettingsOpen(true);
+                              }}
+                              onGenerate={(preset) => {
+                                  setSmartToolsFor(null);
+                                  void generateImageFromSource(node, preset.prompt, preset.title, {
+                                      ratio: preset.ratio,
+                                      resolution: preset.resolution,
+                                  });
+                              }}
+                          />
+                      );
+                  })()
+                : null}
             {toolbarSettingsOpen && toolbarSettingsNode
                 ? (() => {
                       const isPanorama = toolbarSettingsNode.type === CanvasNodeType.Panorama;

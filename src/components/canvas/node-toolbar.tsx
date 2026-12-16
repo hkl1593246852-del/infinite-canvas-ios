@@ -25,12 +25,14 @@ export function CanvasNodeToolbar({
     nodeTop,
     items,
     showLabels = true,
+    leading,
     trailing,
 }: {
     centerX: number;
     nodeTop: number;
     items: NodeTool[];
     showLabels?: boolean;
+    leading?: NodeTool;
     trailing?: NodeTool;
 }) {
     const c = useColors();
@@ -44,7 +46,10 @@ export function CanvasNodeToolbar({
     };
     // 按图标、文字和横向 padding 估算有限宽度，避免等测量时整条工具条消失；
     // 超出屏幕宽度后由 ScrollView 接管横向滑动。
-    const estimatedWidth = items.reduce((sum, item) => sum + measure(item), 16) + (trailing ? measure(trailing) : 0);
+    const estimatedWidth =
+        items.reduce((sum, item) => sum + measure(item), 16) +
+        (leading ? measure(leading) : 0) +
+        (trailing ? measure(trailing) : 0);
     const width = Math.min(maxWidth, Math.max(140, estimatedWidth));
     const left = Math.max(6, Math.min(centerX - width / 2, windowWidth - width - 6));
 
@@ -93,6 +98,22 @@ export function CanvasNodeToolbar({
                 elevation: 8,
             }}
         >
+            {leading ? (
+                <View
+                    style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        paddingLeft: 8,
+                        paddingRight: 4,
+                        borderRightWidth: 1,
+                        borderRightColor: c.borderSoft,
+                        height: 24,
+                        alignSelf: "center",
+                    }}
+                >
+                    {renderTool(leading, true)}
+                </View>
+            ) : null}
             <ScrollView
                 horizontal
                 bounces={false}

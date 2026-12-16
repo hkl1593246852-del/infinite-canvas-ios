@@ -44,6 +44,10 @@ export default function SettingsScreen() {
         setTheme,
         setHaptics,
         setCustomModels,
+        jimengBaseUrl,
+        jimengToken,
+        jimengModel,
+        setJimeng,
         logout,
     } = useAppStore();
 
@@ -65,6 +69,9 @@ export default function SettingsScreen() {
     const [probeResult, setProbeResult] = useState<string | null>(null);
     const [remember, setRemember] = useState(true);
     const [modelsText, setModelsText] = useState(customModels);
+    const [jimengBaseDraft, setJimengBaseDraft] = useState(jimengBaseUrl);
+    const [jimengTokenDraft, setJimengTokenDraft] = useState(jimengToken);
+    const [jimengModelDraft, setJimengModelDraft] = useState(jimengModel || "jimeng-4.5");
     const storeModelImage = useAppStore((st) => st.modelImage);
     const storeModelVideo = useAppStore((st) => st.modelVideo);
     const storeModelText = useAppStore((st) => st.modelText);
@@ -85,9 +92,12 @@ export default function SettingsScreen() {
             setFitKeyImg(useAppStore.getState().fitKeyImage);
             setFitKeyVid(useAppStore.getState().fitKeyVideo);
             setFitKeyTxt(useAppStore.getState().fitKeyText);
+            setJimengBaseDraft(useAppStore.getState().jimengBaseUrl);
+            setJimengTokenDraft(useAppStore.getState().jimengToken);
+            setJimengModelDraft(useAppStore.getState().jimengModel || "jimeng-4.5");
         }, 0);
         return () => clearTimeout(timer);
-    }, [serverUrl, fitBaseUrl, fitKey]);
+    }, [serverUrl, fitBaseUrl, fitKey, jimengBaseUrl, jimengToken, jimengModel]);
 
     /** 按当前输入和模式，测「实际会生效」的地址，两个都测一遍更直观 */
     const probe = useCallback(async () => {
@@ -192,6 +202,7 @@ export default function SettingsScreen() {
             video: fitKeyVid,
             text: fitKeyTxt,
         });
+        setJimeng(jimengBaseDraft, jimengTokenDraft, jimengModelDraft);
         void syncServerUrl(true).then((picked) => {
             setBusy(null);
             Alert.alert("已保存", `当前生效：${picked || "未设置"}`);
@@ -205,11 +216,15 @@ export default function SettingsScreen() {
         fitKeyTxt,
         fitKeyVid,
         fitToken,
+        jimengBaseDraft,
+        jimengModelDraft,
+        jimengTokenDraft,
         serverLan,
         serverModeDraft,
         serverWan,
         setFit,
         setFitKeys,
+        setJimeng,
         setServerMode,
         setServerUrls,
     ]);
@@ -461,6 +476,42 @@ export default function SettingsScreen() {
                         )}
                     </Pressable>
                     {scanResult ? <Text style={styles.probe}>{scanResult}</Text> : null}
+                </View>
+
+                <Text style={styles.sectionTitle}>即梦通道（可选，OpenAI 兼容桥）</Text>
+                <View style={styles.section}>
+                    <TextInput
+                        style={styles.input}
+                        value={jimengBaseDraft}
+                        onChangeText={setJimengBaseDraft}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        keyboardType="url"
+                        placeholder="jimeng-api 地址，例如 http://127.0.0.1:5100"
+                        placeholderTextColor={c.textFaint}
+                    />
+                    <TextInput
+                        style={[styles.input, { marginTop: 8 }]}
+                        value={jimengTokenDraft}
+                        onChangeText={setJimengTokenDraft}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        secureTextEntry
+                        placeholder="即梦 sessionid（Bearer）"
+                        placeholderTextColor={c.textFaint}
+                    />
+                    <TextInput
+                        style={[styles.input, { marginTop: 8 }]}
+                        value={jimengModelDraft}
+                        onChangeText={setJimengModelDraft}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        placeholder="即梦模型：jimeng-4.5 / jimeng-4.6 / jimeng-5.0"
+                        placeholderTextColor={c.textFaint}
+                    />
+                    <Text style={styles.hint}>
+                        配合开源的 jimeng-api 服务使用。填好地址、sessionid、模型后，图片节点的「智能工具 / 预设」优先走即梦；留空则用上面的生图通道。
+                    </Text>
                 </View>
 
                 <Pressable style={styles.saveBtn} onPress={save} disabled={busy !== null}>

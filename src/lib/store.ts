@@ -38,6 +38,10 @@ type AppState = {
     modelText: string;
     /** 触感反馈 */
     hapticsEnabled: boolean;
+    /** 即梦桥接通道（OpenAI 兼容的 jimeng-api）；三项都有值时优先用于图片节点的智能工具/预设 */
+    jimengBaseUrl: string;
+    jimengToken: string;
+    jimengModel: string;
 
     setServerUrl: (url: string) => void;
     setServerUrls: (lan: string, wan: string, mode?: "auto" | "lan" | "wan") => void;
@@ -54,6 +58,7 @@ type AppState = {
     setModelImage: (v: string) => void;
     setModelVideo: (v: string) => void;
     setModelText: (v: string) => void;
+    setJimeng: (baseUrl: string, token: string, model: string) => void;
     logout: () => void;
 };
 
@@ -80,6 +85,9 @@ export const useAppStore = create<AppState>()(
             user: null,
             theme: "dark",
             hapticsEnabled: true,
+            jimengBaseUrl: "",
+            jimengToken: "",
+            jimengModel: "jimeng-4.5",
             customModels: "",
             modelImage: "",
             modelVideo: "",
@@ -115,6 +123,12 @@ export const useAppStore = create<AppState>()(
             setModelImage: (v) => set({ modelImage: v }),
             setModelVideo: (v) => set({ modelVideo: v }),
             setModelText: (v) => set({ modelText: v }),
+            setJimeng: (baseUrl, token, model) =>
+                set({
+                    jimengBaseUrl: baseUrl.trim().replace(/\/+$/, ""),
+                    jimengToken: token.trim(),
+                    jimengModel: model.trim() || "jimeng-4.5",
+                }),
             logout: () => set({ token: null, user: null }),
         }),
         {
@@ -141,6 +155,9 @@ export const useAppStore = create<AppState>()(
                 modelImage: state.modelImage,
                 modelVideo: state.modelVideo,
                 modelText: state.modelText,
+                jimengBaseUrl: state.jimengBaseUrl,
+                jimengToken: state.jimengToken,
+                jimengModel: state.jimengModel,
             }),
         },
     ),
