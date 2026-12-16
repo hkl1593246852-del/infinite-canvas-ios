@@ -713,6 +713,7 @@ export default function CanvasScreen() {
     const [editorId, setEditorId] = useState<string | null>(null);
     /** 网页端 dialogNodeId：只有「打开对话框」才显示输入面板 */
     const [panelNodeId, setPanelNodeId] = useState<string | null>(null);
+    const [composerCollapsed, setComposerCollapsed] = useState(false);
     const [promptOpen, setPromptOpen] = useState(false);
 
     const [catalog, setCatalog] = useState<Catalog | null>(null);
@@ -1130,6 +1131,8 @@ export default function CanvasScreen() {
 
     useEffect(() => {
         promptPanelNodeIdRef.current = panelNodeId;
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- 切换节点时恢复面板展开状态
+        setComposerCollapsed(false);
         if (panelNodeId === null) {
             panelHeightRef.current = 0;
             restorePromptViewport();
@@ -3432,12 +3435,36 @@ export default function CanvasScreen() {
                               }}
                           >
                               <ScrollView
-                                  style={{ flexShrink: 1 }}
+                                  style={{ flexShrink: 1, maxHeight: Math.max(80, panelMaxHeight - 86) }}
                                   contentContainerStyle={{ gap: gap.sm }}
                                   keyboardShouldPersistTaps="handled"
                                   showsVerticalScrollIndicator={false}
                               >
-                              <Text style={styles.promptRefLabel}>参考内容</Text>
+                              {composerCollapsed ? (
+                                  <Pressable style={styles.promptCollapsedRow} onPress={() => setComposerCollapsed(false)} hitSlop={6}>
+                                      <Text
+                                          style={[styles.promptCollapsedText, { color: promptText.trim() ? c.text : c.textDim }]}
+                                          numberOfLines={1}
+                                      >
+                                          {promptText.trim() || promptPlaceholder}
+                                      </Text>
+                                      <Text style={{ color: c.accent, fontSize: font.xs }}>展开</Text>
+                                  </Pressable>
+                              ) : (
+                                  <>
+                              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                                  <Text style={styles.promptRefLabel}>参考内容</Text>
+                                  <Pressable
+                                      onPress={() => {
+                                          Keyboard.dismiss();
+                                          setComposerCollapsed(true);
+                                          h.tap();
+                                      }}
+                                      hitSlop={8}
+                                  >
+                                      <Text style={{ color: c.textDim, fontSize: font.xs }}>收起</Text>
+                                  </Pressable>
+                              </View>
                               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.promptRefRow}>
                                   {refs.map((uri, i) => {
                                       const label = `图片 ${i + 1}`;
@@ -3520,6 +3547,9 @@ export default function CanvasScreen() {
                                       h.tap();
                                   }}
                               />
+                                  </>
+                              )}
+                              </ScrollView>
 
                               <View style={styles.promptToolRow}>
                                   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.promptTools}>
@@ -3617,7 +3647,6 @@ export default function CanvasScreen() {
                                       )}
                                   </Pressable>
                               </View>
-                              </ScrollView>
 
                               {/* 输入 @ 时的参考引用列表：位置和行高对齐 LibTV 的 MentionMenu（256 宽 / 224 高 / 36 缩略图） */}
                               {mentionOpen && mentionMatches.length > 0 ? (
@@ -5263,6 +5292,8 @@ const useStyles = makeStyles((c) => ({
         elevation: 12,
     },
     promptRefLabel: { color: c.textDim, fontSize: 11, fontWeight: "500", marginBottom: 6 },
+    promptCollapsedRow: { flexDirection: "row", alignItems: "center", gap: gap.sm, minHeight: 34, paddingHorizontal: 2 },
+    promptCollapsedText: { flex: 1, fontSize: font.sm },
     promptRefRow: { flexDirection: "row", gap: gap.sm, alignItems: "center", minHeight: 48, paddingBottom: 4, paddingRight: gap.sm },
     promptRefTile: {
         width: 44,
