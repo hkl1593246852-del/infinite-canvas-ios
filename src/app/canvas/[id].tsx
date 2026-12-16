@@ -129,6 +129,21 @@ const MIN_ZOOM = LIBTV_ZOOM_MIN * Q4_ZOOM_SCALE;
 const MAX_ZOOM = LIBTV_ZOOM_MAX * Q4_ZOOM_SCALE;
 const DEFAULT_ZOOM = LIBTV_ZOOM_DEFAULT * Q4_ZOOM_SCALE;
 const FOCUS_ZOOM = LIBTV_ZOOM_FOCUS * Q4_ZOOM_SCALE;
+/**
+ * LibTV 的背景点阵不是屏幕固定网格：背景点间距随 viewport.zoom 缩放、随 viewport.x/y 平移。
+ * canvasGap 来自 Q4 常量（默认档屏幕上 30.625px），换算到我们当前世界尺寸。
+ */
+const LIBTV_BACKGROUND_DOT_SCREEN_GAP = 30.625;
+const LIBTV_BACKGROUND_DOT_MIN_SCREEN_GAP = 10;
+const BACKGROUND_DOT_WORLD_GAP = (LIBTV_BACKGROUND_DOT_SCREEN_GAP / LIBTV_ZOOM_DEFAULT) / Q4_ZOOM_SCALE;
+const backgroundDotGap = (internalZoom: number): number => {
+    const raw = BACKGROUND_DOT_WORLD_GAP * internalZoom;
+    if (!Number.isFinite(raw) || raw <= 0) return 10;
+    // 同 LibTV screenGap：缩得太小时按整数倍抽稀，避免点阵密到糊在一起
+    return raw < LIBTV_BACKGROUND_DOT_MIN_SCREEN_GAP
+        ? raw * Math.ceil(LIBTV_BACKGROUND_DOT_MIN_SCREEN_GAP / raw)
+        : raw;
+};
 const STEP_X = 178;
 const STEP_Y = 190;
 const SNAP_PX = 8;
@@ -2672,6 +2687,9 @@ export default function CanvasScreen() {
     }
 
     const editorNode = nodes.find((n) => n.id === editorId) ?? null;
+    const bgGap = backgroundDotGap(vp.k);
+    const bgOffsetX = ((vp.tx % bgGap) + bgGap) % bgGap;
+    const bgOffsetY = ((vp.ty % bgGap) + bgGap) % bgGap;
 
     return (
         <View style={{ flex: 1 }}>
@@ -2769,12 +2787,29 @@ export default function CanvasScreen() {
                 <Svg style={StyleSheet.absoluteFill} pointerEvents="none">
                     <Defs>
                         {background === "dots" ? (
-                            <Pattern id="bg" width={26} height={26} patternUnits="userSpaceOnUse">
-                                <Circle cx={1.3} cy={1.3} r={1.3} fill={c.dot} />
+                            <Pattern
+                                id="bg"
+                                width={bgGap}
+                                height={bgGap}
+                                patternUnits="userSpaceOnUse"
+                                patternTransform={`translate(${bgOffsetX} ${bgOffsetY})`}
+                            >
+                                <Circle cx={bgGap / 2} cy={bgGap / 2} r={1.3} fill={c.dot} />
                             </Pattern>
                         ) : background === "grid" ? (
-                            <Pattern id="bg" width={26} height={26} patternUnits="userSpaceOnUse">
-                                <Path d="M 26 0 L 0 0 0 26" stroke={c.dot} strokeWidth={1} fill="none" />
+                            <Pattern
+                                id="bg"
+                                width={bgGap}
+                                height={bgGap}
+                                patternUnits="userSpaceOnUse"
+                                patternTransform={`translate(${bgOffsetX} ${bgOffsetY})`}
+                            >
+                                <Path
+                                    d={`M ${bgGap} 0 L 0 0 L 0 ${bgGap}`}
+                                    stroke={c.dot}
+                                    strokeWidth={1}
+                                    fill="none"
+                                />
                             </Pattern>
                         ) : (
                             <Pattern id="bg" width={4} height={4} patternUnits="userSpaceOnUse">
