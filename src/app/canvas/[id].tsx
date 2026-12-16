@@ -197,30 +197,40 @@ function canConnectActions(fromAction: string | null, toAction: string | null): 
     return LIBTV_LINK_TARGETS[fromAction]?.includes(toAction) ?? false;
 }
 
-/** LibTV 的 resolveActionFromData：带具体媒体内容的 image / video / audio 是 *_resource，空节点是 *_generate */
+/** LibTV 的 resolveActionFromData：带具体媒体内容的 image / video / audio 可能是 *_resource */
 function hasLibTVMediaContent(node: CanvasNodeData): boolean {
     const meta = node.metadata as { content?: unknown; dataUrl?: unknown; storageKey?: unknown } | undefined;
     return Boolean(meta?.content || meta?.dataUrl || meta?.storageKey);
 }
 
+/** 生成流程会给节点写 prompt / model；LibTV 在生成开始时显式把 action 设成 *_generate */
+function hasLibTVGeneratedAction(node: CanvasNodeData): boolean {
+    const meta = node.metadata as { prompt?: unknown; model?: unknown; workflowRef?: unknown } | undefined;
+    return Boolean(meta?.prompt || meta?.model || meta?.workflowRef);
+}
+
 /**
- * 画布节点 → LibTV action。带内容的图片 / 视频 / 音频按 LibTV 的 resolveActionFromData
- * 映射为 image_resource / video_resource / audio_resource，不再一律用 *_generate。
+ * 画布节点 → LibTV action。对齐 LibTV 的两条赋值路径：
+ * - 生成任务创建的节点 action 是 *_generate（即使已经有内容）；
+ * - 上传 / 素材库插入、没有生成元数据的媒体节点 action 是 *_resource；
+ * - 空节点也按 *_generate 处理。
  * Config 在 LibTV 里没有 action：它的左「＋」接收普通节点，右「＋」隐藏；
  * 批量生成时的 Config → 子节点边由生成流程内部创建。
  * Group 是画布容器，LibTV 的 group 本身也排除在 graph 连线之外。
  */
 function libtvActionOf(node: CanvasNodeData): string | null {
+    const media = hasLibTVMediaContent(node);
+    const generated = !media || hasLibTVGeneratedAction(node);
     switch (node.type) {
         case CanvasNodeType.Text:
             return "text_generate";
         case CanvasNodeType.Image:
         case CanvasNodeType.Panorama:
-            return hasLibTVMediaContent(node) ? "image_resource" : "image_generate";
+            return generated ? "image_generate" : "image_resource";
         case CanvasNodeType.Video:
-            return hasLibTVMediaContent(node) ? "video_resource" : "video_generate";
+            return generated ? "video_generate" : "video_resource";
         case CanvasNodeType.Audio:
-            return hasLibTVMediaContent(node) ? "audio_resource" : "audio_generate";
+            return generated ? "audio_generate" : "audio_resource";
         case CanvasNodeType.Director:
             return "director_console_panorama_input";
         default:
