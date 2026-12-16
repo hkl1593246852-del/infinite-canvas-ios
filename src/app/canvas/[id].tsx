@@ -70,7 +70,7 @@ import * as DocumentPicker from "expo-document-picker";
 import * as ImageManipulator from "expo-image-manipulator";
 import { Image as ExpoImage } from "expo-image";
 import { VideoView, useVideoPlayer } from "expo-video";
-import Svg, { Circle, Defs, Line, Path, Pattern, Rect } from "react-native-svg";
+import Svg, { Circle, Defs, G, Line, Path, Pattern, Rect } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { deleteCanvasProjects, fetchCurrentUser, generateAudio, generateImages, listCanvasProjects, saveCanvasProject, storageUrl, uploadFileToServer } from "../../lib/api";
@@ -87,7 +87,7 @@ import {
     type Catalog,
 } from "../../lib/api-extra";
 import { cropRatio, cropSquare, pickImageDataUrl, rotate90 } from "../../lib/image-ops";
-import { imageQualityLabel, imageSizeLabel, resolveRequestSize } from "../../lib/image-settings";
+import { ASPECT_OPTIONS, imageQualityLabel, imageSizeLabel, resolveRequestSize } from "../../lib/image-settings";
 import { useHaptics } from "../../lib/haptics";
 import { useAppStore, useCatalogEndpoints, useImageBase, useImageKey, useTextBase, useTextKey, useVideoBase, useVideoKey } from "../../lib/store";
 import { font, gap, makeStyles, radius, useColors } from "../../lib/theme";
@@ -130,20 +130,13 @@ const MAX_ZOOM = LIBTV_ZOOM_MAX * Q4_ZOOM_SCALE;
 const DEFAULT_ZOOM = LIBTV_ZOOM_DEFAULT * Q4_ZOOM_SCALE;
 const FOCUS_ZOOM = LIBTV_ZOOM_FOCUS * Q4_ZOOM_SCALE;
 /**
- * LibTV 的背景点阵不是屏幕固定网格：背景点间距随 viewport.zoom 缩放、随 viewport.x/y 平移。
- * canvasGap 来自 Q4 常量（默认档屏幕上 30.625px），换算到我们当前世界尺寸。
+ * LibTV 的点阵背景在画布世界坐标系里：间距约 Q4 default 屏幕 30.625px，
+ * 随 viewport 缩放和平移。用世界坐标 pattern + G transform 绘制，避免屏幕 patternTransform
+ * 在 RN SVG 上缩放时整块消失的问题。
  */
-const LIBTV_BACKGROUND_DOT_SCREEN_GAP = 30.625;
-const LIBTV_BACKGROUND_DOT_MIN_SCREEN_GAP = 10;
-const BACKGROUND_DOT_WORLD_GAP = (LIBTV_BACKGROUND_DOT_SCREEN_GAP / LIBTV_ZOOM_DEFAULT) / Q4_ZOOM_SCALE;
-const backgroundDotGap = (internalZoom: number): number => {
-    const raw = BACKGROUND_DOT_WORLD_GAP * internalZoom;
-    if (!Number.isFinite(raw) || raw <= 0) return 10;
-    // 同 LibTV screenGap：缩得太小时按整数倍抽稀，避免点阵密到糊在一起
-    return raw < LIBTV_BACKGROUND_DOT_MIN_SCREEN_GAP
-        ? raw * Math.ceil(LIBTV_BACKGROUND_DOT_MIN_SCREEN_GAP / raw)
-        : raw;
-};
+const BACKGROUND_WORLD_GAP = (30.625 / LIBTV_ZOOM_DEFAULT) / Q4_ZOOM_SCALE;
+const BACKGROUND_DOT_SCREEN_RADIUS = 1.3;
+const BACKGROUND_LINE_SCREEN_WIDTH = 1;
 const STEP_X = 178;
 const STEP_Y = 190;
 const SNAP_PX = 8;
@@ -151,6 +144,47 @@ const MIN_SIZE = 60;
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 const uid = (p: string) => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+
+/** 设置里的比例字符串 / WxH 都折算成宽高比 */
+function aspectFromSetting(size: string | undefined): number | null {
+    const value = (size ?? "").trim();
+    if (!value) return null;
+    const match = /^(\d+)x(\d+)$/i.exec(value);
+    if (match) {
+        const width = Number(match[1]);
+        const height = Number(match[2]);
+        if (width > 0 && height > 0) return width / height;
+    }
+    const option = ASPECT_OPTIONS.find((item) => (item.size || item.value) === value || item.value === value);
+    if (option && option.width > 0 && option.height > 0) return option.width / option.height;
+    return null;
+}
+
+/**
+ * LibTV Q4 media 节点尺寸换算到我们的世界坐标（Q4 媒体高 350/portrait 525/wide 623，
+ * 节点缩放统一按 2.38 归一化）：横图高 147、竖图宽 147；最长边分别限制在 262/220。
+ */
+function mediaNodeSizeForAspect(aspect: number): { width: number; height: number } {
+    const shortSide = 147;
+    const maxWide = 262;
+    const maxTall = 220;
+    if (aspect >= 1) {
+        let width = shortSide * aspect;
+        let height = shortSide;
+        if (width > maxWide) {
+            width = maxWide;
+            height = width / aspect;
+        }
+        return { width: Math.round(width), height: Math.round(height) };
+    }
+    let width = shortSide;
+    let height = width / Math.max(aspect, 0.01);
+    if (height > maxTall) {
+        height = maxTall;
+        width = height * aspect;
+    }
+    return { width: Math.round(width), height: Math.round(height) };
+}
 /** 以画布内某点为锚点缩放 viewport（网页端 setZoomScale / 滚轮缩放的同一套公式） */
 const zoomViewportAround = (vp: Viewport, nextScale: number, x: number, y: number): Viewport => {
     const k = clamp(nextScale, MIN_ZOOM, MAX_ZOOM);
@@ -815,6 +849,23 @@ export default function CanvasScreen() {
             setDirty(true);
         },
         [pushHistory],
+    );
+
+    /** 更改图像/视频比例时，让节点自身按 Q4 媒体节点尺寸同步 */
+    const resizeNodeToAspect = useCallback(
+        (nodeId: string, aspect: number | null) => {
+            if (!aspect) return;
+            patch((p) => ({
+                ...p,
+                nodes: p.nodes.map((n) => {
+                    if (n.id !== nodeId || (n.type !== CanvasNodeType.Image && n.type !== CanvasNodeType.Video)) return n;
+                    const size = mediaNodeSizeForAspect(aspect);
+                    if (n.width === size.width && n.height === size.height) return n;
+                    return { ...n, width: size.width, height: size.height };
+                }),
+            }));
+        },
+        [patch],
     );
 
     const undo = useCallback(() => {
@@ -1587,6 +1638,10 @@ export default function CanvasScreen() {
         (type: CanvasNodeType) => {
             const spot = nextSpot(project?.nodes ?? []);
             const isText = type === CanvasNodeType.Text;
+            const imageAspect = type === CanvasNodeType.Image ? aspectFromSetting(boardSize) : null;
+            const imageSize = imageAspect ? mediaNodeSizeForAspect(imageAspect) : null;
+            const width = type === CanvasNodeType.Director ? 220 : isText ? 200 : (imageSize?.width ?? 150);
+            const height = type === CanvasNodeType.Director ? 220 : isText ? 96 : (imageSize?.height ?? 168);
             patch((p) => ({
                 ...p,
                 nodes: [
@@ -1596,17 +1651,17 @@ export default function CanvasScreen() {
                         type,
                         title: `${NODE_LABEL[type]} ${p.nodes.length + 1}`,
                         position: spot,
-                        width: type === CanvasNodeType.Director ? 220 : isText ? 200 : 150,
-                        height: type === CanvasNodeType.Director ? 220 : isText ? 96 : 168,
+                        width,
+                        height,
                         metadata: isText ? { content: "", status: "idle" } : { status: "idle" },
                     },
                 ],
             }));
-            const box = type === CanvasNodeType.Director ? { w: 220, h: 220 } : { w: isText ? 200 : 150, h: isText ? 96 : 168 };
+            const box = type === CanvasNodeType.Director ? { w: 220, h: 220 } : { w: isText ? 200 : width, h: isText ? 96 : height };
             centerOn(spot, box);
             h.tap();
         },
-        [h, patch, project?.nodes],
+        [boardSize, h, patch, project?.nodes],
     );
 
     const uploadAsset = useCallback(
@@ -2470,10 +2525,11 @@ export default function CanvasScreen() {
                         references: stored,
                         content: stored[0],
                         storageKey,
-                        size: geo.size,
+                        size: sizeValue,
                         progress: 100,
                         elapsedSec: undefined,
                     });
+                    resizeNodeToAspect(nodeId, aspectFromSetting(sizeValue) ?? aspectFromSetting(opts.size));
                 }
                 h.success();
             } catch (e) {
@@ -2486,7 +2542,7 @@ export default function CanvasScreen() {
                 setBusy(false);
             }
         },
-        [fitBaseUrl, fitKey, h, incomingRefs, nodeRefsFor, patchNodeMeta],
+        [fitBaseUrl, fitKey, h, incomingRefs, nodeRefsFor, patchNodeMeta, resizeNodeToAspect],
     );
 
     const generate = useCallback(
@@ -2687,9 +2743,13 @@ export default function CanvasScreen() {
     }
 
     const editorNode = nodes.find((n) => n.id === editorId) ?? null;
-    const bgGap = backgroundDotGap(vp.k);
-    const bgOffsetX = ((vp.tx % bgGap) + bgGap) % bgGap;
-    const bgOffsetY = ((vp.ty % bgGap) + bgGap) % bgGap;
+    const bgGap = BACKGROUND_WORLD_GAP;
+    const bgDotRadius = BACKGROUND_DOT_SCREEN_RADIUS / vp.k;
+    const bgLineWidth = BACKGROUND_LINE_SCREEN_WIDTH / vp.k;
+    const bgLeft = -vp.tx / vp.k - 2;
+    const bgTop = -vp.ty / vp.k - 2;
+    const bgWidth = stageSize.w / vp.k + 4;
+    const bgHeight = stageSize.h / vp.k + 4;
 
     return (
         <View style={{ flex: 1 }}>
@@ -2792,9 +2852,9 @@ export default function CanvasScreen() {
                                 width={bgGap}
                                 height={bgGap}
                                 patternUnits="userSpaceOnUse"
-                                patternTransform={`translate(${bgOffsetX} ${bgOffsetY})`}
+                                patternContentUnits="userSpaceOnUse"
                             >
-                                <Circle cx={bgGap / 2} cy={bgGap / 2} r={1.3} fill={c.dot} />
+                                <Circle cx={bgGap / 2} cy={bgGap / 2} r={bgDotRadius} fill={c.dot} />
                             </Pattern>
                         ) : background === "grid" ? (
                             <Pattern
@@ -2802,12 +2862,12 @@ export default function CanvasScreen() {
                                 width={bgGap}
                                 height={bgGap}
                                 patternUnits="userSpaceOnUse"
-                                patternTransform={`translate(${bgOffsetX} ${bgOffsetY})`}
+                                patternContentUnits="userSpaceOnUse"
                             >
                                 <Path
                                     d={`M ${bgGap} 0 L 0 0 L 0 ${bgGap}`}
                                     stroke={c.dot}
-                                    strokeWidth={1}
+                                    strokeWidth={bgLineWidth}
                                     fill="none"
                                 />
                             </Pattern>
@@ -2817,7 +2877,11 @@ export default function CanvasScreen() {
                             </Pattern>
                         )}
                     </Defs>
-                    <Rect width="100%" height="100%" fill="url(#bg)" />
+                    {background !== "blank" ? (
+                        <G transform={`translate(${vp.tx} ${vp.ty}) scale(${vp.k})`}>
+                            <Rect x={bgLeft} y={bgTop} width={bgWidth} height={bgHeight} fill="url(#bg)" />
+                        </G>
+                    ) : null}
 
                     {!hideConnections
                         ? connections.map((cc) => {
@@ -2891,7 +2955,7 @@ export default function CanvasScreen() {
                             key={node.id}
                             node={node}
                             uri={imageUriOf(node, serverUrl)}
-                            screen={{ left, top, width: Math.max(36, node.width * vp.k), height: Math.max(36, node.height * vp.k) }}
+                            screen={{ left, top, width: node.width * vp.k, height: node.height * vp.k }}
                             selected={selectedSet.has(node.id)}
                             multi={selectedSet.size > 1}
                             scale={vp.k}
@@ -3559,7 +3623,10 @@ export default function CanvasScreen() {
                                                   quality={String((n.metadata as { vquality?: string } | undefined)?.vquality ?? "720p")}
                                                   size={String((n.metadata as { size?: string } | undefined)?.size ?? "1280x720")}
                                                   onQuality={(v) => patchNodeMeta(n.id, { vquality: v })}
-                                                  onSize={(v) => patchNodeMeta(n.id, { size: v })}
+                                                  onSize={(v) => {
+                                                      patchNodeMeta(n.id, { size: v });
+                                                      resizeNodeToAspect(n.id, aspectFromSetting(v));
+                                                  }}
                                               />
                                           ) : (
                                               <ImageSettingsContent
@@ -3571,7 +3638,10 @@ export default function CanvasScreen() {
                                                   showSize={!isPanorama}
                                                   showCount={!isVideo && !isAudio}
                                                   onQuality={setBoardQuality}
-                                                  onSize={setBoardSize}
+                                                  onSize={(v) => {
+                                                      setBoardSize(v);
+                                                      resizeNodeToAspect(n.id, aspectFromSetting(v));
+                                                  }}
                                                   onCount={setBoardCount}
                                                   onFormat={setBoardFormat}
                                                   onSnap16={setBoardSnap16}
@@ -4218,6 +4288,7 @@ export default function CanvasScreen() {
             <CanvasAgentPanel
                 visible={agentOpen}
                 onClose={() => setAgentOpen(false)}
+                onOpen={() => setAgentOpen(true)}
                 onUpload={() => void uploadAsset()}
                 onOpenAssets={() => { setAgentOpen(false); setListOpen(true); }}
                 availableRefs={nodes.filter((n) => n.type === CanvasNodeType.Image || n.type === CanvasNodeType.Panorama).map((n) => ({ id: n.id, label: n.title || "图片" }))}
@@ -4526,6 +4597,7 @@ function NodeCard(props: NodeCardProps) {
                                 pointerEvents="none"
                                 style={[
                                     styles.connDot,
+                                    { transform: [{ scale }] },
                                     props.linkTargetable || (props.linkAnchorId === node.id && props.linkAnchorSide === "left")
                                         ? { borderColor: c.accent, backgroundColor: c.accentSoft }
                                         : null,
@@ -4553,6 +4625,7 @@ function NodeCard(props: NodeCardProps) {
                                 pointerEvents="none"
                                 style={[
                                     styles.connDot,
+                                    { transform: [{ scale }] },
                                     props.linkSourceable || (props.linkAnchorId === node.id && props.linkAnchorSide === "right")
                                         ? { borderColor: c.accent, backgroundColor: c.accentSoft }
                                         : null,
@@ -4775,8 +4848,8 @@ const useStyles = makeStyles((c) => ({
         justifyContent: "center",
         zIndex: 25,
     },
-    connDotWrapLeft: { left: -3 },
-    connDotWrapRight: { right: -3 },
+    connDotWrapLeft: { left: 11 },
+    connDotWrapRight: { right: 11 },
     linkHint: {
         position: "absolute",
         top: 12,

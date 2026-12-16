@@ -20,10 +20,12 @@ import {
     Video as VideoIcon,
 } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import * as DocumentPicker from "expo-document-picker";
+import { readAsStringAsync } from "expo-file-system/legacy";
 import { ActivityIndicator, Alert, Animated, Keyboard, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { chatCompletion, fetchAgentSkills, pickImageModels, pickTextModels, type AgentSkill, type Catalog, type ChatMessage } from "../../lib/api-extra";
+import { chatCompletion, fetchAgentSkills, fetchUserAgentSkills, pickImageModels, pickTextModels, saveUserAgentSkill, type AgentSkill, type Catalog, type ChatMessage } from "../../lib/api-extra";
 import { imageQualityLabel, imageSizeLabel } from "../../lib/image-settings";
 import { VideoSettingsContent, ImageSettingsContent } from "./gen-settings";
 import { useHaptics } from "../../lib/haptics";
@@ -104,6 +106,7 @@ const PRESETS = [
 export function CanvasAgentPanel({
     visible,
     onClose,
+    onOpen,
     catalog,
     fitBaseUrl,
     fitKey,
@@ -114,6 +117,7 @@ export function CanvasAgentPanel({
 }: {
     visible: boolean;
     onClose: () => void;
+    onOpen?: () => void;
     catalog: Catalog | null;
     fitBaseUrl: string;
     fitKey: string;
@@ -128,6 +132,7 @@ export function CanvasAgentPanel({
     const insets = useSafeAreaInsets();
     const win = useWindowDimensions();
     const serverUrl = useAppStore((s) => s.serverUrl);
+    const token = useAppStore((s) => s.token);
     const maxW = Math.round(win.width * 0.96);
     const [panelW, setPanelW] = useState(Math.min(420, Math.round(win.width * 0.94)));
     useEffect(() => {
@@ -156,15 +161,24 @@ export function CanvasAgentPanel({
     const makeResize = (edge: "left") =>
         PanResponder.create({
             onStartShouldSetPanResponder: () => true,
+            onStartShouldSetPanResponderCapture: () => true,
             onMoveShouldSetPanResponder: () => true,
+            onMoveShouldSetPanResponderCapture: () => true,
+            onPanResponderTerminationRequest: () => false,
             onPanResponderGrant: () => {
                 gestureStart.current = { w: liveW.current.w, x: 0, y: 0 };
             },
             onPanResponderMove: (_, g) => {
-                // 左边缘：往左拖变宽
+                // 左边缘：往左拖变宽，往右拖收窄
                 widthAnim.setValue(clampW(gestureStart.current.w - g.dx));
             },
-            onPanResponderRelease: () => {
+            onPanResponderRelease: (_, g) => {
+                const targetW = gestureStart.current.w - g.dx;
+                // 往右快速推或把面板收得足够窄：直接收起 Agent
+                if (targetW < 180 || (g.dx > 90 && g.vx > 0.75)) {
+                    onClose();
+                    return;
+                }
                 // @ts-expect-error 读取 Animated.Value 的当前值
                 setPanelW(clampW(Number(widthAnim._value)));
             },
@@ -174,18 +188,40 @@ export function CanvasAgentPanel({
             },
         });
     const resizeLeft = useRef(makeResize("left")).current;
-    /** 顶部标题条拖动整块面板移动 */
+    /** 顶部标题条左右推：左推临时挪开面板，右推收起 */
     const moveDrag = useRef(
         PanResponder.create({
             onStartShouldSetPanResponder: () => false,
-            onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) + Math.abs(g.dy) > 6,
+            onMoveShouldSetPanResponderCapture: (_, g) => Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy) * 1.3,
             onPanResponderMove: (_, g) => {
-                offsetX.setValue(Math.min(0, Math.max(-win.width + 200, g.dx)));
-                offsetY.setValue(Math.max(0, g.dy));
+                if (g.dx >= 0) {
+                    offsetX.setValue(Math.min(win.width * 0.6, g.dx));
+                } else {
+                    offsetX.setValue(Math.max(-win.width + 200, g.dx));
+                }
+                offsetY.setValue(g.dy > 0 ? Math.min(80, g.dy) : 0);
             },
-            onPanResponderRelease: () => {
+            onPanResponderRelease: (_, g) => {
                 offsetX.setValue(0);
                 offsetY.setValue(0);
+                if (g.dx > 60 || g.vx > 0.6) onClose();
+            },
+            onPanResponderTerminate: () => {
+                offsetX.setValue(0);
+                offsetY.setValue(0);
+            },
+        }),
+    ).current;
+    /** 面板收起时，从屏幕右边缘往左推可以重新拉出 Agent */
+    const openSwipe = useRef(
+        PanResponder.create({
+            onStartShouldSetPanResponder: () => true,
+            onStartShouldSetPanResponderCapture: () => true,
+            onMoveShouldSetPanResponder: () => true,
+            onMoveShouldSetPanResponderCapture: () => true,
+            onPanResponderTerminationRequest: () => false,
+            onPanResponderRelease: (_, g) => {
+                if (g.dx < -28 || g.vx < -0.55) onOpen?.();
             },
         }),
     ).current;
@@ -268,13 +304,65 @@ export function CanvasAgentPanel({
 
     const imageModels = useMemo(() => pickImageModels(catalog), [catalog]);
 
-    // Skill 列表：与官方 useAgentSkillStore.loadSkills 同源（GET /api/agent-skills）
+    // Skill 列表：通用来自 /api/agent-skills，我的来自 /api/v1/agent-skills（需要登录）
     useEffect(() => {
-        if (!skillOpen || skillList.length) return;
-        fetchAgentSkills(serverUrl)
-            .then((list) => setSkillList(Array.isArray(list) ? list : []))
-            .catch(() => setSkillList([]));
-    }, [serverUrl, skillList.length, skillOpen]);
+        if (!skillOpen) return;
+        let alive = true;
+        (async () => {
+            const [system, user] = await Promise.all([
+                fetchAgentSkills(serverUrl).catch(() => [] as AgentSkill[]),
+                token ? fetchUserAgentSkills(serverUrl, token).catch(() => [] as AgentSkill[]) : Promise.resolve([] as AgentSkill[]),
+            ]);
+            if (!alive) return;
+            const byId = new Map<string, AgentSkill>();
+            for (const item of [...(Array.isArray(system) ? system : []), ...(Array.isArray(user) ? user : [])]) {
+                byId.set(item.id, item);
+            }
+            setSkillList(Array.from(byId.values()));
+        })();
+        return () => {
+            alive = false;
+        };
+    }, [serverUrl, skillOpen, token]);
+
+    const importSkillFromFiles = useCallback(async () => {
+        if (!token) {
+            Alert.alert("先登录画布账号", "登录后再从手机文件导入 Skill。");
+            return;
+        }
+        try {
+            const picked = await DocumentPicker.getDocumentAsync({
+                type: "*/*",
+                copyToCacheDirectory: true,
+                multiple: false,
+            });
+            if (picked.canceled) return;
+            const asset = picked.assets?.[0];
+            if (!asset) return;
+            if (!/\.(md|markdown|txt)$/i.test(asset.name)) {
+                throw new Error("请选择 .md、.markdown 或 .txt 文件");
+            }
+            const content = (await readAsStringAsync(asset.uri)).trim();
+            if (!content) throw new Error("Skill 内容为空");
+            if (Array.from(content).length > 20000) throw new Error("Skill 内容超过 20000 字");
+            const name = asset.name.replace(/\.(md|markdown|txt)$/i, "").trim() || "未命名 Skill";
+            const saved = await saveUserAgentSkill(serverUrl, token, { name, content });
+            const imported: AgentSkill = {
+                ...saved,
+                source: "user",
+                name: saved.name || name,
+                content: saved.content || content,
+            };
+            setSkillList((prev) => [imported, ...prev.filter((item) => item.id !== imported.id)]);
+            setSkillTab("user");
+            setSkills((prev) => (prev.includes(imported.name) ? prev : [...prev, imported.name]));
+            setSkillOpen(false);
+            h.success();
+            Alert.alert("Skill 已导入", imported.name);
+        } catch (e) {
+            Alert.alert("Skill 导入失败", e instanceof Error ? e.message : "未知错误");
+        }
+    }, [h, serverUrl, token]);
 
     const filteredSkills = useMemo(() => {
         const q = skillQuery.trim().toLowerCase();
@@ -304,7 +392,11 @@ export function CanvasAgentPanel({
         setRefs([]);
         setBusy(true);
 
-        const hint = `\n当前画布偏好：图片尺寸 ${imageSize}，视频比例 ${videoSize}。`;
+        const activeSkills = skillList.filter((sk) => skills.includes(sk.name));
+        const skillBlock = activeSkills.length
+            ? `\n\n已启用 Skill：\n${activeSkills.map((sk) => `## ${sk.name}\n${sk.content}`).join("\n\n")}`
+            : "";
+        const hint = `\n当前画布偏好：图片尺寸 ${imageSize}，视频比例 ${videoSize}。${skillBlock}`;
         const history: ChatMessage[] = [
             { role: "system", content: (codex ? SYSTEM_CODEX : SYSTEM_AGENT) + hint },
             ...msgs.filter((m) => !m.busy).slice(-8).map((m) => ({ role: m.role, content: m.text } as ChatMessage)),
@@ -359,9 +451,16 @@ export function CanvasAgentPanel({
             setBusy(false);
             setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 120);
         }
-    }, [busy, cfg, codex, fitBaseUrl, fitKey, h, imageSize, input, models.chosen, msgs, onApply, videoSize]);
+    }, [busy, cfg, codex, fitBaseUrl, fitKey, h, imageSize, input, models.chosen, msgs, onApply, skillList, skills, videoSize]);
 
-    if (!visible) return null;
+    if (!visible) {
+        return (
+            <View
+                style={[styles.edgeOpen, { top: insets.top + 64, bottom: 80 }]}
+                {...openSwipe.panHandlers}
+            />
+        );
+    }
 
     return (
         <Animated.View
@@ -376,7 +475,7 @@ export function CanvasAgentPanel({
                 <View style={styles.edgeLeftGrip} />
             </View>
             {/* 头部：Bot + 标题 + 切换按钮 | 历史/新对话/设置/收起 */}
-            <View style={[styles.head, { paddingTop: insets.top + 12 }]}>
+            <View style={[styles.head, { paddingTop: insets.top + 12 }]} {...moveDrag.panHandlers}>
                 <View style={styles.headLeft}>
                     <Bot size={16} color={c.text} strokeWidth={2} />
                     <Text style={styles.headTitle} numberOfLines={1}>
@@ -741,10 +840,7 @@ export function CanvasAgentPanel({
                     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
                         <Text style={styles.popTitle}>Skill</Text>
                         {skillTab === "user" ? (
-                            <Pressable
-                                style={styles.importBtn}
-                                onPress={() => Alert.alert("导入 Skill", "导入 Markdown 或文本创建 Skill：把文件内容粘到「新建 Skill」里保存。")}
-                            >
+                            <Pressable style={styles.importBtn} onPress={() => void importSkillFromFiles()}>
                                 <Text style={styles.importText}>导入</Text>
                             </Pressable>
                         ) : null}
@@ -899,7 +995,8 @@ const useStyles = makeStyles((c) => ({
         borderLeftWidth: 1,
         borderLeftColor: c.border,
     },
-    edgeLeft: { position: "absolute", left: -11, top: 72, bottom: 72, width: 24, zIndex: 30 },
+    edgeOpen: { position: "absolute", right: 0, width: 28, zIndex: 35 },
+    edgeLeft: { position: "absolute", left: 0, top: 72, bottom: 72, width: 30, zIndex: 30 },
     edgeLeftGrip: { position: "absolute", left: 8, top: "35%", width: 4, height: 56, borderRadius: 2, backgroundColor: c.border },
     corner: { position: "absolute", width: 26, height: 26, zIndex: 31 },
     cornerTL: { left: -8, top: -8 },

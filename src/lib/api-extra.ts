@@ -133,6 +133,14 @@ export function fetchAgentSkills(baseUrl: string) {
     return apiRequest<AgentSkill[]>(baseUrl, "/api/agent-skills");
 }
 
+export function fetchUserAgentSkills(baseUrl: string, token: string) {
+    return apiRequest<AgentSkill[]>(baseUrl, "/api/v1/agent-skills", { token });
+}
+
+export function saveUserAgentSkill(baseUrl: string, token: string, skill: { name: string; content: string; description?: string }) {
+    return apiRequest<AgentSkill>(baseUrl, "/api/v1/agent-skills", { method: "POST", token, body: skill });
+}
+
 /* ---------------- 模型目录 ---------------- */
 
 export type CatalogModel = {
