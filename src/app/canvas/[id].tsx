@@ -114,9 +114,21 @@ type Viewport = { tx: number; ty: number; k: number };
 type Box = { x1: number; y1: number; x2: number; y2: number } | null;
 type Snapshot = { nodes: CanvasNodeData[]; connections: CanvasConnection[] };
 
-const MIN_ZOOM = 0.05;
-/** LibTV canvas 的 clampScale 上限：SCALE_MAX = 1.1428571428571428 */
-const MAX_ZOOM = 1.1428571428571428;
+/**
+ * LibTV Q4 画布的真实缩放约定：
+ * 默认 0.286、聚焦 0.571；clampScale 下限 0.05、上限 1.1428571428571428。
+ * 我们的节点世界尺寸约为 LibTV Q4 media 节点的 1/2.38（350/147、525/220 的高度比），
+ * 所以内部 zoom = Q4 zoom × 2.38；界面仍按 LibTV 的百分比显示。
+ */
+const LIBTV_ZOOM_MIN = 0.05;
+const LIBTV_ZOOM_MAX = 1.1428571428571428;
+const LIBTV_ZOOM_DEFAULT = 0.286;
+const LIBTV_ZOOM_FOCUS = 0.571;
+const Q4_ZOOM_SCALE = 2.38;
+const MIN_ZOOM = LIBTV_ZOOM_MIN * Q4_ZOOM_SCALE;
+const MAX_ZOOM = LIBTV_ZOOM_MAX * Q4_ZOOM_SCALE;
+const DEFAULT_ZOOM = LIBTV_ZOOM_DEFAULT * Q4_ZOOM_SCALE;
+const FOCUS_ZOOM = LIBTV_ZOOM_FOCUS * Q4_ZOOM_SCALE;
 const STEP_X = 178;
 const STEP_Y = 190;
 const SNAP_PX = 8;
@@ -538,7 +550,7 @@ export default function CanvasScreen() {
     }, [project]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
-    const [vp, setVp] = useState<Viewport>({ tx: 16, ty: 16, k: 0.6 });
+    const [vp, setVp] = useState<Viewport>({ tx: 16, ty: 16, k: DEFAULT_ZOOM });
     const [selectedIds, setSelectedIds] = useState<string[]>([]);
     const [boxArmed, setBoxArmed] = useState(false);
     const [moveMode, setMoveMode] = useState(false);
@@ -1892,7 +1904,7 @@ export default function CanvasScreen() {
                 })),
             };
         });
-        setVp({ tx: 12, ty: 12, k: 0.55 });
+        setVp({ tx: 12, ty: 12, k: DEFAULT_ZOOM });
     }, [h, patch]);
 
     const CAMERAS = ["ARRI Alexa 35", "RED Komodo 6K", "Sony VENICE 2", "Canon C500 II"];
@@ -2274,12 +2286,13 @@ export default function CanvasScreen() {
 
     const resetView = useCallback(() => {
         h.select();
-        setVp({ tx: 16, ty: 16, k: 0.6 });
+        setVp({ tx: 16, ty: 16, k: DEFAULT_ZOOM });
     }, [h]);
-    /** 缩放滑块与网页端一致：以画布中心为锚点缩放，5%–500% */
-    const setZoomAtCenter = useCallback((scale: number) => {
+    /** 滑块值是 LibTV Q4 的真实 zoom（0.05–1.142857），内部按 Q4_ZOOM_SCALE 换算；以画布中心为锚点 */
+    const setZoomAtCenter = useCallback((libtvScale: number) => {
         const size = stageSizeRef.current;
-        setVp((prev) => zoomViewportAround(prev, scale, size.w / 2, size.h / 2));
+        const internal = libtvScale * Q4_ZOOM_SCALE;
+        setVp((prev) => zoomViewportAround(prev, internal, size.w / 2, size.h / 2));
     }, []);
 
     /* ---------- 生成任务：文本 / 图片 / 全景 / 视频 / 音频，按官方 handleGenerateNode 的 mode 分派 ---------- */
@@ -2862,6 +2875,16 @@ export default function CanvasScreen() {
                                         ? null
                                         : node.id,
                                 );
+                                // LibTV Q4：选中/聚焦节点时放大到 focus target（0.571）
+                                setVp((prev) => {
+                                    const k = Math.max(prev.k, FOCUS_ZOOM);
+                                    const size = stageSizeRef.current;
+                                    return {
+                                        k,
+                                        tx: size.w / 2 - (node.position.x + node.width / 2) * k,
+                                        ty: size.h / 2 - (node.position.y + node.height / 2) * k,
+                                    };
+                                });
                             }}
                             onOpen={() => setEditorId(node.id)}
                             onOpenViewer={() => setViewerId(node.id)}
@@ -2928,15 +2951,15 @@ export default function CanvasScreen() {
                     </Pressable>
                     <Slider
                         style={{ width: 84, height: 24 }}
-                        minimumValue={MIN_ZOOM}
-                        maximumValue={MAX_ZOOM}
-                        value={vp.k}
+                        minimumValue={LIBTV_ZOOM_MIN}
+                        maximumValue={LIBTV_ZOOM_MAX}
+                        value={vp.k / Q4_ZOOM_SCALE}
                         onValueChange={setZoomAtCenter}
                         minimumTrackTintColor={c.accent}
                         maximumTrackTintColor={c.border}
                         thumbTintColor={c.accent}
                     />
-                    <Text style={styles.zoomPct}>{Math.round(vp.k * 100)}%</Text>
+                    <Text style={styles.zoomPct}>{Math.round((vp.k / Q4_ZOOM_SCALE) * 100)}%</Text>
                     <Pressable
                         style={styles.zoomIconBtn}
                         onPress={() => {
