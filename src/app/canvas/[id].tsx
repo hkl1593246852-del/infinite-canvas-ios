@@ -3268,6 +3268,8 @@ export default function CanvasScreen() {
                 ) : null}
             </View>
                 {(() => {
+                    // 输入面板打开时收起节点悬浮工具条（信息/删除/编辑…），避免叠在面板上挡视野
+                    if (panelNodeId !== null) return null;
                     if (selectedIds.length !== 1) return null;
                     const n = nodes.find((x) => x.id === selectedIds[0]);
                     if (!n) return null;
@@ -3422,6 +3424,13 @@ export default function CanvasScreen() {
                                   ? "请输入你想要把这张图修改成什么"
                                   : "描述要生成的图片内容";
                       const panelMaxHeight = Math.max(200, stageSize.h - 24);
+                      const closeComposer = () => {
+                          Keyboard.dismiss();
+                          setBoardPop(null);
+                          setComposerCollapsed(false);
+                          setPanelNodeId(null);
+                          h.tap();
+                      };
                       return (
                           <View
                               style={[
@@ -3558,29 +3567,43 @@ export default function CanvasScreen() {
                                       <Button title="清除摄像机参数" variant="ghost" onPress={() => setCameraControl(n.id, null)} />
                                   </View>
                               ) : composerCollapsed ? (
-                                  <Pressable style={styles.promptCollapsedRow} onPress={() => setComposerCollapsed(false)} hitSlop={6}>
-                                      <Text
-                                          style={[styles.promptCollapsedText, { color: promptText.trim() ? c.text : c.textDim }]}
-                                          numberOfLines={1}
+                                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                                      <Pressable
+                                          style={[styles.promptCollapsedRow, { flex: 1 }]}
+                                          onPress={() => setComposerCollapsed(false)}
+                                          hitSlop={6}
                                       >
-                                          {promptText.trim() || promptPlaceholder}
-                                      </Text>
-                                      <Text style={{ color: c.accent, fontSize: font.xs }}>展开</Text>
-                                  </Pressable>
+                                          <Text
+                                              style={[styles.promptCollapsedText, { color: promptText.trim() ? c.text : c.textDim }]}
+                                              numberOfLines={1}
+                                          >
+                                              {promptText.trim() || promptPlaceholder}
+                                          </Text>
+                                          <Text style={{ color: c.accent, fontSize: font.xs }}>展开</Text>
+                                      </Pressable>
+                                      <Pressable onPress={closeComposer} hitSlop={10}>
+                                          <X size={15} color={c.textDim} strokeWidth={2} />
+                                      </Pressable>
+                                  </View>
                               ) : (
                                   <>
                               <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
                                   <Text style={styles.promptRefLabel}>参考内容</Text>
-                                  <Pressable
-                                      onPress={() => {
-                                          Keyboard.dismiss();
-                                          setComposerCollapsed(true);
-                                          h.tap();
-                                      }}
-                                      hitSlop={8}
-                                  >
-                                      <Text style={{ color: c.textDim, fontSize: font.xs }}>收起</Text>
-                                  </Pressable>
+                                  <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+                                      <Pressable
+                                          onPress={() => {
+                                              Keyboard.dismiss();
+                                              setComposerCollapsed(true);
+                                              h.tap();
+                                          }}
+                                          hitSlop={8}
+                                      >
+                                          <Text style={{ color: c.textDim, fontSize: font.xs }}>收起</Text>
+                                      </Pressable>
+                                      <Pressable onPress={closeComposer} hitSlop={10}>
+                                          <X size={15} color={c.textDim} strokeWidth={2} />
+                                      </Pressable>
+                                  </View>
                               </View>
                               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.promptRefRow}>
                                   {refs.map((uri, i) => {
