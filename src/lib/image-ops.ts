@@ -31,6 +31,20 @@ export async function getImageSize(uri: string): Promise<{ width: number; height
     return { width: w, height: h };
 }
 
+/** 任意图片地址（http/file/data）转 data URL，供 WebView 画布与多模态接口使用 */
+export async function imageToDataUrl(uri: string): Promise<string> {
+    if (uri.startsWith("data:")) return uri;
+    let local = uri;
+    if (/^https?:/i.test(uri)) {
+        const dest = `${FileSystem.cacheDirectory ?? ""}image-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.png`;
+        const dl = await FileSystem.downloadAsync(uri, dest);
+        local = dl.uri;
+    }
+    const base64 = await FileSystem.readAsStringAsync(local, { encoding: FileSystem.EncodingType.Base64 });
+    const mime = /\.jpe?g(?:\?|$)/i.test(uri) ? "image/jpeg" : /\.webp(?:\?|$)/i.test(uri) ? "image/webp" : "image/png";
+    return `data:${mime};base64,${base64}`;
+}
+
 export type ImageRect = { x: number; y: number; width: number; height: number };
 
 /** 按像素区域裁剪，返回 PNG data URL */

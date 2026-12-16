@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import { useEffect, useState } from "react";
-import { Aperture, Brush, Check, Grid2x2, Minus, Plus, Scissors, ZoomIn, X } from "lucide-react-native";
+import { useEffect, useRef, useState } from "react";
+import { Aperture, Brush, Grid2x2, Minus, Plus, Scissors, ZoomIn, X } from "lucide-react-native";
 import {
     ActivityIndicator,
     Image,
@@ -15,8 +15,10 @@ import {
     useWindowDimensions,
 } from "react-native";
 import Slider from "@react-native-community/slider";
+import { WebView } from "react-native-webview";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { getImageSize } from "../../lib/image-ops";
+import { getImageSize, imageToDataUrl } from "../../lib/image-ops";
 import { font, gap, makeStyles, radius, useColors } from "../../lib/theme";
 
 export type CropPickerRect = { x: number; y: number; width: number; height: number };
@@ -405,7 +407,7 @@ export function AngleDialog({
     );
 }
 
-/** 局部编辑：网页端画蒙版；原生版先提供提示词 + 参考图生成（使用 images/edits） */
+/** 局部编辑：全屏 WebView 画布，涂抹蓝色蒙版后和提示词一起提交给 images/edits */
 export function MaskEditDialog({
     uri,
     onCancel,
@@ -413,37 +415,215 @@ export function MaskEditDialog({
 }: {
     uri: string;
     onCancel: () => void;
-    onConfirm: (prompt: string) => void;
+    onConfirm: (prompt: string, markedDataUrl: string) => void;
 }) {
-    const styles = useStyles();
+    const insets = useSafeAreaInsets();
     const c = useColors();
-    const [prompt, setPrompt] = useState("");
+    const [dataUrl, setDataUrl] = useState<string | null>(null);
+    const [failed, setFailed] = useState(false);
+    useEffect(() => {
+        let alive = true;
+        imageToDataUrl(uri)
+            .then((url) => {
+                if (alive) setDataUrl(url);
+            })
+            .catch(() => {
+                if (alive) setFailed(true);
+            });
+        return () => {
+            alive = false;
+        };
+    }, [uri]);
+    const html = dataUrl ? buildMaskEditorHtml(dataUrl) : "";
     return (
-        <DialogShell
-            title="局部编辑"
-            icon={<Brush size={17} color={c.text} strokeWidth={2} />}
-            onCancel={onCancel}
-            footer={
-                <>
-                    <DialogButton title="取消" onPress={onCancel} />
-                    <DialogButton title="生成" onPress={() => prompt.trim() && onConfirm(prompt.trim())} primary disabled={!prompt.trim()} />
-                </>
-            }
-        >
-            <View style={{ gap: 12 }}>
-                <Image source={{ uri }} style={{ width: "100%", height: 190, borderRadius: 12, backgroundColor: c.surfaceAlt }} resizeMode="contain" />
-                <Text style={styles.dim}>描述要修改的内容（基于参考图重新生成，结果会作为新节点放到右侧）</Text>
-                <TextInput
-                    style={styles.textArea}
-                    multiline
-                    value={prompt}
-                    onChangeText={setPrompt}
-                    placeholder="例如：把窗户换成夜景，保留书架和地板"
-                    placeholderTextColor={c.textFaint}
-                />
+        <Modal visible animationType="slide" onRequestClose={onCancel} statusBarTranslucent>
+            <View style={{ flex: 1, backgroundColor: "#0f0f10", paddingTop: insets.top }}>
+                <View style={{ height: 48, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 14 }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                        <Brush size={17} color="#fff" strokeWidth={2} />
+                        <Text style={{ color: "#fff", fontSize: 16, fontWeight: "700" }}>局部编辑</Text>
+                    </View>
+                    <Pressable onPress={onCancel} hitSlop={10}>
+                        <X size={20} color="#fff" strokeWidth={2} />
+                    </Pressable>
+                </View>
+                {dataUrl ? (
+                    <WebView
+                        source={{ html }}
+                        style={{ flex: 1, backgroundColor: "#0f0f10" }}
+                        originWhitelist={["*"]}
+                        javaScriptEnabled
+                        scrollEnabled={false}
+                        bounces={false}
+                        showsVerticalScrollIndicator={false}
+                        keyboardDisplayRequiresUserAction={false}
+                        onMessage={(event) => {
+                            try {
+                                const msg = JSON.parse(event.nativeEvent.data) as {
+                                    type?: string;
+                                    prompt?: string;
+                                    markedDataUrl?: string;
+                                };
+                                if (msg.type === "submit" && msg.markedDataUrl) {
+                                    onConfirm(String(msg.prompt ?? "").trim(), msg.markedDataUrl);
+                                }
+                            } catch {
+                                /* 忽略格式不对的消息 */
+                            }
+                        }}
+                    />
+                ) : (
+                    <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 10 }}>
+                        {failed ? (
+                            <Text style={{ color: "rgba(255,255,255,0.7)" }}>图片读取失败</Text>
+                        ) : (
+                            <ActivityIndicator color="#ffffff" />
+                        )}
+                    </View>
+                )}
             </View>
-        </DialogShell>
+        </Modal>
     );
+}
+
+/** WebView 内的蒙版画布：底图画到 canvas 上，触摸涂蓝色蒙版，提交时导出带标记的 JPEG data URL */
+function buildMaskEditorHtml(sourceDataUrl: string) {
+    return `<!doctype html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<style>
+html,body{margin:0;height:100%;background:#0f0f10;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;overflow:hidden}
+body{display:flex;flex-direction:column;height:100vh}
+#tools{display:flex;gap:8px;align-items:center;padding:8px 12px;flex-wrap:wrap}
+button{background:#2a2a2e;color:#fff;border:1px solid #444;border-radius:10px;padding:8px 12px;font-size:14px}
+button.on{background:#3b6ef6;border-color:#3b6ef6}
+#stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:0 10px;overflow:hidden}
+#view{display:block;touch-action:none;background:#1a1a1c;border-radius:8px}
+#size{width:110px}
+#bottom{padding:8px 12px calc(10px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:8px}
+textarea{width:100%;box-sizing:border-box;height:64px;resize:none;border-radius:10px;border:1px solid #444;background:#1b1b1e;color:#fff;padding:8px;font-size:14px;outline:none}
+#row{display:flex;justify-content:space-between;align-items:center;gap:10px}
+#status{color:#ff8a8a;font-size:12px;min-height:15px}
+#submit{background:#d27b36;border:none;color:#1c0e03;font-weight:700;padding:10px 22px}
+</style></head>
+<body>
+<div id="tools">
+  <button id="paint" class="on">画笔</button>
+  <button id="erase">橡皮</button>
+  <button id="clear">清空</button>
+  <input id="size" type="range" min="10" max="160" value="60">
+</div>
+<div id="stage"><canvas id="view"></canvas></div>
+<div id="bottom">
+  <textarea id="prompt" placeholder="描述要修改的内容…"></textarea>
+  <div id="row"><div id="status"></div><button id="submit">生成</button></div>
+</div>
+<script>
+(function(){
+  var SOURCE = ${JSON.stringify(sourceDataUrl)};
+  var view = document.getElementById('view');
+  var vctx = view.getContext('2d');
+  var base = document.createElement('canvas');
+  var bctx = base.getContext('2d');
+  var mask = document.createElement('canvas');
+  var mctx = mask.getContext('2d');
+  var width = 0, height = 0, mode = 'paint', brush = 60, drawing = false, last = null, hasMask = false;
+  var statusEl = document.getElementById('status');
+  var img = new Image();
+  img.onload = function(){
+    var scale = Math.min(1, 1024 / Math.max(img.width, img.height));
+    width = Math.max(1, Math.round(img.width * scale));
+    height = Math.max(1, Math.round(img.height * scale));
+    view.width = width; view.height = height;
+    base.width = width; base.height = height;
+    mask.width = width; mask.height = height;
+    bctx.drawImage(img, 0, 0, width, height);
+    redraw(); fit();
+    setTimeout(fit, 80);
+  };
+  img.onerror = function(){ statusEl.textContent = '图片加载失败'; };
+  img.src = SOURCE;
+  function fit(){
+    var stage = document.getElementById('stage');
+    var r = stage.getBoundingClientRect();
+    if (!width || !height) return;
+    var s = Math.min((r.width - 20) / width, (r.height - 2) / height);
+    if (!isFinite(s) || s <= 0) return;
+    view.style.width = Math.round(width * s) + 'px';
+    view.style.height = Math.round(height * s) + 'px';
+  }
+  window.addEventListener('resize', fit);
+  function redraw(){
+    vctx.clearRect(0, 0, width, height);
+    vctx.globalAlpha = 1; vctx.drawImage(base, 0, 0);
+    vctx.globalAlpha = .42; vctx.drawImage(mask, 0, 0);
+    vctx.globalAlpha = 1;
+  }
+  function point(t){
+    var r = view.getBoundingClientRect();
+    return { x: (t.clientX - r.left) * (width / r.width), y: (t.clientY - r.top) * (height / r.height) };
+  }
+  function segment(a, b){
+    mctx.save();
+    mctx.lineCap = 'round'; mctx.lineJoin = 'round'; mctx.lineWidth = brush;
+    if (mode === 'paint') {
+      mctx.globalCompositeOperation = 'source-over';
+      mctx.strokeStyle = 'rgba(37,99,235,.78)';
+    } else {
+      mctx.globalCompositeOperation = 'destination-out';
+      mctx.strokeStyle = 'rgba(0,0,0,1)';
+    }
+    mctx.beginPath(); mctx.moveTo(a.x, a.y); mctx.lineTo(b.x, b.y); mctx.stroke();
+    mctx.restore();
+    if (mode === 'paint') hasMask = true;
+    redraw();
+  }
+  view.addEventListener('touchstart', function(e){
+    e.preventDefault();
+    drawing = true;
+    last = point(e.touches[0]);
+    segment(last, last);
+    statusEl.textContent = '';
+  }, { passive: false });
+  view.addEventListener('touchmove', function(e){
+    if (!drawing || !e.touches[0]) return;
+    e.preventDefault();
+    var p = point(e.touches[0]);
+    segment(last, p);
+    last = p;
+  }, { passive: false });
+  function stop(){ drawing = false; last = null; }
+  view.addEventListener('touchend', stop);
+  view.addEventListener('touchcancel', stop);
+  var paintBtn = document.getElementById('paint');
+  var eraseBtn = document.getElementById('erase');
+  paintBtn.onclick = function(){ mode = 'paint'; paintBtn.classList.add('on'); eraseBtn.classList.remove('on'); };
+  eraseBtn.onclick = function(){ mode = 'erase'; eraseBtn.classList.add('on'); paintBtn.classList.remove('on'); };
+  document.getElementById('size').oninput = function(e){ brush = Number(e.target.value); };
+  document.getElementById('clear').onclick = function(){
+    mctx.clearRect(0, 0, width, height);
+    hasMask = false;
+    redraw();
+  };
+  document.getElementById('submit').onclick = function(){
+    var prompt = document.getElementById('prompt').value.trim();
+    if (!prompt) { statusEl.textContent = '请输入修改要求'; return; }
+    if (!hasMask) { statusEl.textContent = '请先涂抹局部区域'; return; }
+    try {
+      var out = document.createElement('canvas');
+      out.width = width; out.height = height;
+      var octx = out.getContext('2d');
+      octx.drawImage(base, 0, 0);
+      octx.globalAlpha = .42; octx.drawImage(mask, 0, 0); octx.globalAlpha = 1;
+      var data = out.toDataURL('image/jpeg', .92);
+      window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'submit', prompt: prompt, markedDataUrl: data }));
+    } catch (err) {
+      statusEl.textContent = '导出蒙版图失败';
+    }
+  };
+})();
+</script>
+</body></html>`;
 }
 
 /** 截取音频：输入起止秒数，交给服务端 ffmpeg 生成新的音频节点 */

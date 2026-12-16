@@ -3267,8 +3267,8 @@ export default function CanvasScreen() {
         return `data:${mime};base64,${base64}`;
     }, []);
     const generateImageFromSource = useCallback(
-        async (source: CanvasNodeData, prompt: string, title: string) => {
-            const uri = imageUriOf(source, serverUrl);
+        async (source: CanvasNodeData, prompt: string, title: string, overrideUri?: string) => {
+            const uri = overrideUri || imageUriOf(source, serverUrl);
             if (!uri) {
                 Alert.alert("图片节点为空", "先给这个节点放一张图片。");
                 return;
@@ -3546,9 +3546,11 @@ export default function CanvasScreen() {
         [generateImageFromSource],
     );
     const maskEditImage = useCallback(
-        async (source: CanvasNodeData, prompt: string) => {
+        async (source: CanvasNodeData, prompt: string, markedDataUrl: string) => {
             setImageToolDialog(null);
-            await generateImageFromSource(source, `在保持其他区域不变的前提下修改参考图：${prompt}`, prompt.slice(0, 32) || "局部编辑结果");
+            const prefix =
+                "参考图中蓝色高亮覆盖区域是需要修改的位置，蓝色只是编辑标记，不要保留在最终图像中。只修改蓝色高亮区域，其他区域的构图、人物、文字、光影和风格保持不变。修改要求：";
+            await generateImageFromSource(source, `${prefix}${prompt}`, prompt.slice(0, 32) || "局部编辑结果", markedDataUrl);
         },
         [generateImageFromSource],
     );
@@ -5403,7 +5405,7 @@ export default function CanvasScreen() {
                     <MaskEditDialog
                         uri={imageToolDialogUri}
                         onCancel={() => setImageToolDialog(null)}
-                        onConfirm={(prompt) => void maskEditImage(imageToolDialogNode, prompt)}
+                        onConfirm={(prompt, markedDataUrl) => void maskEditImage(imageToolDialogNode, prompt, markedDataUrl)}
                     />
                 )
             ) : null}
