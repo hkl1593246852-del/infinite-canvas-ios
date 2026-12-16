@@ -2878,7 +2878,7 @@ export default function CanvasScreen() {
                         )}
                     </Defs>
                     {background !== "blank" ? (
-                        <G transform={`translate(${vp.tx} ${vp.ty}) scale(${vp.k})`}>
+                        <G transform={`translate(${vp.tx}, ${vp.ty}) scale(${vp.k})`}>
                             <Rect x={bgLeft} y={bgTop} width={bgWidth} height={bgHeight} fill="url(#bg)" />
                         </G>
                     ) : null}
