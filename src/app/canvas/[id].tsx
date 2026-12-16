@@ -114,8 +114,8 @@ type Viewport = { tx: number; ty: number; k: number };
 type Box = { x1: number; y1: number; x2: number; y2: number } | null;
 type Snapshot = { nodes: CanvasNodeData[]; connections: CanvasConnection[] };
 
-const MIN_ZOOM = 0.12;
-const MAX_ZOOM = 3;
+const MIN_ZOOM = 0.05;
+const MAX_ZOOM = 5;
 const STEP_X = 178;
 const STEP_Y = 190;
 const SNAP_PX = 8;
@@ -123,6 +123,15 @@ const MIN_SIZE = 60;
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 const uid = (p: string) => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+/** 以画布内某点为锚点缩放 viewport（网页端 setZoomScale / 滚轮缩放的同一套公式） */
+const zoomViewportAround = (vp: Viewport, nextScale: number, x: number, y: number): Viewport => {
+    const k = clamp(nextScale, MIN_ZOOM, MAX_ZOOM);
+    return {
+        k,
+        tx: x - ((x - vp.tx) / vp.k) * k,
+        ty: y - ((y - vp.ty) / vp.k) * k,
+    };
+};
 
 /** 生成任务类型，与官方 handleGenerateNode 的 mode 对应 */
 type GenKind = "image" | "video" | "audio" | "text" | "panorama";
@@ -602,6 +611,8 @@ export default function CanvasScreen() {
     const [ctxMenu, setCtxMenu] = useState<{ nodeId: string; x: number; y: number } | null>(null);
     const [listOpen, setListOpen] = useState(false);
     const [miniMapOpen, setMiniMapOpen] = useState(false);
+    const [temporaryPan, setTemporaryPan] = useState(false);
+    const [gestureHelpOpen, setGestureHelpOpen] = useState(false);
     const [editorId, setEditorId] = useState<string | null>(null);
     /** 网页端 dialogNodeId：只有「打开对话框」才显示输入面板 */
     const [panelNodeId, setPanelNodeId] = useState<string | null>(null);
@@ -659,7 +670,17 @@ export default function CanvasScreen() {
         vpRef.current = vp;
     }, [vp]);
     const selectedIdsAtBoxStart = useRef<string[]>([]);
-    const stage = useRef({ startTx: 0, startTy: 0, pinch: 0, box: null as null | { x: number; y: number }, selAtBoxStart: [] as string[] });
+    const stage = useRef({
+        pinch: 0,
+        pinchStart: null as null | { dist: number; focalX: number; focalY: number; tx: number; ty: number; k: number },
+        gestureDx: 0,
+        gestureDy: 0,
+        box: null as null | { x: number; y: number },
+        selAtBoxStart: [] as string[],
+    });
+    const stageRef = useRef<View>(null);
+    const stageOrigin = useRef({ x: 0, y: 0 });
+    const temporaryPanRef = useRef(false);
     const lastPan = useRef({ dx: 0, dy: 0 });
     // 抓手模式要放行浮动按钮：尺寸用 ref 读，避免手势闭包拿到旧值
     const stageSizeRef = useRef({ w: 0, h: 0 });
@@ -1083,12 +1104,20 @@ export default function CanvasScreen() {
     const boxingRef = useRef(false);
     const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+    useEffect(
+        () => () => {
+            if (longPressTimer.current) clearTimeout(longPressTimer.current);
+        },
+        [],
+    );
+
     const stagePan = useMemo(
         () =>
             // eslint-disable-next-line react-hooks/refs -- 手势响应器只在触摸事件里读 ref，编译器无法静态确认
             PanResponder.create({
-                // 网页端：移动(抓手)工具用捕获阶段接管，节点也拖不动，只能平移画布
+                // 移动(抓手)工具用捕获阶段接管，节点也拖不动，只能平移画布；双指手势在两种模式下都优先
                 onStartShouldSetPanResponderCapture: (evt) => {
+                    if ((evt.nativeEvent.touches?.length ?? 0) >= 2) return true;
                     if (!moveMode) return false;
                     const x = evt.nativeEvent.locationX;
                     const y = evt.nativeEvent.locationY;
@@ -1101,45 +1130,100 @@ export default function CanvasScreen() {
                     if (miniMapRef.current && x > size.w - 140 && y > size.h - 150) return false;
                     return true;
                 },
-                onMoveShouldSetPanResponderCapture: () => moveMode,
+                onMoveShouldSetPanResponderCapture: (evt) => moveMode || (evt.nativeEvent.touches?.length ?? 0) >= 2,
                 onStartShouldSetPanResponder: () => true,
                 onMoveShouldSetPanResponder: () => true,
                 onPanResponderGrant: (evt, g) => {
                     lastPan.current = { dx: 0, dy: 0 };
-                    stage.current.startTx = vpRef.current.tx;
-                    stage.current.startTy = vpRef.current.ty;
                     stage.current.pinch = 0;
+                    stage.current.pinchStart = null;
+                    stage.current.gestureDx = 0;
+                    stage.current.gestureDy = 0;
                     stage.current.box = { x: evt.nativeEvent.locationX, y: evt.nativeEvent.locationY };
                     setPanelNodeId(null);
                     stage.current.selAtBoxStart = selectedIdsAtBoxStart.current;
-                    boxingRef.current = moveMode ? false : true;
-                    setBox(null);
                     boxingRef.current = !moveMode;
+                    setBox(null);
+                    temporaryPanRef.current = false;
+                    setTemporaryPan(false);
+                    if (longPressTimer.current) {
+                        clearTimeout(longPressTimer.current);
+                        longPressTimer.current = null;
+                    }
+                    // 网页端按住 Space 可临时反转工具；手机端用长按空白再拖动做同样的临时抓手
+                    if (!moveMode && (evt.nativeEvent.touches?.length ?? 1) < 2) {
+                        longPressTimer.current = setTimeout(() => {
+                            longPressTimer.current = null;
+                            if (stage.current.pinch !== 0) return;
+                            temporaryPanRef.current = true;
+                            boxingRef.current = false;
+                            setBox(null);
+                            setTemporaryPan(true);
+                            lastPan.current = { dx: stage.current.gestureDx, dy: stage.current.gestureDy };
+                        }, 320);
+                    }
+                    stageRef.current?.measureInWindow((x, y) => {
+                        stageOrigin.current = { x, y };
+                    });
                 },
                 onPanResponderTerminationRequest: () => false,
                 onPanResponderMove: (evt, g) => {
                     const touches = evt.nativeEvent.touches;
-                    // 双指缩放后抬起一根手指：重新校准平移基准，避免画布跳回原位
+                    stage.current.gestureDx = g.dx;
+                    stage.current.gestureDy = g.dy;
+                    // 双指缩放后抬起一根手指：重置平移基准，避免画布跳一下
                     if (touches.length < 2 && stage.current.pinch !== 0) {
                         stage.current.pinch = 0;
-                        stage.current.startTx = vpRef.current.tx - g.dx;
-                        stage.current.startTy = vpRef.current.ty - g.dy;
+                        stage.current.pinchStart = null;
+                        lastPan.current = { dx: g.dx, dy: g.dy };
                     }
                     if (touches.length >= 2) {
-                        if (longPressTimer.current) clearTimeout(longPressTimer.current);
+                        if (longPressTimer.current) {
+                            clearTimeout(longPressTimer.current);
+                            longPressTimer.current = null;
+                        }
+                        temporaryPanRef.current = false;
                         boxingRef.current = false;
+                        setTemporaryPan(false);
                         setBox(null);
+                        const midPageX = (touches[0].pageX + touches[1].pageX) / 2;
+                        const midPageY = (touches[0].pageY + touches[1].pageY) / 2;
+                        const focalX = midPageX - stageOrigin.current.x;
+                        const focalY = midPageY - stageOrigin.current.y;
                         const dx = touches[0].pageX - touches[1].pageX;
                         const dy = touches[0].pageY - touches[1].pageY;
                         const dist = Math.sqrt(dx * dx + dy * dy);
-                        if (stage.current.pinch > 0) {
-                            const ratio = dist / stage.current.pinch;
-                            setVp((prev) => ({ ...prev, k: clamp(prev.k * ratio, MIN_ZOOM, MAX_ZOOM) }));
+                        if (stage.current.pinch === 0 || !stage.current.pinchStart) {
+                            stage.current.pinch = dist;
+                            stage.current.pinchStart = {
+                                dist,
+                                focalX,
+                                focalY,
+                                tx: vpRef.current.tx,
+                                ty: vpRef.current.ty,
+                                k: vpRef.current.k,
+                            };
+                            lastPan.current = { dx: g.dx, dy: g.dy };
+                            return;
                         }
+                        const start = stage.current.pinchStart;
+                        const nextK = clamp(start.k * (dist / start.dist), MIN_ZOOM, MAX_ZOOM);
+                        // LibTV applyPinch：用起始 focal 下对应的世界点，固定到当前两指中点，双指拖动同时平移
+                        const worldX = (start.focalX - start.tx) / start.k;
+                        const worldY = (start.focalY - start.ty) / start.k;
+                        setVp({
+                            k: nextK,
+                            tx: focalX - worldX * nextK,
+                            ty: focalY - worldY * nextK,
+                        });
                         stage.current.pinch = dist;
                         return;
                     }
-                    if (moveMode) boxingRef.current = false;
+                    if (longPressTimer.current && Math.abs(g.dx) + Math.abs(g.dy) > 6) {
+                        clearTimeout(longPressTimer.current);
+                        longPressTimer.current = null;
+                    }
+                    if (moveMode || temporaryPanRef.current) boxingRef.current = false;
                     if (boxingRef.current && stage.current.box) {
                         setBox({
                             x1: stage.current.box.x,
@@ -1155,6 +1239,10 @@ export default function CanvasScreen() {
                     setVp((prev) => ({ ...prev, tx: prev.tx + ddx, ty: prev.ty + ddy }));
                 },
                 onPanResponderRelease: (_, g) => {
+                    if (longPressTimer.current) {
+                        clearTimeout(longPressTimer.current);
+                        longPressTimer.current = null;
+                    }
                     const moved = Math.abs(g.dx) + Math.abs(g.dy);
                     if (boxingRef.current && stage.current.box && moved > 10) {
                         const v = vpRef.current;
@@ -1182,9 +1270,12 @@ export default function CanvasScreen() {
                         setLinkAnchor(null);
                     }
                     boxingRef.current = false;
+                    temporaryPanRef.current = false;
+                    setTemporaryPan(false);
                     setBoxArmed(false);
                     setBox(null);
                     stage.current.pinch = 0;
+                    stage.current.pinchStart = null;
                     stage.current.box = null;
                 },
                 onPanResponderTerminate: () => {
@@ -1193,8 +1284,11 @@ export default function CanvasScreen() {
                         longPressTimer.current = null;
                     }
                     boxingRef.current = false;
+                    temporaryPanRef.current = false;
+                    setTemporaryPan(false);
                     setBox(null);
                     stage.current.pinch = 0;
+                    stage.current.pinchStart = null;
                 },
             }),
         [h, moveMode],
@@ -2134,6 +2228,11 @@ export default function CanvasScreen() {
         h.select();
         setVp({ tx: 16, ty: 16, k: 0.6 });
     }, [h]);
+    /** 缩放滑块与网页端一致：以画布中心为锚点缩放，5%–500% */
+    const setZoomAtCenter = useCallback((scale: number) => {
+        const size = stageSizeRef.current;
+        setVp((prev) => zoomViewportAround(prev, scale, size.w / 2, size.h / 2));
+    }, []);
 
     /* ---------- 生成任务：文本 / 图片 / 全景 / 视频 / 音频，按官方 handleGenerateNode 的 mode 分派 ---------- */
     const cancelledTasks = useRef<Set<string>>(new Set());
@@ -2587,17 +2686,23 @@ export default function CanvasScreen() {
             ) : null}
             <View style={styles.canvasLayer}>
             <View
+                ref={stageRef}
                 style={styles.stage}
                 {...stagePan.panHandlers}
                 onLayout={(e) => {
                     const { width, height } = e.nativeEvent.layout;
                     stageSizeRef.current = { w: width, h: height };
                     setStageSize({ w: width, h: height });
+                    stageRef.current?.measureInWindow((x, y) => {
+                        stageOrigin.current = { x, y };
+                    });
                 }}
             >
-                {moveMode && !sideOpen ? (
+                {(moveMode || temporaryPan) && !sideOpen ? (
                     <View style={styles.modeHint} pointerEvents="none">
-                        <Text style={styles.modeHintText}>✥ 抓手模式 · 按住拖动平移</Text>
+                        <Text style={styles.modeHintText}>
+                            {temporaryPan ? "✥ 临时抓手 · 松开回到选择" : "✥ 抓手模式 · 按住拖动平移"}
+                        </Text>
                     </View>
                 ) : null}
                 <Svg style={StyleSheet.absoluteFill} pointerEvents="none">
@@ -2778,12 +2883,22 @@ export default function CanvasScreen() {
                         minimumValue={MIN_ZOOM}
                         maximumValue={MAX_ZOOM}
                         value={vp.k}
-                        onValueChange={(v) => setVp((prev) => ({ ...prev, k: v }))}
+                        onValueChange={setZoomAtCenter}
                         minimumTrackTintColor={c.accent}
                         maximumTrackTintColor={c.border}
                         thumbTintColor={c.accent}
                     />
                     <Text style={styles.zoomPct}>{Math.round(vp.k * 100)}%</Text>
+                    <Pressable
+                        style={styles.zoomIconBtn}
+                        onPress={() => {
+                            h.tap();
+                            setGestureHelpOpen(true);
+                        }}
+                        hitSlop={6}
+                    >
+                        <Info size={14} color={c.textDim} strokeWidth={2} />
+                    </Pressable>
                 </View>
                 {ctxMenu ? (
                     <View style={styles.ctxScrim} onStartShouldSetResponder={() => true} onResponderRelease={() => setCtxMenu(null)}>
@@ -3388,7 +3503,7 @@ export default function CanvasScreen() {
                     {
                         key: "tool",
                         icon: moveMode ? Hand : MousePointer2,
-                        label: moveMode ? "移动" : "选择",
+                        label: moveMode ? "抓手" : "选择",
                         active: true,
                         onPress: () => {
                             setMoveMode((v) => !v);
@@ -3495,6 +3610,23 @@ export default function CanvasScreen() {
                         />
                     </View>
                     <Text style={styles.hint}>图片信息打开后，图片节点标题栏会显示尺寸与模型。</Text>
+                </View>
+            </BottomSheet>
+
+            <BottomSheet visible={gestureHelpOpen} onClose={() => setGestureHelpOpen(false)} title="画布手势">
+                <View style={{ paddingHorizontal: gap.md, paddingBottom: gap.lg, gap: 12 }}>
+                    {[
+                        ["单指拖动", "选择模式下框选节点；抓手模式下平移画布"],
+                        ["双指拖动", "选择 / 抓手两种模式都能平移画布"],
+                        ["双指捏合", "以两指中点为中心放大或缩小，范围 5%–500%"],
+                        ["长按空白后拖动", "临时抓手，松开回到选择（对应网页端按住 Space）"],
+                        ["切换工具", "点底部「选择 / 抓手」按钮；抓手模式下拖任何位置都平移画布"],
+                    ].map(([title, desc]) => (
+                        <View key={title} style={{ gap: 3 }}>
+                            <Text style={{ color: c.text, fontSize: font.sm, fontWeight: "600" }}>{title}</Text>
+                            <Text style={{ color: c.textDim, fontSize: font.xs, lineHeight: 18 }}>{desc}</Text>
+                        </View>
+                    ))}
                 </View>
             </BottomSheet>
 
