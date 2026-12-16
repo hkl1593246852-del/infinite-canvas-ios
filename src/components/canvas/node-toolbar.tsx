@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
-import { useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
+
+import { useColors } from "../../lib/theme";
 
 export type NodeTool = {
     key: string;
@@ -11,12 +12,10 @@ export type NodeTool = {
 };
 
 /**
- * 选中节点上方的黑色悬浮工具条。
- * 对齐网页端 canvas-node-hover-toolbar.tsx：
- *   absolute z-[70] -translate-x-1/2 -translate-y-full rounded-xl border border-white/10
- *   bg-[#242424] px-2 text-[13px] text-[#f3f3f3] shadow-[0_8px_28px_rgba(0,0,0,.28)]
- *   left = viewport.x + (node.x + node.width / 2) * viewport.k
- *   top  = viewport.y + node.y * viewport.k - 14
+ * 选中节点上方的悬浮工具条。
+ * 对齐网页端 canvas-node-hover-toolbar.tsx 的圆角、顶部 14px 间距与条目尺寸；
+ * 按应用主题着色（浅色主题是浅色条，深色主题是深色条），
+ * 当快捷工具多到超出屏幕时可以在条内横向滑动查看。
  */
 export function CanvasNodeToolbar({
     centerX,
@@ -27,54 +26,71 @@ export function CanvasNodeToolbar({
     nodeTop: number;
     items: NodeTool[];
 }) {
-    const [width, setWidth] = useState(0);
+    const c = useColors();
+    const { width: windowWidth } = useWindowDimensions();
     const HEIGHT = 40;
+    const maxWidth = Math.max(180, windowWidth - 12);
+    // 按图标、文字和横向 padding 估算有限宽度，避免等测量时整条工具条消失；
+    // 超出屏幕宽度后由 ScrollView 接管横向滑动。
+    const estimatedWidth = items.reduce((sum, item) => {
+        const chars = [...item.label].length;
+        return sum + 16 + 15 + 6 + chars * 13 + 2;
+    }, 16);
+    const width = Math.min(maxWidth, Math.max(140, estimatedWidth));
+    const left = Math.max(6, Math.min(centerX - width / 2, windowWidth - width - 6));
 
     return (
         <View
-            onLayout={(e) => {
-                const w = e.nativeEvent.layout.width;
-                if (Math.abs(w - width) > 0.5) setWidth(w);
-            }}
             style={{
                 position: "absolute",
-                left: Math.max(6, centerX - width / 2),
+                left,
                 top: Math.max(6, nodeTop - 14 - HEIGHT),
+                width,
                 height: HEIGHT,
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 2,
-                paddingHorizontal: 8,
                 borderRadius: 12,
-                backgroundColor: "#242424",
+                backgroundColor: c.surface,
                 borderWidth: 1,
-                borderColor: "rgba(255,255,255,0.10)",
-                opacity: width ? 1 : 0,
+                borderColor: c.border,
+                zIndex: 80,
                 shadowColor: "#000",
-                shadowOpacity: 0.28,
+                shadowOpacity: 0.18,
                 shadowRadius: 14,
                 shadowOffset: { width: 0, height: 8 },
                 elevation: 8,
             }}
         >
-            {items.map((t) => (
-                <Pressable
-                    key={t.key}
-                    onPress={t.onPress}
-                    hitSlop={4}
-                    style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 6,
-                        height: 32,
-                        paddingHorizontal: 8,
-                        borderRadius: 8,
-                    }}
-                >
-                    {t.icon}
-                    <Text style={{ color: t.danger ? "#f87171" : "#f3f3f3", fontSize: 13 }}>{t.label}</Text>
-                </Pressable>
-            ))}
+            <ScrollView
+                horizontal
+                bounces={false}
+                showsHorizontalScrollIndicator={false}
+                keyboardShouldPersistTaps="always"
+                style={{ flex: 1, borderRadius: 11, overflow: "hidden" }}
+                contentContainerStyle={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 2,
+                    paddingHorizontal: 8,
+                }}
+            >
+                {items.map((t) => (
+                    <Pressable
+                        key={t.key}
+                        onPress={t.onPress}
+                        hitSlop={4}
+                        style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 6,
+                            height: 32,
+                            paddingHorizontal: 8,
+                            borderRadius: 8,
+                        }}
+                    >
+                        {t.icon}
+                        <Text style={{ color: t.danger ? c.danger : c.text, fontSize: 13 }}>{t.label}</Text>
+                    </Pressable>
+                ))}
+            </ScrollView>
         </View>
     );
 }

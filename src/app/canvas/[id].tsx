@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import {
@@ -151,20 +151,36 @@ const KIND_OF_NODE: Record<string, GenKind> = {
  * video_generate / video_edit / video_resource / video_clip_resource → audio_generate
  * 的特例放行，这里在 canConnectActions 里补上。
  */
+const LIBTV_IMAGE_TARGETS: readonly string[] = [
+    "text_generate",
+    "image_generate",
+    "image_edit",
+    "video_generate",
+    "video_edit",
+    "audio_generate",
+    "script_generate",
+    "director_console_panorama_input",
+];
+const LIBTV_VIDEO_TARGETS: readonly string[] = [
+    "text_generate",
+    "video_generate",
+    "video_edit",
+    "video_clip_resource",
+    "script_generate",
+];
+const LIBTV_AUDIO_TARGETS: readonly string[] = ["video_generate", "video_edit", "video_clip_resource", "audio_generate"];
+
 const LIBTV_LINK_TARGETS: Record<string, readonly string[]> = {
     text_generate: ["text_generate", "image_generate", "video_generate", "video_edit", "audio_generate", "script_generate"],
-    image_generate: [
-        "text_generate",
-        "image_generate",
-        "image_edit",
-        "video_generate",
-        "video_edit",
-        "audio_generate",
-        "script_generate",
-        "director_console_panorama_input",
-    ],
-    video_generate: ["text_generate", "video_generate", "video_edit", "video_clip_resource", "script_generate"],
-    audio_generate: ["video_generate", "video_edit", "video_clip_resource", "audio_generate"],
+    image_generate: LIBTV_IMAGE_TARGETS,
+    image_edit: LIBTV_IMAGE_TARGETS,
+    image_resource: LIBTV_IMAGE_TARGETS,
+    video_generate: LIBTV_VIDEO_TARGETS,
+    video_edit: LIBTV_VIDEO_TARGETS,
+    video_resource: LIBTV_VIDEO_TARGETS,
+    video_clip_resource: ["text_generate", "video_generate", "video_edit", "script_generate"],
+    audio_generate: LIBTV_AUDIO_TARGETS,
+    audio_resource: LIBTV_AUDIO_TARGETS,
     script_generate: [],
     director_console_panorama_input: [],
 };
@@ -181,10 +197,17 @@ function canConnectActions(fromAction: string | null, toAction: string | null): 
     return LIBTV_LINK_TARGETS[fromAction]?.includes(toAction) ?? false;
 }
 
+/** LibTV 的 resolveActionFromData：带具体媒体内容的 image / video / audio 是 *_resource，空节点是 *_generate */
+function hasLibTVMediaContent(node: CanvasNodeData): boolean {
+    const meta = node.metadata as { content?: unknown; dataUrl?: unknown; storageKey?: unknown } | undefined;
+    return Boolean(meta?.content || meta?.dataUrl || meta?.storageKey);
+}
+
 /**
- * 画布节点 → LibTV action。当前画布没有 reference / material 这类资源节点，
- * 因此全部取对应的 *_generate。Config 在 LibTV 里没有 action：它的左「＋」接收普通节点，
- * 右「＋」隐藏；批量生成时的 Config → 子节点边由生成流程内部创建。
+ * 画布节点 → LibTV action。带内容的图片 / 视频 / 音频按 LibTV 的 resolveActionFromData
+ * 映射为 image_resource / video_resource / audio_resource，不再一律用 *_generate。
+ * Config 在 LibTV 里没有 action：它的左「＋」接收普通节点，右「＋」隐藏；
+ * 批量生成时的 Config → 子节点边由生成流程内部创建。
  * Group 是画布容器，LibTV 的 group 本身也排除在 graph 连线之外。
  */
 function libtvActionOf(node: CanvasNodeData): string | null {
@@ -193,11 +216,11 @@ function libtvActionOf(node: CanvasNodeData): string | null {
             return "text_generate";
         case CanvasNodeType.Image:
         case CanvasNodeType.Panorama:
-            return "image_generate";
+            return hasLibTVMediaContent(node) ? "image_resource" : "image_generate";
         case CanvasNodeType.Video:
-            return "video_generate";
+            return hasLibTVMediaContent(node) ? "video_resource" : "video_generate";
         case CanvasNodeType.Audio:
-            return "audio_generate";
+            return hasLibTVMediaContent(node) ? "audio_resource" : "audio_generate";
         case CanvasNodeType.Director:
             return "director_console_panorama_input";
         default:
@@ -209,6 +232,9 @@ function libtvActionOf(node: CanvasNodeData): string | null {
 function canConnectNodes(from: CanvasNodeData, to: CanvasNodeData): boolean {
     if (from.id === to.id) return false;
     if (from.type === CanvasNodeType.Group || to.type === CanvasNodeType.Group) return false;
+    // 导演台和图片节点双向可连（上游 normalizeConnection 的 Director 分支），
+    // 这样导演台右侧也有「＋」；其余节点继续走 LibTV action 表。
+    if (from.type === CanvasNodeType.Director) return to.type === CanvasNodeType.Image || to.type === CanvasNodeType.Panorama;
     if (from.type === CanvasNodeType.Config) return false;
     if (to.type === CanvasNodeType.Config) return true;
     return canConnectActions(libtvActionOf(from), libtvActionOf(to));
@@ -217,6 +243,7 @@ function canConnectNodes(from: CanvasNodeData, to: CanvasNodeData): boolean {
 /** 右侧「＋」：节点是否存在任何允许的出边 */
 function canStartConnectionFrom(node: CanvasNodeData): boolean {
     if (node.type === CanvasNodeType.Group || node.type === CanvasNodeType.Config) return false;
+    if (node.type === CanvasNodeType.Director) return true;
     const action = libtvActionOf(node);
     if (!action) return false;
     return (LIBTV_LINK_TARGETS[action]?.length ?? 0) > 0;
@@ -270,12 +297,38 @@ function linkRejection(
 ): string | null {
     const from = nodes.find((n) => n.id === fromId);
     const to = nodes.find((n) => n.id === toId);
-    if (!from || !to) return "连线端点缺失";
-    if (fromId === toId) return "节点连到自己会形成自环";
-    if (connections.some((edge) => edge.fromNodeId === fromId && edge.toNodeId === toId)) return "这条连接已经存在";
-    if (connectionCreatesCycle(connections, fromId, toId)) return "这条连接会形成环路";
-    if (!canConnectNodes(from, to)) return "这两个节点之间没有可用的连线规则";
+    if (!from || !to) return "节点不存在，无法连接";
+    if (fromId === toId) return "节点不能连接到自身";
+    if (connections.some((edge) => edge.fromNodeId === fromId && edge.toNodeId === toId)) return "该连接已存在";
+    if (connectionCreatesCycle(connections, fromId, toId)) return "不允许形成环路";
+    if (!canConnectNodes(from, to)) return "节点之间不支持此种连接";
     return null;
+}
+
+/**
+ * 旧版本创建的连接可能不符合现在的 action 规则（尤其是带内容的节点升级成 *_resource 后）。
+ * 项目加载时按 LibTV 的校验顺序清掉失效边；Config 批量生成的 Config → 子节点边保留。
+ */
+function sanitizeCanvasConnections(nodes: CanvasNodeData[], connections: CanvasConnection[]): CanvasConnection[] {
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    const kept: CanvasConnection[] = [];
+    for (const edge of connections) {
+        const from = byId.get(edge.fromNodeId);
+        const to = byId.get(edge.toNodeId);
+        if (!from || !to || from.id === to.id) continue;
+        const batchRootId = (to.metadata as { batchRootId?: string } | undefined)?.batchRootId;
+        const batchChildren = (from.metadata as { batchChildIds?: string[] } | undefined)?.batchChildIds;
+        if (from.type === CanvasNodeType.Config && (batchRootId === from.id || batchChildren?.includes(to.id))) {
+            if (!kept.some((e) => e.fromNodeId === from.id && e.toNodeId === to.id)) kept.push(edge);
+            continue;
+        }
+        if (from.type === CanvasNodeType.Group || to.type === CanvasNodeType.Group) continue;
+        if (!canConnectNodes(from, to)) continue;
+        if (kept.some((e) => e.fromNodeId === from.id && e.toNodeId === to.id)) continue;
+        if (connectionCreatesCycle(kept, from.id, to.id)) continue;
+        kept.push(edge);
+    }
+    return kept;
 }
 
 /**
@@ -657,7 +710,9 @@ export default function CanvasScreen() {
                         }
                         return n;
                     });
-                    setProject({ ...found, nodes, connections: found.connections ?? [] });
+                    const loadedConnections = sanitizeCanvasConnections(nodes, found.connections ?? []);
+                    setProject({ ...found, nodes, connections: loadedConnections });
+                    if (loadedConnections.length !== (found.connections?.length ?? 0)) setDirty(true);
                 }
             } catch (e) {
                 if (alive) setError(e instanceof Error ? e.message : "加载失败");
@@ -882,38 +937,78 @@ export default function CanvasScreen() {
         nodesRef.current = nodes;
     }, [nodes]);
 
+    /** 输入时为了避开键盘临时上移画布的累计位移；键盘收起/面板关闭时原样还回去 */
+    const keyboardShiftRef = useRef(0);
+    const keyboardVisibleRef = useRef(false);
+    const promptShiftedRef = useRef(false);
+    const [keyboardVisible, setKeyboardVisible] = useState(false);
+    const restorePromptViewport = useCallback(() => {
+        promptShiftedRef.current = false;
+        const shift = keyboardShiftRef.current;
+        if (!shift) return;
+        keyboardShiftRef.current = 0;
+        setVp((prev) => ({ ...prev, ty: prev.ty + shift }));
+    }, []);
+
     const keepPromptPanelVisible = useCallback((nodeId: string) => {
+        if (promptShiftedRef.current) return;
         const node = nodesRef.current.find((x) => x.id === nodeId);
         const panelHeight = panelHeightRef.current;
         if (!node || !panelHeight) return;
         const vpNow = vpRef.current;
         const panelBottom = node.position.y * vpNow.k + vpNow.ty + node.height * vpNow.k + 16 + panelHeight;
         const limit = stageSizeRef.current.h - 12;
-        if (panelBottom > limit) {
-            setVp((prev) => ({ ...prev, ty: prev.ty - (panelBottom - limit) }));
+        const delta = panelBottom - limit;
+        if (delta > 0) {
+            promptShiftedRef.current = true;
+            keyboardShiftRef.current += delta;
+            setVp((prev) => ({ ...prev, ty: prev.ty - delta }));
         }
     }, []);
 
     useEffect(() => {
         promptPanelNodeIdRef.current = panelNodeId;
-        if (panelNodeId === null) panelHeightRef.current = 0;
-    }, [panelNodeId]);
+        if (panelNodeId === null) {
+            panelHeightRef.current = 0;
+            restorePromptViewport();
+        }
+    }, [panelNodeId, restorePromptViewport]);
 
     useEffect(() => {
-        const sub = Keyboard.addListener("keyboardDidShow", () => {
+        const didShow = Keyboard.addListener("keyboardDidShow", () => {
+            keyboardVisibleRef.current = true;
             const id = promptFocusedNodeIdRef.current;
             if (id && promptPanelNodeIdRef.current === id) keepPromptPanelVisible(id);
         });
-        return () => sub.remove();
-    }, [keepPromptPanelVisible]);
+        const willShow = Keyboard.addListener("keyboardWillShow", () => {
+            keyboardVisibleRef.current = true;
+            setKeyboardVisible(true);
+        });
+        const willHide = Keyboard.addListener("keyboardWillHide", () => {
+            keyboardVisibleRef.current = false;
+            setKeyboardVisible(false);
+        });
+        const didHide = Keyboard.addListener("keyboardDidHide", () => {
+            keyboardVisibleRef.current = false;
+            restorePromptViewport();
+        });
+        return () => {
+            didShow.remove();
+            willShow.remove();
+            willHide.remove();
+            didHide.remove();
+        };
+    }, [keepPromptPanelVisible, restorePromptViewport]);
 
     const handlePromptFocus = useCallback(() => {
         const nodeId = promptPanelNodeIdRef.current;
         if (!nodeId) return;
         promptFocusedNodeIdRef.current = nodeId;
+        promptShiftedRef.current = false;
         if (promptFocusTimerRef.current) clearTimeout(promptFocusTimerRef.current);
         promptFocusTimerRef.current = setTimeout(() => {
             promptFocusTimerRef.current = null;
+            if (!keyboardVisibleRef.current) return;
             if (promptFocusedNodeIdRef.current === nodeId && promptPanelNodeIdRef.current === nodeId) {
                 keepPromptPanelVisible(nodeId);
             }
@@ -1476,6 +1571,14 @@ export default function CanvasScreen() {
         [nodes],
     );
 
+    const blurPromptForLinking = useCallback(() => {
+        setMentionOpen(false);
+        setMentionQuery("");
+        setBoardPop(null);
+        promptEditorRef.current?.blur();
+        Keyboard.dismiss();
+    }, []);
+
     const startLink = useCallback(
         (nodeId: string, side: "left" | "right") => {
             const list = projectRef.current?.nodes ?? nodesRef.current;
@@ -1483,10 +1586,11 @@ export default function CanvasScreen() {
             if (!node) return;
             const allowed = side === "right" ? canStartConnectionFrom(node) : canReceiveConnection(node);
             if (!allowed) return;
+            blurPromptForLinking();
             setLinkAnchor((prev) => (prev && prev.id === nodeId && prev.side === side ? null : { id: nodeId, side }));
             h.tap();
         },
-        [h],
+        [blurPromptForLinking, h],
     );
 
     const finishLink = useCallback(
@@ -1543,12 +1647,13 @@ export default function CanvasScreen() {
             const vpNow = vpRef.current;
             const startX = anchor.x * vpNow.k + vpNow.tx;
             const startY = anchor.y * vpNow.k + vpNow.ty;
+            blurPromptForLinking();
             linkDragState.current = { anchor: { id: nodeId, side }, pageX, pageY, startX, startY };
             setLinkAnchor({ id: nodeId, side });
             setLinkDrag({ fromId: nodeId, x: startX, y: startY, x1: startX, y1: startY });
             h.tap();
         },
-        [edgeAnchor, h],
+        [blurPromptForLinking, edgeAnchor, h],
     );
 
     const moveLinkDrag = useCallback((pageX: number, pageY: number) => {
@@ -2598,6 +2703,10 @@ export default function CanvasScreen() {
                             selection={selectedSet}
                             allPositions={allPositionsForDrag}
                             onSelect={() => {
+                                if (linkAnchor) {
+                                    finishLink(node.id);
+                                    return;
+                                }
                                 setSelectedIds([node.id]);
                                 setPanelNodeId(
                                     node.type === CanvasNodeType.Text ||
@@ -2648,127 +2757,6 @@ export default function CanvasScreen() {
                         }}
                     />
                 ) : null}
-
-                {(() => {
-                    if (selectedIds.length !== 1) return null;
-                    const n = nodes.find((x) => x.id === selectedIds[0]);
-                    if (!n) return null;
-                    const isImage = n.type === CanvasNodeType.Image || n.type === CanvasNodeType.Panorama;
-                    const hasContent = Boolean(n.metadata?.content);
-                    const items: NodeTool[] = [
-                        {
-                            key: "info",
-                            label: "信息",
-                            icon: <Info size={15} color="#f3f3f3" strokeWidth={2} />,
-                            onPress: () =>
-                                Alert.alert(
-                                    n.title || "节点",
-                                    `${NODE_LABEL[n.type]} · ${Math.round(n.width)}×${Math.round(n.height)}\n状态：${n.metadata?.status ?? "idle"}` +
-                                        (n.metadata?.prompt ? `\n提示词：${String(n.metadata.prompt).slice(0, 400)}` : ""),
-                                ),
-                        },
-                        {
-                            key: "delete",
-                            label: "删除",
-                            danger: true,
-                            icon: <Trash2 size={15} color="#f87171" strokeWidth={2} />,
-                            onPress: () => deleteNodeById(n.id),
-                        },
-                        ...(n.type === CanvasNodeType.Text ||
-                        n.type === CanvasNodeType.Image ||
-                        n.type === CanvasNodeType.Panorama ||
-                        n.type === CanvasNodeType.Video
-                            ? [
-                                  {
-                                      key: "edit",
-                                      label: "编辑",
-                                      icon: <MessageSquare size={15} color="#f3f3f3" strokeWidth={2} />,
-                                      onPress: () => setPanelNodeId((cur) => (cur === n.id ? null : n.id)),
-                                  } satisfies NodeTool,
-                              ]
-                            : []),
-                    ];
-                    if ((n.metadata?.references?.length ?? 0) > 1) {
-                        // eslint-disable-next-line react-hooks/refs -- 菜单项 onPress 只在点按时执行
-                        items.push({
-                            key: "expandBatch",
-                            label: `展开批次（${n.metadata?.references?.length} 张）`,
-                            icon: <Layers3 size={15} color="#f3f3f3" strokeWidth={2} />,
-                            onPress: () => expandBatch(n.id),
-                        });
-                    }
-                    if (n.type === CanvasNodeType.Text) {
-                        // eslint-disable-next-line react-hooks/refs -- 菜单项 onPress 只在点按时执行
-                        items.push({
-                            key: "gen",
-                            label: "生图",
-                            icon: <ImageIcon size={15} color="#f3f3f3" strokeWidth={2} />,
-                            onPress: () => void generateIntoNode(n.id),
-                        });
-                    } else if (isImage && !hasContent) {
-                        items.push({
-                            key: "upload",
-                            label: n.type === CanvasNodeType.Panorama ? "上传全景" : "上传图片",
-                            icon: <Upload size={15} color="#f3f3f3" strokeWidth={2} />,
-                            onPress: () => void nodeImageOps(n.id, "replace"),
-                        });
-                    } else if (isImage && hasContent) {
-                        items.push(
-                            {
-                                key: "replace",
-                                label: "替换图片",
-                                icon: <Upload size={15} color="#f3f3f3" strokeWidth={2} />,
-                                onPress: () => void nodeImageOps(n.id, "replace"),
-                            },
-                            {
-                                key: "crop",
-                                label: "裁剪",
-                                icon: <Scissors size={15} color="#f3f3f3" strokeWidth={2} />,
-                                onPress: () => void nodeImageOps(n.id, "crop"),
-                            },
-                            {
-                                key: "rotate",
-                                label: "旋转",
-                                icon: <RotateCw size={15} color="#f3f3f3" strokeWidth={2} />,
-                                onPress: () => void nodeImageOps(n.id, "rotate"),
-                            },
-                            {
-                                key: "asset",
-                                label: "存素材",
-                                icon: <FolderPlus size={15} color="#f3f3f3" strokeWidth={2} />,
-                                onPress: () => void nodeImageOps(n.id, "asset"),
-                            },
-                        );
-                    } else if (n.type === CanvasNodeType.Video) {
-                        items.push({
-                            key: "upload",
-                            label: hasContent ? "替换视频" : "上传视频",
-                            icon: <VideoIcon size={15} color="#f3f3f3" strokeWidth={2} />,
-                            onPress: () => void nodeImageOps(n.id, "replace"),
-                        });
-                    } else if (n.type === CanvasNodeType.Audio) {
-                        items.push({
-                            key: "upload",
-                            label: hasContent ? "替换音频" : "上传音频",
-                            icon: <Music size={15} color="#f3f3f3" strokeWidth={2} />,
-                            onPress: () => void nodeImageOps(n.id, "replace"),
-                        });
-                    } else if (n.type === CanvasNodeType.Config) {
-                        items.push({
-                            key: "batch",
-                            label: "批量生成",
-                            icon: <Settings2 size={15} color="#f3f3f3" strokeWidth={2} />,
-                            onPress: () => void runConfigBatch(n),
-                        });
-                    }
-                    return (
-                        <CanvasNodeToolbar
-                            centerX={n.position.x * vp.k + vp.tx + (n.width * vp.k) / 2}
-                            nodeTop={n.position.y * vp.k + vp.ty}
-                            items={items}
-                        />
-                    );
-                })()}
 
                 <View style={[styles.zoomWrap, sideOpen ? { left: sideWidth + 12 } : null]}>
                     <Pressable
@@ -2926,14 +2914,133 @@ export default function CanvasScreen() {
                 {linkAnchor ? (
                     <View pointerEvents="none" style={styles.linkHint}>
                         <Text style={styles.linkHintText}>
-                            {linkAnchor.side === "right"
-                                ? "点击左侧高亮 ＋ 的节点完成连线，点空白取消"
-                                : "点击右侧高亮 ＋ 的节点完成连线，点空白取消"}
+                            点击你要连接的节点完成连线，点空白取消
                         </Text>
                     </View>
                 ) : null}
             </View>
-            {panelNodeId !== null
+                {(() => {
+                    if (selectedIds.length !== 1) return null;
+                    const n = nodes.find((x) => x.id === selectedIds[0]);
+                    if (!n) return null;
+                    const isImage = n.type === CanvasNodeType.Image || n.type === CanvasNodeType.Panorama;
+                    const hasContent = Boolean(n.metadata?.content);
+                    const items: NodeTool[] = [
+                        {
+                            key: "info",
+                            label: "信息",
+                            icon: <Info size={15} color={c.text} strokeWidth={2} />,
+                            onPress: () =>
+                                Alert.alert(
+                                    n.title || "节点",
+                                    `${NODE_LABEL[n.type]} · ${Math.round(n.width)}×${Math.round(n.height)}\n状态：${n.metadata?.status ?? "idle"}` +
+                                        (n.metadata?.prompt ? `\n提示词：${String(n.metadata.prompt).slice(0, 400)}` : ""),
+                                ),
+                        },
+                        {
+                            key: "delete",
+                            label: "删除",
+                            danger: true,
+                            icon: <Trash2 size={15} color={c.danger} strokeWidth={2} />,
+                            onPress: () => deleteNodeById(n.id),
+                        },
+                        ...(n.type === CanvasNodeType.Text ||
+                        n.type === CanvasNodeType.Image ||
+                        n.type === CanvasNodeType.Panorama ||
+                        n.type === CanvasNodeType.Video
+                            ? [
+                                  {
+                                      key: "edit",
+                                      label: "编辑",
+                                      icon: <MessageSquare size={15} color={c.text} strokeWidth={2} />,
+                                      onPress: () => setPanelNodeId((cur) => (cur === n.id ? null : n.id)),
+                                  } satisfies NodeTool,
+                              ]
+                            : []),
+                    ];
+                    if ((n.metadata?.references?.length ?? 0) > 1) {
+                        // eslint-disable-next-line react-hooks/refs -- 菜单项 onPress 只在点按时执行
+                        items.push({
+                            key: "expandBatch",
+                            label: `展开批次（${n.metadata?.references?.length} 张）`,
+                            icon: <Layers3 size={15} color={c.text} strokeWidth={2} />,
+                            onPress: () => expandBatch(n.id),
+                        });
+                    }
+                    if (n.type === CanvasNodeType.Text) {
+                        // eslint-disable-next-line react-hooks/refs -- 菜单项 onPress 只在点按时执行
+                        items.push({
+                            key: "gen",
+                            label: "生图",
+                            icon: <ImageIcon size={15} color={c.text} strokeWidth={2} />,
+                            onPress: () => void generateIntoNode(n.id),
+                        });
+                    } else if (isImage && !hasContent) {
+                        items.push({
+                            key: "upload",
+                            label: n.type === CanvasNodeType.Panorama ? "上传全景" : "上传图片",
+                            icon: <Upload size={15} color={c.text} strokeWidth={2} />,
+                            onPress: () => void nodeImageOps(n.id, "replace"),
+                        });
+                    } else if (isImage && hasContent) {
+                        items.push(
+                            {
+                                key: "replace",
+                                label: "替换图片",
+                                icon: <Upload size={15} color={c.text} strokeWidth={2} />,
+                                onPress: () => void nodeImageOps(n.id, "replace"),
+                            },
+                            {
+                                key: "crop",
+                                label: "裁剪",
+                                icon: <Scissors size={15} color={c.text} strokeWidth={2} />,
+                                onPress: () => void nodeImageOps(n.id, "crop"),
+                            },
+                            {
+                                key: "rotate",
+                                label: "旋转",
+                                icon: <RotateCw size={15} color={c.text} strokeWidth={2} />,
+                                onPress: () => void nodeImageOps(n.id, "rotate"),
+                            },
+                            {
+                                key: "asset",
+                                label: "存素材",
+                                icon: <FolderPlus size={15} color={c.text} strokeWidth={2} />,
+                                onPress: () => void nodeImageOps(n.id, "asset"),
+                            },
+                        );
+                    } else if (n.type === CanvasNodeType.Video) {
+                        items.push({
+                            key: "upload",
+                            label: hasContent ? "替换视频" : "上传视频",
+                            icon: <VideoIcon size={15} color={c.text} strokeWidth={2} />,
+                            onPress: () => void nodeImageOps(n.id, "replace"),
+                        });
+                    } else if (n.type === CanvasNodeType.Audio) {
+                        items.push({
+                            key: "upload",
+                            label: hasContent ? "替换音频" : "上传音频",
+                            icon: <Music size={15} color={c.text} strokeWidth={2} />,
+                            onPress: () => void nodeImageOps(n.id, "replace"),
+                        });
+                    } else if (n.type === CanvasNodeType.Config) {
+                        items.push({
+                            key: "batch",
+                            label: "批量生成",
+                            icon: <Settings2 size={15} color={c.text} strokeWidth={2} />,
+                            onPress: () => void runConfigBatch(n),
+                        });
+                    }
+                    return (
+                        <CanvasNodeToolbar
+                            centerX={n.position.x * vp.k + vp.tx + (n.width * vp.k) / 2}
+                            nodeTop={n.position.y * vp.k + vp.ty}
+                            items={items}
+                        />
+                    );
+                })()}
+
+            {panelNodeId !== null && !linkAnchor
                 ? (() => {
                       const n = nodes.find((x) => x.id === panelNodeId);
                       if (!n) return null;
@@ -2993,6 +3100,7 @@ export default function CanvasScreen() {
                                               key={n.id + "-ref-" + String(i)}
                                               onPress={() => {
                                                   // 点缩略图把 @图片N 插进正文，编辑器里直接落成 24px 缩略图 chip
+                                                  // eslint-disable-next-line react-hooks/refs -- 按下缩略图才执行的引用插入
                                                   promptEditorRef.current?.insertRef(label);
                                                   h.tap();
                                               }}
@@ -3229,7 +3337,13 @@ export default function CanvasScreen() {
 
             </View>
 
-            <View style={[styles.bottomBar, { paddingBottom: insets.bottom + gap.sm }]}>
+            <View
+                style={[
+                    styles.bottomBar,
+                    { paddingBottom: insets.bottom + gap.sm },
+                    keyboardVisible ? { display: "none" } : null,
+                ]}
+            >
 
                 {/* 一行工具条，横向滑动，不占额外高度 */}
                 <ScrollView
@@ -3930,9 +4044,17 @@ function NodeCard(props: NodeCardProps) {
     const styles = useStyles();
     const c = useColors();
     const { node, screen, selected, scale, selection, allPositions } = props;
+    const linkAnchorActive = props.linkAnchorId !== null;
+    const showLeftHandle = linkAnchorActive
+        ? props.linkTargetable || (props.linkAnchorId === node.id && props.linkAnchorSide === "left")
+        : canReceiveConnection(node);
+    const showRightHandle = linkAnchorActive
+        ? props.linkSourceable || (props.linkAnchorId === node.id && props.linkAnchorSide === "right")
+        : canStartConnectionFrom(node);
 
     const live = useRef(props);
-    useEffect(() => {
+    // 用 layout effect 同步，连线锚点更新后的第一次点击就能读到新状态
+    useLayoutEffect(() => {
         live.current = props;
     }, [props]);
     const start = useRef({ x: 0, y: 0, w: 0, h: 0 });
@@ -4127,7 +4249,7 @@ function NodeCard(props: NodeCardProps) {
             {/* 连接手柄：只有点/拖「＋」才进入连线，节点边角不再抢手势 */}
             {node.type === CanvasNodeType.Group ? null : (
                 <>
-                    {canReceiveConnection(node) ? (
+                    {showLeftHandle ? (
                         <View style={[styles.connDotWrap, styles.connDotWrapLeft]} {...linkHandlers.left.panHandlers}>
                             <View
                                 pointerEvents="none"
@@ -4154,7 +4276,7 @@ function NodeCard(props: NodeCardProps) {
                             </View>
                         </View>
                     ) : null}
-                    {canStartConnectionFrom(node) ? (
+                    {showRightHandle ? (
                         <View style={[styles.connDotWrap, styles.connDotWrapRight]} {...linkHandlers.right.panHandlers}>
                             <View
                                 pointerEvents="none"

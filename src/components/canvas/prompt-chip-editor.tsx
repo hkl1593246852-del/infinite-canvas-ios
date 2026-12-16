@@ -835,6 +835,7 @@ export const PromptChipEditor = forwardRef<PromptChipEditorHandle, Props>(functi
                 showsVerticalScrollIndicator={false}
                 dataDetectorTypes="none"
                 keyboardDisplayRequiresUserAction={false}
+                hideKeyboardAccessoryView
                 automaticallyAdjustContentInsets={false}
                 contentInsetAdjustmentBehavior="never"
                 onMessage={handleMessage}
