@@ -3273,7 +3273,8 @@ export default function CanvasScreen() {
     );
     const ensureLocalImageUri = useCallback(async (uri: string) => {
         if (/^https?:/i.test(uri)) {
-            const dest = `${FileSystem.cacheDirectory ?? ""}${uid("edit")}.png`;
+            const ext = /\.(jpe?g|webp|png)(?:\?|$)/i.exec(uri)?.[1]?.toLowerCase() ?? "png";
+            const dest = `${FileSystem.cacheDirectory ?? ""}${uid("edit")}.${ext}`;
             const dl = await FileSystem.downloadAsync(uri, dest);
             return dl.uri;
         }
