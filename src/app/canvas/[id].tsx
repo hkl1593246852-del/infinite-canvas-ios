@@ -957,6 +957,8 @@ export default function CanvasScreen() {
         const shift = keyboardShiftRef.current;
         if (!shift) return;
         keyboardShiftRef.current = 0;
+        // 连线开始等同步场景需要马上读到复原后的坐标，先同步更新当前 viewport 的 ref
+        vpRef.current = { ...vpRef.current, ty: vpRef.current.ty + shift };
         setVp((prev) => ({ ...prev, ty: prev.ty + shift }));
     }, []);
 
@@ -1582,12 +1584,23 @@ export default function CanvasScreen() {
     );
 
     const blurPromptForLinking = useCallback(() => {
+        setPanelNodeId(null);
         setMentionOpen(false);
         setMentionQuery("");
         setBoardPop(null);
+        restorePromptViewport();
         promptEditorRef.current?.blur();
         Keyboard.dismiss();
-    }, []);
+    }, [restorePromptViewport]);
+
+    const linkDragState = useRef<{
+        anchor: { id: string; side: "left" | "right" };
+        pageX: number;
+        pageY: number;
+        startX: number;
+        startY: number;
+    } | null>(null);
+    const [linkDrag, setLinkDrag] = useState<{ fromId: string; x: number; y: number; x1: number; y1: number } | null>(null);
 
     const startLink = useCallback(
         (nodeId: string, side: "left" | "right") => {
@@ -1598,9 +1611,8 @@ export default function CanvasScreen() {
             if (!allowed) return;
             blurPromptForLinking();
             setLinkAnchor((prev) => (prev && prev.id === nodeId && prev.side === side ? null : { id: nodeId, side }));
-            h.tap();
         },
-        [blurPromptForLinking, h],
+        [blurPromptForLinking],
     );
 
     const finishLink = useCallback(
@@ -1608,6 +1620,8 @@ export default function CanvasScreen() {
             const anchor = linkAnchor;
             if (!anchor) return;
             if (anchor.id === nodeId) {
+                linkDragState.current = null;
+                setLinkDrag(null);
                 setLinkAnchor(null);
                 return;
             }
@@ -1615,7 +1629,6 @@ export default function CanvasScreen() {
             const list = projectRef.current?.nodes ?? nodesRef.current;
             const rejection = linkRejection(list, projectRef.current?.connections ?? [], fromId, toId);
             if (rejection) {
-                h.warn();
                 Alert.alert("连线被拦截", rejection);
                 return;
             }
@@ -1623,23 +1636,14 @@ export default function CanvasScreen() {
                 ...p,
                 connections: [...p.connections, { id: uid("edge"), fromNodeId: fromId, toNodeId: toId }],
             }));
+            linkDragState.current = null;
+            setLinkDrag(null);
             setLinkAnchor(null);
-            h.success();
         },
-        [h, linkAnchor, patch],
+        [linkAnchor, patch],
     );
 
     /* ---------- 拖拽连线：按住节点左/右「＋」拖到目标节点松手 ---------- */
-    const stageRef = useRef<View>(null);
-    const stageOrigin = useRef({ x: 0, y: 0 });
-    const linkDragState = useRef<{
-        anchor: { id: string; side: "left" | "right" };
-        pageX: number;
-        pageY: number;
-        startX: number;
-        startY: number;
-    } | null>(null);
-    const [linkDrag, setLinkDrag] = useState<{ fromId: string; x: number; y: number; x1: number; y1: number } | null>(null);
 
     /**
      * 拖拽连线用「增量」：起点取手柄在画布上的屏幕位置，之后每帧只叠加手指相对
@@ -1654,16 +1658,15 @@ export default function CanvasScreen() {
             if (!allowed) return;
             const anchor = edgeAnchor(nodeId, side);
             if (!anchor) return;
+            blurPromptForLinking();
             const vpNow = vpRef.current;
             const startX = anchor.x * vpNow.k + vpNow.tx;
             const startY = anchor.y * vpNow.k + vpNow.ty;
-            blurPromptForLinking();
             linkDragState.current = { anchor: { id: nodeId, side }, pageX, pageY, startX, startY };
             setLinkAnchor({ id: nodeId, side });
             setLinkDrag({ fromId: nodeId, x: startX, y: startY, x1: startX, y1: startY });
-            h.tap();
         },
-        [blurPromptForLinking, edgeAnchor, h],
+        [blurPromptForLinking, edgeAnchor],
     );
 
     const moveLinkDrag = useCallback((pageX: number, pageY: number) => {
@@ -1712,7 +1715,6 @@ export default function CanvasScreen() {
             const { fromId, toId } = linkEndpoints(st.anchor, target.id);
             const rejection = linkRejection(list, projectRef.current?.connections ?? [], fromId, toId);
             if (rejection) {
-                h.warn();
                 Alert.alert("连线被拦截", rejection);
                 return;
             }
@@ -1720,9 +1722,8 @@ export default function CanvasScreen() {
                 ...p,
                 connections: [...p.connections, { id: uid("edge"), fromNodeId: fromId, toNodeId: toId }],
             }));
-            h.success();
         },
-        [h, patch],
+        [patch],
     );
 
     const removeConnection = useCallback(
@@ -3050,7 +3051,7 @@ export default function CanvasScreen() {
                     );
                 })()}
 
-            {panelNodeId !== null && !linkAnchor
+            {panelNodeId !== null && !linkAnchor && !linkDrag
                 ? (() => {
                       const n = nodes.find((x) => x.id === panelNodeId);
                       if (!n) return null;
