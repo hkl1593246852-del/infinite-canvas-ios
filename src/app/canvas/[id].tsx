@@ -2845,6 +2845,11 @@ export default function CanvasScreen() {
     const bgDotRadius = vp.k < 0.12 ? BACKGROUND_DOT_SCREEN_RADIUS_FAR : BACKGROUND_DOT_SCREEN_RADIUS;
     const bgOffsetX = ((vp.tx % bgGap) + bgGap) % bgGap;
     const bgOffsetY = ((vp.ty % bgGap) + bgGap) % bgGap;
+    // 在 tile 内移动点/线的位置实现平移；不依赖 RN SVG 的 Pattern x/y 或 patternTransform
+    const bgDotCx = (bgOffsetX + bgGap / 2) % bgGap;
+    const bgDotCy = (bgOffsetY + bgGap / 2) % bgGap;
+    const bgLineX = bgOffsetX % bgGap;
+    const bgLineY = bgOffsetY % bgGap;
 
     return (
         <View style={{ flex: 1 }}>
@@ -2944,27 +2949,23 @@ export default function CanvasScreen() {
                         {background === "dots" ? (
                             <Pattern
                                 id="bg"
-                                x={bgOffsetX}
-                                y={bgOffsetY}
                                 width={bgGap}
                                 height={bgGap}
                                 patternUnits="userSpaceOnUse"
                                 patternContentUnits="userSpaceOnUse"
                             >
-                                <Circle cx={bgGap / 2} cy={bgGap / 2} r={bgDotRadius} fill={c.dot} />
+                                <Circle cx={bgDotCx} cy={bgDotCy} r={bgDotRadius} fill={c.dot} />
                             </Pattern>
                         ) : background === "grid" ? (
                             <Pattern
                                 id="bg"
-                                x={bgOffsetX}
-                                y={bgOffsetY}
                                 width={bgGap}
                                 height={bgGap}
                                 patternUnits="userSpaceOnUse"
                                 patternContentUnits="userSpaceOnUse"
                             >
                                 <Path
-                                    d={`M ${bgGap} 0 L 0 0 L 0 ${bgGap}`}
+                                    d={`M ${bgLineX} 0 L ${bgLineX} ${bgGap} M 0 ${bgLineY} L ${bgGap} ${bgLineY}`}
                                     stroke={c.dot}
                                     strokeWidth={1}
                                     fill="none"
