@@ -18,6 +18,7 @@ import {
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { QUALITY_OPTIONS } from "../../lib/image-settings";
 import { SMART_ACTION_PROMPTS, SMART_MARKETING, SMART_PRESETS, type SmartImagePreset } from "../../lib/smart-tools";
 import { font, gap, makeStyles, radius, useColors } from "../../lib/theme";
 
@@ -47,13 +48,14 @@ export function SmartToolsSheet({
     onCrop: () => void;
     onSplit: () => void;
     onToolbarSettings: () => void;
-    onGenerate: (preset: SmartImagePreset, count: number) => void;
+    onGenerate: (preset: SmartImagePreset, count: number, quality: string) => void;
 }) {
     const styles = useStyles();
     const c = useColors();
     const insets = useSafeAreaInsets();
     const [sub, setSub] = useState<null | "presets" | "marketing" | "more">(null);
     const [count, setCount] = useState(1);
+    const [quality, setQuality] = useState("auto");
 
     const close = () => {
         setSub(null);
@@ -80,7 +82,7 @@ export function SmartToolsSheet({
                     prompt: SMART_ACTION_PROMPTS.panorama,
                     ratio: "21:9",
                     resolution: "2k",
-                }, count),
+                }, count, quality),
         },
         {
             id: "expand",
@@ -94,7 +96,7 @@ export function SmartToolsSheet({
                     prompt: SMART_ACTION_PROMPTS.expand,
                     ratio: "16:9",
                     resolution: "2k",
-                }, count),
+                }, count, quality),
         },
         {
             id: "upscale",
@@ -115,7 +117,7 @@ export function SmartToolsSheet({
                     prompt: SMART_ACTION_PROMPTS.cutout,
                     ratio: "1:1",
                     resolution: "2k",
-                }, count),
+                }, count, quality),
         },
         {
             id: "presets",
@@ -143,7 +145,7 @@ export function SmartToolsSheet({
                     prompt: SMART_ACTION_PROMPTS.layer,
                     ratio: "16:9",
                     resolution: "2k",
-                }, count),
+                }, count, quality),
         },
         {
             id: "marketing",
@@ -206,7 +208,7 @@ export function SmartToolsSheet({
                   title: preset.title,
                   desc: preset.desc,
                   icon: <Sparkles size={19} color={c.textDim} strokeWidth={2} />,
-                  onPress: () => onGenerate(preset, count),
+                  onPress: () => onGenerate(preset, count, quality),
               }))
             : sub === "marketing"
               ? SMART_MARKETING.map((preset) => ({
@@ -214,7 +216,7 @@ export function SmartToolsSheet({
                     title: preset.title,
                     desc: preset.desc,
                     icon: <Bot size={19} color={c.textDim} strokeWidth={2} />,
-                    onPress: () => onGenerate(preset, count),
+                    onPress: () => onGenerate(preset, count, quality),
                 }))
               : sub === "more"
                 ? moreRows
@@ -245,18 +247,37 @@ export function SmartToolsSheet({
                         </Pressable>
                     </View>
                     {sub !== "more" ? (
-                        <View style={styles.countRow}>
-                            <Text style={styles.countLabel}>生成张数</Text>
-                            {[1, 2, 3, 4].map((n) => (
-                                <Pressable
-                                    key={n}
-                                    style={[styles.countChip, count === n && styles.countChipOn]}
-                                    onPress={() => setCount(n)}
-                                >
-                                    <Text style={[styles.countChipText, count === n && styles.countChipTextOn]}>{n} 张</Text>
-                                </Pressable>
-                            ))}
-                        </View>
+                        <>
+                            <Text style={styles.hintLine}>
+                                预设和智能生成类工具会先创建子节点；在底部面板确认画质、尺寸和张数后点发送。
+                            </Text>
+                            <View style={styles.countRow}>
+                                <Text style={styles.countLabel}>画质</Text>
+                                {QUALITY_OPTIONS.map((opt) => (
+                                    <Pressable
+                                        key={opt.value}
+                                        style={[styles.countChip, quality === opt.value && styles.countChipOn]}
+                                        onPress={() => setQuality(opt.value)}
+                                    >
+                                        <Text style={[styles.countChipText, quality === opt.value && styles.countChipTextOn]}>
+                                            {opt.label}
+                                        </Text>
+                                    </Pressable>
+                                ))}
+                            </View>
+                            <View style={styles.countRow}>
+                                <Text style={styles.countLabel}>生成张数</Text>
+                                {[1, 2, 3, 4].map((n) => (
+                                    <Pressable
+                                        key={n}
+                                        style={[styles.countChip, count === n && styles.countChipOn]}
+                                        onPress={() => setCount(n)}
+                                    >
+                                        <Text style={[styles.countChipText, count === n && styles.countChipTextOn]}>{n} 张</Text>
+                                    </Pressable>
+                                ))}
+                            </View>
+                        </>
                     ) : null}
                     <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.list}>
                         {list.map((row) => (
@@ -313,6 +334,7 @@ const useStyles = makeStyles((c) => ({
     },
     headBtn: { width: 28, height: 28, alignItems: "center", justifyContent: "center" },
     title: { color: c.text, fontSize: font.lg, fontWeight: "700", flex: 1 },
+    hintLine: { color: c.textDim, fontSize: font.xs, lineHeight: 17, marginBottom: 4, paddingHorizontal: 2 },
     countRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 8, marginBottom: 2 },
     countLabel: { color: c.textDim, fontSize: font.sm, fontWeight: "600", marginRight: 2 },
     countChip: {

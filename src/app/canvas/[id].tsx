@@ -128,6 +128,7 @@ import { MediaViewer, type ViewerAction } from "../../components/canvas/media-vi
 import { CanvasNodeToolbar, type NodeTool } from "../../components/canvas/node-toolbar";
 import { ImageToolbarSettingsModal, type ToolbarSettingTool } from "../../components/canvas/image-toolbar-settings";
 import { SmartToolsSheet } from "../../components/canvas/smart-tools-sheet";
+import type { SmartImagePreset } from "../../lib/smart-tools";
 import { generateJimengImages } from "../../lib/jimeng";
 import { multipartFile } from "../../lib/multipart";
 import { AngleDialog, AudioTrimDialog, CropDialog, MaskEditDialog, SplitDialog, UpscaleDialog } from "../../components/canvas/image-tools-dialogs";
@@ -1713,7 +1714,11 @@ export default function CanvasScreen() {
     const expandBatch = useCallback(
         (nodeId: string) => {
             const source = nodes.find((n) => n.id === nodeId);
-            const refs = Array.isArray(source?.metadata?.references) ? (source?.metadata?.references as string[]) : [];
+            const meta = source?.metadata;
+            const sourceRefs = Array.isArray(meta?.references) ? (meta?.references as string[]) : [];
+            const batch = Array.isArray(meta?.batchRefs) ? (meta?.batchRefs as string[]) : [];
+            const usingBatchRefs = batch.length > 1;
+            const refs = usingBatchRefs ? batch : sourceRefs;
             if (!source || refs.length < 2) {
                 Alert.alert("没有可展开的批次", "这个节点只有一张图。");
                 return;
@@ -1727,13 +1732,28 @@ export default function CanvasScreen() {
                     position: { x: base.x + (i + 1) * (source.width + 18), y: base.y },
                     width: source.width,
                     height: source.height,
-                    metadata: { ...source.metadata, references: [uri], content: uri, status: "success" as const },
+                    metadata: {
+                        ...source.metadata,
+                        references: [uri],
+                        content: uri,
+                        status: "success" as const,
+                        batchRefs: undefined,
+                    },
                 }));
                 return {
                     ...prev,
                     nodes: [
                         ...prev.nodes.map((n) =>
-                            n.id === nodeId ? { ...n, metadata: { ...n.metadata, references: [refs[0]], content: refs[0] } } : n,
+                            n.id === nodeId
+                                ? {
+                                      ...n,
+                                      metadata: {
+                                          ...n.metadata,
+                                          content: refs[0],
+                                          ...(usingBatchRefs ? { batchRefs: [refs[0]] } : { references: [refs[0]] }),
+                                      },
+                                  }
+                                : n,
                         ),
                         ...extra,
                     ],
@@ -2788,7 +2808,6 @@ export default function CanvasScreen() {
                 model: opts.model,
                 progress: 0,
                 content: undefined,
-                references: [],
                 errorDetails: undefined,
                 startedAt,
             });
@@ -2897,7 +2916,7 @@ export default function CanvasScreen() {
                     }
                     patchNodeMeta(nodeId, {
                         status: "success",
-                        references: stored,
+                        batchRefs: stored,
                         content: stored[0],
                         storageKey,
                         size: sizeValue,
@@ -3416,7 +3435,7 @@ export default function CanvasScreen() {
                 progress: 0,
                 elapsedSec: undefined,
             };
-            // 预设/智能改图本身会立即发起请求；把 busy 置上，面板按钮切换成停止，避免再点一次发送重复生成。
+            // 蒙版、多角度和重试等确认动作会直接发起请求；把 busy 置上，面板按钮切换成停止，避免重复提交。
             cancelledTasks.current.delete(childIds[0]);
             setBusy(true);
             if (targetId) {
@@ -3617,6 +3636,70 @@ export default function CanvasScreen() {
             serverUrl,
             token,
         ],
+    );
+    /** 智能工具/预设：只创建带提示词和参考图的子节点，等用户确认画质后在面板点发送。 */
+    const stageSmartNode = useCallback(
+        (source: CanvasNodeData, preset: SmartImagePreset, count: number, quality: string) => {
+            const sourceUri = imageUriOf(source, serverUrl);
+            if (!sourceUri) {
+                Alert.alert("图片节点为空", "先给这个节点放一张图片。");
+                return;
+            }
+            const initialSize =
+                preset.ratio ||
+                (typeof source.metadata?.size === "string" && source.metadata.size !== "auto" ? source.metadata.size : "auto");
+            let width = source.width;
+            let height = source.height;
+            if (preset.ratio) {
+                const aspect = aspectFromSetting(preset.ratio);
+                if (aspect) {
+                    const dims = mediaNodeSizeForAspect(aspect);
+                    width = dims.width;
+                    height = dims.height;
+                }
+            }
+            const childId = uid("image");
+            const nextCount = Math.max(1, Math.min(4, Math.floor(Number(count)) || 1));
+            patch((prev) => ({
+                ...prev,
+                nodes: [
+                    ...prev.nodes,
+                    {
+                        id: childId,
+                        type: CanvasNodeType.Image,
+                        title: preset.title,
+                        position: { x: source.position.x + source.width + 64, y: source.position.y },
+                        width,
+                        height,
+                        metadata: {
+                            status: "idle",
+                            prompt: preset.prompt,
+                            references: [sourceUri],
+                            sourceNodeId: source.id,
+                            channel: "fit",
+                            requestRatio: preset.ratio,
+                            requestResolution: preset.resolution,
+                            quality,
+                            count: nextCount,
+                            size: initialSize,
+                        },
+                    },
+                ],
+                connections: [
+                    ...prev.connections,
+                    { id: uid("conn"), fromNodeId: source.id, toNodeId: childId },
+                ],
+            }));
+            setSelectedIds([childId]);
+            setPanelNodeId(childId);
+            setPromptText(preset.prompt);
+            setBoardQuality(quality);
+            setBoardSize(initialSize);
+            setBoardCount(nextCount);
+            setBoardPop(null);
+            h.tap();
+        },
+        [h, patch, serverUrl],
     );
     const reversePromptNode = useCallback(
         async (node: CanvasNodeData) => {
@@ -4928,11 +5011,15 @@ export default function CanvasScreen() {
                             "view",
                         );
                     }
-                    if ((meta.references?.length ?? 0) > 1) {
+                    const batchCount =
+                        Array.isArray(meta.batchRefs) && meta.batchRefs.length > 1
+                            ? meta.batchRefs.length
+                            : (meta.references?.length ?? 0);
+                    if (batchCount > 1) {
                         addTool(
                             {
                                 key: "expandBatch",
-                                label: `展开批次（${meta.references?.length} 张）`,
+                                label: `展开批次（${batchCount} 张）`,
                                 icon: <Layers3 size={15} color={c.text} strokeWidth={2} />,
                                 onPress: () => expandBatch(n.id),
                             },
@@ -5325,9 +5412,10 @@ export default function CanvasScreen() {
                                               }}
                                           >
                                               <Text style={styles.promptChipText} numberOfLines={1}>
-                                                  {imageQualityLabel(boardQuality)} · {imageSizeLabel(boardSize)}
+                                                  画质 {imageQualityLabel(boardQuality)} · 尺寸 {imageSizeLabel(boardSize)}
                                                   {boardCount > 1 ? ` · ${boardCount} 张` : ""}
                                               </Text>
+                                              <ChevronDown size={12} color={c.textDim} strokeWidth={2} />
                                           </Pressable>
                                       )}
                                       {isText ? null : (
@@ -5610,14 +5698,9 @@ export default function CanvasScreen() {
                                   setSmartToolsFor(null);
                                   setToolbarSettingsOpen(true);
                               }}
-                              onGenerate={(preset, count) => {
+                              onGenerate={(preset, count, quality) => {
                                   setSmartToolsFor(null);
-                                  // eslint-disable-next-line react-hooks/refs -- onGenerate runs on user tap; generateImageFromSource manages its own task ref
-                                  void generateImageFromSource(node, preset.prompt, preset.title, {
-                                      ratio: preset.ratio,
-                                      resolution: preset.resolution,
-                                      n: count,
-                                  });
+                                  stageSmartNode(node, preset, count, quality);
                               }}
                           />
                       );
@@ -6285,6 +6368,10 @@ function NodeCard(props: NodeCardProps) {
     const showRightHandle = linkAnchorActive
         ? props.linkSourceable || (props.linkAnchorId === node.id && props.linkAnchorSide === "right")
         : canStartConnectionFrom(node);
+    const batchCount =
+        Array.isArray(node.metadata?.batchRefs) && node.metadata.batchRefs.length > 1
+            ? node.metadata.batchRefs.length
+            : (node.metadata?.references?.length ?? 0);
 
     const live = useRef(props);
     // 用 layout effect 同步，连线锚点更新后的第一次点击就能读到新状态
@@ -6534,9 +6621,9 @@ function NodeCard(props: NodeCardProps) {
             </View>
 
             {node.metadata?.starred ? <Text style={styles.star}>★</Text> : null}
-            {(node.metadata?.references?.length ?? 0) > 1 ? (
+            {batchCount > 1 ? (
                 <View style={[styles.batchBadge, { backgroundColor: c.accent }]}>
-                    <Text style={[styles.batchBadgeText, { color: c.accentText }]}>×{node.metadata?.references?.length}</Text>
+                    <Text style={[styles.batchBadgeText, { color: c.accentText }]}>×{batchCount}</Text>
                 </View>
             ) : null}
             {node.metadata?.status === "error" ? <View style={[styles.errorDot, { backgroundColor: c.danger }]} /> : null}

@@ -26,6 +26,8 @@ export type CanvasNodeMetadata = {
     count?: number;
     seconds?: string;
     references?: string[];
+    /** 生成批次结果（保留 references 作为输入参考） */
+    batchRefs?: string[];
     naturalWidth?: number;
     naturalHeight?: number;
     storageKey?: string;

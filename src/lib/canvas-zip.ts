@@ -63,6 +63,11 @@ function extractInlineMedia(project: CanvasProject, zip: JSZip, entries: CanvasE
         if (Array.isArray(meta.references)) {
             meta.references = (meta.references as string[]).map((ref) => (typeof ref === "string" && ref.startsWith("data:") ? put(ref) : ref));
         }
+        if (Array.isArray(meta.batchRefs)) {
+            meta.batchRefs = (meta.batchRefs as string[]).map((ref) =>
+                typeof ref === "string" && ref.startsWith("data:") ? put(ref) : ref,
+            );
+        }
     }
     return clone;
 }
@@ -120,6 +125,11 @@ export async function importCanvasZip(uri: string): Promise<CanvasProject[]> {
                 if (typeof meta.content === "string" && meta.content.startsWith("inline:")) meta.content = inline;
                 if (Array.isArray(meta.references)) {
                     meta.references = (meta.references as string[]).map((ref) =>
+                        typeof ref === "string" && ref.startsWith("inline:") ? media.get(ref) ?? ref : ref,
+                    );
+                }
+                if (Array.isArray(meta.batchRefs)) {
+                    meta.batchRefs = (meta.batchRefs as string[]).map((ref) =>
                         typeof ref === "string" && ref.startsWith("inline:") ? media.get(ref) ?? ref : ref,
                     );
                 }
