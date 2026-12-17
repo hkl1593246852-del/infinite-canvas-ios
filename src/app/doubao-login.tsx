@@ -180,7 +180,7 @@ export default function DoubaoLoginScreen() {
             } catch (e) {
                 if (alive) setError(e instanceof Error ? e.message : "查询登录进度失败");
             }
-            if (alive) timer = setTimeout(() => void tick(), 1500);
+            if (alive) timer = setTimeout(() => void tick(), 2500);
         };
         void tick();
         return () => {
