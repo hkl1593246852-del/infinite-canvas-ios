@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Modal, Pressable, ScrollView, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 
 import { ALL_DRAMA_STYLES, type DramaStyle } from "../lib/drama";
 import { useHaptics } from "../lib/haptics";
@@ -41,72 +41,81 @@ export default function StylePicker({
         });
     }, [category, query]);
 
+    if (!visible) return null;
+
     return (
-        <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-            <View style={styles.root}>
-                <Pressable style={styles.backdrop} onPress={onClose} />
-                <View style={styles.sheet}>
-                    <View style={styles.head}>
-                        <Text style={styles.title}>选择画面风格</Text>
-                        <Pressable style={styles.closeBtn} onPress={onClose}>
-                            <Text style={styles.closeText}>关闭</Text>
-                        </Pressable>
-                    </View>
-                    <Input
-                        value={query}
-                        onChangeText={setQuery}
-                        placeholder="搜索 82 个官方风格名或分类"
-                    />
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-                        {categories.map((cat) => (
-                            <Chip
-                                key={cat}
-                                label={cat}
-                                active={category === cat}
-                                onPress={() => setCategory(cat)}
-                            />
-                        ))}
-                    </ScrollView>
-                    <ScrollView
-                        style={{ flex: 1 }}
-                        keyboardShouldPersistTaps="handled"
-                        contentContainerStyle={{ gap: gap.sm, paddingBottom: gap.lg }}
-                    >
-                        {filtered.map((s) => (
-                            <Pressable
-                                key={s.key}
-                                style={[
-                                    styles.option,
-                                    s.key === value.key && { borderColor: c.accent, backgroundColor: c.accentSoft },
-                                ]}
-                                onPress={() => {
-                                    h.select();
-                                    onSelect(s);
-                                    onClose();
-                                }}
-                            >
-                                <View style={{ flex: 1, minWidth: 0 }}>
-                                    <Text style={styles.optionTitle} numberOfLines={1}>
-                                        {s.label}
-                                    </Text>
-                                    <Text style={styles.optionMeta} numberOfLines={1}>
-                                        {s.category} · {s.officialTitle === s.label ? s.styleId : s.officialTitle}
-                                    </Text>
-                                </View>
-                                {s.key === value.key ? <Text style={styles.optionCurrent}>当前</Text> : null}
-                            </Pressable>
-                        ))}
-                        {filtered.length === 0 ? <Text style={styles.emptyText}>匹配结果为空</Text> : null}
-                    </ScrollView>
+        <View style={styles.root}>
+            <Pressable style={styles.backdrop} onPress={onClose} />
+            <View style={styles.sheet}>
+                <View style={styles.head}>
+                    <Text style={styles.title}>选择画面风格</Text>
+                    <Pressable style={styles.closeBtn} onPress={onClose}>
+                        <Text style={styles.closeText}>关闭</Text>
+                    </Pressable>
                 </View>
+                <Input
+                    value={query}
+                    onChangeText={setQuery}
+                    placeholder="搜索 82 个官方风格名或分类"
+                />
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+                    {categories.map((cat) => (
+                        <Chip
+                            key={cat}
+                            label={cat}
+                            active={category === cat}
+                            onPress={() => setCategory(cat)}
+                        />
+                    ))}
+                </ScrollView>
+                <ScrollView
+                    style={{ flex: 1 }}
+                    keyboardShouldPersistTaps="handled"
+                    contentContainerStyle={{ gap: gap.sm, paddingBottom: gap.lg }}
+                >
+                    {filtered.map((s) => (
+                        <Pressable
+                            key={s.key}
+                            style={[
+                                styles.option,
+                                s.key === value.key && { borderColor: c.accent, backgroundColor: c.accentSoft },
+                            ]}
+                            onPress={() => {
+                                h.select();
+                                onSelect(s);
+                                onClose();
+                            }}
+                        >
+                            <View style={{ flex: 1, minWidth: 0 }}>
+                                <Text style={styles.optionTitle} numberOfLines={1}>
+                                    {s.label}
+                                </Text>
+                                <Text style={styles.optionMeta} numberOfLines={1}>
+                                    {s.category} · {s.officialTitle === s.label ? s.styleId : s.officialTitle}
+                                </Text>
+                            </View>
+                            {s.key === value.key ? <Text style={styles.optionCurrent}>当前</Text> : null}
+                        </Pressable>
+                    ))}
+                    {filtered.length === 0 ? <Text style={styles.emptyText}>匹配结果为空</Text> : null}
+                </ScrollView>
             </View>
-        </Modal>
+        </View>
     );
 }
 
 const useStyles = makeStyles((c) => ({
-    root: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)", justifyContent: "flex-end" },
-    backdrop: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
+    root: {
+        position: "absolute",
+        top: 0,
+        right: 0,
+        bottom: 0,
+        left: 0,
+        justifyContent: "flex-end",
+        zIndex: 20,
+        elevation: 20,
+    },
+    backdrop: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: "rgba(0,0,0,0.35)" },
     sheet: {
         height: "86%",
         backgroundColor: c.surface,
