@@ -751,6 +751,7 @@ export default function CanvasScreen() {
     const jimengBaseUrl = useAppStore((s) => s.jimengBaseUrl);
     const jimengToken = useAppStore((s) => s.jimengToken);
     const jimengModel = useAppStore((s) => s.jimengModel);
+    const jimengProxy = useAppStore((s) => s.jimengProxy);
     const videoBaseUrl = useVideoBase();
     const textBaseUrl = useTextBase();
     const fitKey = useImageKey();
@@ -3312,7 +3313,8 @@ export default function CanvasScreen() {
                 Alert.alert("图片节点为空", "先给这个节点放一张图片。");
                 return;
             }
-            const useJimeng = Boolean(jimengBaseUrl.trim() && jimengToken.trim());
+            const jimengBase = jimengProxy ? `${serverUrl.replace(/\/+$/, "")}/api/jimeng` : jimengBaseUrl;
+            const useJimeng = Boolean(jimengBase.trim() && jimengToken.trim());
             if (!useJimeng && !fitKey) {
                 Alert.alert("还没填令牌", "去设置里填 GouGouAPI 令牌，或填好即梦通道。");
                 return;
@@ -3367,7 +3369,7 @@ export default function CanvasScreen() {
             try {
                 const items: { b64_json?: string; url?: string }[] = useJimeng
                     ? await generateJimengImages({
-                          baseUrl: jimengBaseUrl,
+                          baseUrl: jimengBase,
                           token: jimengToken,
                           prompt,
                           model,
@@ -3445,7 +3447,21 @@ export default function CanvasScreen() {
                 h.error();
             }
         },
-        [ensureLocalImageUri, fitBaseUrl, fitKey, genModel, h, imageModel, jimengBaseUrl, jimengModel, jimengToken, patch, serverUrl, token],
+        [
+            ensureLocalImageUri,
+            fitBaseUrl,
+            fitKey,
+            genModel,
+            h,
+            imageModel,
+            jimengBaseUrl,
+            jimengModel,
+            jimengProxy,
+            jimengToken,
+            patch,
+            serverUrl,
+            token,
+        ],
     );
     const reversePromptNode = useCallback(
         async (node: CanvasNodeData) => {

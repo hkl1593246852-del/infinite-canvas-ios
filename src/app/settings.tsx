@@ -47,6 +47,7 @@ export default function SettingsScreen() {
         jimengBaseUrl,
         jimengToken,
         jimengModel,
+        jimengProxy,
         setJimeng,
         logout,
     } = useAppStore();
@@ -72,6 +73,7 @@ export default function SettingsScreen() {
     const [jimengBaseDraft, setJimengBaseDraft] = useState(jimengBaseUrl);
     const [jimengTokenDraft, setJimengTokenDraft] = useState(jimengToken);
     const [jimengModelDraft, setJimengModelDraft] = useState(jimengModel || "jimeng-4.5");
+    const [jimengProxyDraft, setJimengProxyDraft] = useState(jimengProxy);
     const storeModelImage = useAppStore((st) => st.modelImage);
     const storeModelVideo = useAppStore((st) => st.modelVideo);
     const storeModelText = useAppStore((st) => st.modelText);
@@ -95,9 +97,10 @@ export default function SettingsScreen() {
             setJimengBaseDraft(useAppStore.getState().jimengBaseUrl);
             setJimengTokenDraft(useAppStore.getState().jimengToken);
             setJimengModelDraft(useAppStore.getState().jimengModel || "jimeng-4.5");
+            setJimengProxyDraft(useAppStore.getState().jimengProxy);
         }, 0);
         return () => clearTimeout(timer);
-    }, [serverUrl, fitBaseUrl, fitKey, jimengBaseUrl, jimengToken, jimengModel]);
+    }, [serverUrl, fitBaseUrl, fitKey, jimengBaseUrl, jimengToken, jimengModel, jimengProxy]);
 
     /** 按当前输入和模式，测「实际会生效」的地址，两个都测一遍更直观 */
     const probe = useCallback(async () => {
@@ -202,7 +205,7 @@ export default function SettingsScreen() {
             video: fitKeyVid,
             text: fitKeyTxt,
         });
-        setJimeng(jimengBaseDraft, jimengTokenDraft, jimengModelDraft);
+        setJimeng(jimengBaseDraft, jimengTokenDraft, jimengModelDraft, jimengProxyDraft);
         void syncServerUrl(true).then((picked) => {
             setBusy(null);
             Alert.alert("已保存", `当前生效：${picked || "未设置"}`);
@@ -219,6 +222,7 @@ export default function SettingsScreen() {
         jimengBaseDraft,
         jimengModelDraft,
         jimengTokenDraft,
+        jimengProxyDraft,
         serverLan,
         serverModeDraft,
         serverWan,
@@ -487,7 +491,7 @@ export default function SettingsScreen() {
                         autoCapitalize="none"
                         autoCorrect={false}
                         keyboardType="url"
-                        placeholder="jimeng-api 地址，例如 http://127.0.0.1:5100"
+                        placeholder="直连地址（走中转可留空），例如 http://127.0.0.1:5100"
                         placeholderTextColor={c.textFaint}
                     />
                     <TextInput
@@ -509,8 +513,20 @@ export default function SettingsScreen() {
                         placeholder="即梦模型：jimeng-4.5 / jimeng-4.6 / jimeng-5.0"
                         placeholderTextColor={c.textFaint}
                     />
+                    <View style={{ marginTop: 10, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+                        <Text style={[styles.hint, { flex: 1, marginTop: 0 }]}>
+                            通过画布服务器中转（自动跟随局域网/外网地址，手机走隧道也能连到本机 jimeng-api）
+                        </Text>
+                        <Switch
+                            value={jimengProxyDraft}
+                            onValueChange={setJimengProxyDraft}
+                            trackColor={{ false: c.border, true: c.accent }}
+                            thumbColor="#ffffff"
+                        />
+                    </View>
                     <Text style={styles.hint}>
                         配合开源的 jimeng-api 服务使用。填好地址、sessionid、模型后，图片节点的「智能工具 / 预设」优先走即梦；留空则用上面的生图通道。
+                        {jimengProxyDraft ? " 中转地址自动使用当前画布服务器 + /api/jimeng，本机 5100 端口的 jimeng-api 已启动即可。" : ""}
                     </Text>
                 </View>
 

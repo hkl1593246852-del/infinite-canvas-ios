@@ -42,6 +42,8 @@ type AppState = {
     jimengBaseUrl: string;
     jimengToken: string;
     jimengModel: string;
+    /** 即梦请求经画布服务器 /api/jimeng 中转（自动跟随局域网/外网地址） */
+    jimengProxy: boolean;
 
     setServerUrl: (url: string) => void;
     setServerUrls: (lan: string, wan: string, mode?: "auto" | "lan" | "wan") => void;
@@ -58,7 +60,7 @@ type AppState = {
     setModelImage: (v: string) => void;
     setModelVideo: (v: string) => void;
     setModelText: (v: string) => void;
-    setJimeng: (baseUrl: string, token: string, model: string) => void;
+    setJimeng: (baseUrl: string, token: string, model: string, proxy: boolean) => void;
     logout: () => void;
 };
 
@@ -88,6 +90,7 @@ export const useAppStore = create<AppState>()(
             jimengBaseUrl: "",
             jimengToken: "",
             jimengModel: "jimeng-4.5",
+            jimengProxy: true,
             customModels: "",
             modelImage: "",
             modelVideo: "",
@@ -123,11 +126,12 @@ export const useAppStore = create<AppState>()(
             setModelImage: (v) => set({ modelImage: v }),
             setModelVideo: (v) => set({ modelVideo: v }),
             setModelText: (v) => set({ modelText: v }),
-            setJimeng: (baseUrl, token, model) =>
+            setJimeng: (baseUrl, token, model, proxy) =>
                 set({
                     jimengBaseUrl: baseUrl.trim().replace(/\/+$/, ""),
                     jimengToken: token.trim(),
                     jimengModel: model.trim() || "jimeng-4.5",
+                    jimengProxy: proxy,
                 }),
             logout: () => set({ token: null, user: null }),
         }),
@@ -158,6 +162,7 @@ export const useAppStore = create<AppState>()(
                 jimengBaseUrl: state.jimengBaseUrl,
                 jimengToken: state.jimengToken,
                 jimengModel: state.jimengModel,
+                jimengProxy: state.jimengProxy,
             }),
         },
     ),
