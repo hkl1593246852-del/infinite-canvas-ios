@@ -20,7 +20,6 @@ import {
     fetchCatalog,
     pickImageModels,
     pickTextModels,
-    pickVideoModels,
     pollVideo,
     submitVideo,
     type Catalog,
@@ -53,11 +52,15 @@ import {
     useImageKey,
     useTextBase,
     useTextKey,
-    useVideoBase,
-    useVideoKey,
 } from "../lib/store";
 import { font, gap, makeStyles, radius, useColors } from "../lib/theme";
 import { Button, Chip, Input } from "../lib/ui";
+import {
+    initialVideoOption,
+    resolveVideoOption,
+    useVideoModelOptions,
+    useVideoProviders,
+} from "../lib/video-channels";
 import StylePicker from "./StylePicker";
 
 type Attachment = { uri: string; label: string; assetKey?: string; prompt?: string };
@@ -330,8 +333,8 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
     const textKey = useTextKey();
     const imageBase = useImageBase();
     const imageKey = useImageKey();
-    const videoBase = useVideoBase();
-    const videoKey = useVideoKey();
+    const videoProviders = useVideoProviders();
+    const videoOptions = useVideoModelOptions();
     const catalogEndpoints = useCatalogEndpoints();
     const customModels = useAppStore((s) => s.customModels);
     const prefImageModel = useAppStore((s) => s.modelImage);
@@ -372,16 +375,14 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
                 setCatalog(res);
                 const texts = pickTextModels(res);
                 const images = pickImageModels(res);
-                const videos = pickVideoModels(res);
                 setTextModel((prev) => prev || texts[0] || "gpt-4o-mini");
                 setImageModel((prev) => prev || prefImageModel || images[0] || "");
-                setVideoModel((prev) => prev || prefVideoModel || videos[0] || "");
             })
             .catch(() => undefined);
         return () => {
             alive = false;
         };
-    }, [catalogEndpoints, prefImageModel, prefVideoModel]);
+    }, [catalogEndpoints, prefImageModel]);
 
     const textModels = useMemo(() => {
         const list = pickTextModels(catalog);
@@ -398,10 +399,26 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
         return [...new Set([imageModel, prefImageModel, ...list].filter(Boolean))];
     }, [catalog, imageModel, prefImageModel]);
 
+    const selectedVideo = useMemo(
+        () =>
+            resolveVideoOption(videoModel, videoOptions, videoProviders) ??
+            initialVideoOption(videoOptions, videoProviders, prefVideoModel),
+        [prefVideoModel, videoModel, videoOptions, videoProviders],
+    );
+
     const videoModels = useMemo(() => {
-        const list = pickVideoModels(catalog);
-        return [...new Set([videoModel, prefVideoModel, ...list].filter(Boolean))];
-    }, [catalog, videoModel, prefVideoModel]);
+        if (selectedVideo && !videoOptions.some((option) => option.value === selectedVideo.value)) {
+            return [selectedVideo, ...videoOptions];
+        }
+        return videoOptions;
+    }, [selectedVideo, videoOptions]);
+
+    function currentVideoRoute() {
+        if (!selectedVideo || !selectedVideo.baseUrl || !selectedVideo.key) {
+            throw new Error("缺少视频接口配置，先到设置里填写视频通道地址与 Key。");
+        }
+        return selectedVideo;
+    }
 
     function scrollToEnd() {
         setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 60);
@@ -620,9 +637,8 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
         update: (text: string) => void,
         onEpisodeVideos: (index: number, videos: Attachment[]) => Promise<void> | void,
     ): Promise<{ generated: number; notes: string[] }> {
-        if (!videoBase || !videoKey) throw new Error("缺少视频接口配置，先到设置里填写视频 API 与 Key。");
-        const model = videoModel || prefVideoModel || pickVideoModels(catalog)[0] || "";
-        if (!model) throw new Error("缺少可用的视频模型，先到设置里选择视频模型。");
+        const videoRoute = currentVideoRoute();
+        const model = videoRoute.model;
         const notes: string[] = [];
         let generated = 0;
         for (let ep = 1; ep <= total; ep += 1) {
@@ -640,8 +656,8 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
                     const prompt = `${styleForTurn.prompts.video || styleForTurn.instruction}\n${shot.videoPrompt}${ratioText}`.trim();
                     const reference = useFirstFrame ? referenceImageForShot(shot, imagesForVideos) : undefined;
                     const submitted = await submitVideo({
-                        fitBaseUrl: videoBase,
-                        fitKey: videoKey,
+                        fitBaseUrl: videoRoute.baseUrl,
+                        fitKey: videoRoute.key,
                         model,
                         prompt,
                         size: videoQuality,
@@ -656,7 +672,7 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
                     let failure = "";
                     for (let n = 0; n < 240; n += 1) {
                         await new Promise((resolve) => setTimeout(resolve, 4000));
-                        const task = await pollVideo({ fitBaseUrl: videoBase, fitKey: videoKey, id, model });
+                        const task = await pollVideo({ fitBaseUrl: videoRoute.baseUrl, fitKey: videoRoute.key, id, model });
                         const status = String(task.status ?? "").toLowerCase();
                         const progress = typeof task.progress === "number" ? ` ${Math.round(task.progress)}%` : "";
                         update(`正在生成全剧视频：第 ${ep} 集 ${j + 1}/${board.shots.length} · ${status}${progress}`);
@@ -1194,9 +1210,8 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
             if (!currentStoryboard || !currentStoryboard.shots.length) {
                 throw new Error(`先完成第 ${episodeForTurn} 集「设计分镜」，再生成视频。`);
             }
-            if (!videoBase || !videoKey) throw new Error("缺少视频接口配置，先到设置里填写视频 API 与 Key。");
-            const model = videoModel || prefVideoModel || pickVideoModels(catalog)[0] || "";
-            if (!model) throw new Error("缺少可用的视频模型，先到设置里选择视频模型。");
+            const videoRoute = currentVideoRoute();
+            const model = videoRoute.model;
             const wantsAll = /全部|所有/.test(label);
             const selected = wantsAll ? currentStoryboard.shots : currentStoryboard.shots.slice(0, 2);
             if (!selected.length) throw new Error("故事板里缺少可生成的镜头。");
@@ -1210,8 +1225,8 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
                     const prompt = `${styleForTurn.prompts.video || styleForTurn.instruction}\n${shot.videoPrompt}${ratioText}`.trim();
                     const reference = useFirstFrame ? referenceImageForShot(shot) : undefined;
                     const submitted = await submitVideo({
-                        fitBaseUrl: videoBase,
-                        fitKey: videoKey,
+                        fitBaseUrl: videoRoute.baseUrl,
+                        fitKey: videoRoute.key,
                         model,
                         prompt,
                         size: videoQuality,
@@ -1226,7 +1241,7 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
                     let failure = "";
                     for (let n = 0; n < 240; n += 1) {
                         await new Promise((resolve) => setTimeout(resolve, 4000));
-                        const task = await pollVideo({ fitBaseUrl: videoBase, fitKey: videoKey, id, model });
+                        const task = await pollVideo({ fitBaseUrl: videoRoute.baseUrl, fitKey: videoRoute.key, id, model });
                         const status = String(task.status ?? "").toLowerCase();
                         const progress = typeof task.progress === "number" ? ` ${Math.round(task.progress)}%` : "";
                         updateWorking(`正在生成视频：${i + 1}/${selected.length} · ${shot.title} · ${status}${progress}`);
@@ -1483,14 +1498,14 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
                                 </ScrollView>
                             </SettingRow>
 
-                            <SettingRow label="视频模型">
+                            <SettingRow label="视频模型（通道 · 模型）">
                                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-                                    {videoModels.map((m) => (
+                                    {videoModels.map((option) => (
                                         <Chip
-                                            key={m}
-                                            label={m}
-                                            active={videoModel === m}
-                                            onPress={() => setVideoModel(m)}
+                                            key={option.value}
+                                            label={option.label}
+                                            active={selectedVideo?.value === option.value}
+                                            onPress={() => setVideoModel(option.value)}
                                         />
                                     ))}
                                 </ScrollView>

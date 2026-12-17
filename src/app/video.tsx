@@ -7,11 +7,17 @@ import * as MediaLibrary from "expo-media-library";
 import { Alert, Image, Pressable, ScrollView, Text, View } from "react-native";
 import { VideoView, useVideoPlayer } from "expo-video";
 
-import { fetchCatalog, pickVideoModels, pollVideo, submitVideo, type Catalog } from "../lib/api-extra";
+import { pollVideo, submitVideo } from "../lib/api-extra";
 import { useHaptics } from "../lib/haptics";
-import { useAppStore, useCatalogEndpoints, useVideoBase, useVideoKey } from "../lib/store";
+import { useAppStore } from "../lib/store";
 import { font, gap, makeStyles, radius, useColors } from "../lib/theme";
 import { Button, Chip, Field, Input, Section } from "../lib/ui";
+import {
+    initialVideoOption,
+    resolveVideoOption,
+    useVideoModelOptions,
+    useVideoProviders,
+} from "../lib/video-channels";
 
 const SIZES = ["480p", "720p", "1080p"] as const;
 const DURATIONS = ["5", "10", "15"] as const;
@@ -20,7 +26,15 @@ const POLL_MS = 4000;
 const MAX_POLLS = 240;
 const PENDING_KEY = "infinite-canvas-ios-video-pending";
 
-type Pending = { id: string; model: string; prompt: string; createdAt: string };
+type Pending = {
+    id: string;
+    model: string;
+    modelValue?: string;
+    baseUrl?: string;
+    key?: string;
+    prompt: string;
+    createdAt: string;
+};
 
 function Player({ url }: { url: string }) {
     const styles = useStyles();
@@ -35,14 +49,11 @@ export default function VideoScreen() {
     const styles = useStyles();
     const c = useColors();
     const h = useHaptics();
-    const fitBaseUrl = useVideoBase();
-    const fitKey = useVideoKey();
-    const catalogEndpoints = useCatalogEndpoints();
-    const customModels = useAppStore((s) => s.customModels);
+    const videoProviders = useVideoProviders();
+    const videoOptions = useVideoModelOptions();
     const prefVideoModel = useAppStore((s) => s.modelVideo);
 
-    const [catalog, setCatalog] = useState<Catalog | null>(null);
-    const [model, setModel] = useState(prefVideoModel);
+    const [selectedModel, setSelectedModel] = useState("");
     const [prompt, setPrompt] = useState("");
     const [size, setSize] = useState<(typeof SIZES)[number]>("720p");
     const [duration, setDuration] = useState<(typeof DURATIONS)[number]>("5");
@@ -62,10 +73,10 @@ export default function VideoScreen() {
         setLog((l) => [`${new Date().toLocaleTimeString()} ${line}`, ...l].slice(0, 40));
     }, []);
 
-    const pollRef = useRef<(id: string, modelName: string, tries: number) => Promise<void>>(async () => {});
+    const pollRef = useRef<(id: string, modelName: string, baseUrl: string, key: string, tries: number) => Promise<void>>(async () => {});
 
     const poll = useCallback(
-        async (id: string, modelName: string, tries: number) => {
+        async (id: string, modelName: string, baseUrl: string, key: string, tries: number) => {
             if (stopped.current) return;
             if (tries >= MAX_POLLS) {
                 setBusy(false);
@@ -74,7 +85,7 @@ export default function VideoScreen() {
                 return;
             }
             try {
-                const task = await pollVideo({ fitBaseUrl, fitKey, id, model: modelName });
+                const task = await pollVideo({ fitBaseUrl: baseUrl, fitKey: key, id, model: modelName });
                 const status = String(task.status ?? "");
                 const progress = typeof task.progress === "number" ? `${Math.round(task.progress)}%` : "";
                 setPhase(`${status} ${progress}`.trim());
@@ -106,9 +117,9 @@ export default function VideoScreen() {
             } catch (e) {
                 append(`轮询出错：${e instanceof Error ? e.message : "未知"}`);
             }
-            timer.current = setTimeout(() => void pollRef.current(id, modelName, tries + 1), POLL_MS);
+            timer.current = setTimeout(() => void pollRef.current(id, modelName, baseUrl, key, tries + 1), POLL_MS);
         },
-        [append, fitBaseUrl, fitKey, h],
+        [append, h],
     );
 
     useEffect(() => {
@@ -117,25 +128,22 @@ export default function VideoScreen() {
 
     useEffect(() => {
         stopped.current = false;
-        fetchCatalog(catalogEndpoints)
-            .then((res) => {
-                setCatalog(res);
-                const models = pickVideoModels(res);
-                setModel((prev) => prev || prefVideoModel || models[0] || "");
-            })
-            .catch(() => undefined);
-
         AsyncStorage.getItem(PENDING_KEY)
             .then((raw) => {
                 if (!raw) return;
                 const pending = JSON.parse(raw) as Pending;
                 if (!pending?.id) return;
+                const state = useAppStore.getState();
+                const fallbackBase = ((state.fitBaseVideo ?? "").trim() || (state.fitBaseUrl ?? "").trim()).replace(/\/+$/, "");
+                const fallbackKey = (state.fitKeyVideo ?? "").trim() || (state.fitKey ?? "").trim();
+                const baseUrl = pending.baseUrl || fallbackBase;
+                const key = pending.key || fallbackKey;
                 setTaskId(pending.id);
-                setModel(pending.model);
+                setSelectedModel(pending.modelValue || pending.model);
                 setPrompt(pending.prompt);
                 setBusy(true);
                 append(`恢复了上次的任务 ${pending.id}`);
-                void pollRef.current(pending.id, pending.model, 0);
+                void pollRef.current(pending.id, pending.model, baseUrl, key, 0);
             })
             .catch(() => undefined);
 
@@ -143,12 +151,21 @@ export default function VideoScreen() {
             stopped.current = true;
             if (timer.current) clearTimeout(timer.current);
         };
-    }, [append, fitBaseUrl, fitKey, prefVideoModel]);
+    }, [append]);
+
+    const modelOption = useMemo(
+        () =>
+            resolveVideoOption(selectedModel || prefVideoModel, videoOptions, videoProviders) ??
+            initialVideoOption(videoOptions, videoProviders, prefVideoModel),
+        [prefVideoModel, selectedModel, videoOptions, videoProviders],
+    );
 
     const models = useMemo(() => {
-        const manual = customModels.split(/[,，\s]+/).map((x) => x.trim()).filter(Boolean);
-        return [...new Set([...pickVideoModels(catalog), prefVideoModel, ...manual].filter(Boolean))];
-    }, [catalog, customModels, prefVideoModel]);
+        if (modelOption && !videoOptions.some((option) => option.value === modelOption.value)) {
+            return [modelOption, ...videoOptions];
+        }
+        return videoOptions;
+    }, [modelOption, videoOptions]);
 
     const submit = useCallback(async () => {
         if (!prompt.trim()) {
@@ -156,20 +173,21 @@ export default function VideoScreen() {
             Alert.alert("提示词是空的", "写一段视频描述。");
             return;
         }
-        if (!fitKey) {
+        const option = modelOption;
+        if (!option || !option.baseUrl || !option.key) {
             h.warn();
-            Alert.alert("还没填令牌", "去设置里填 GouGouAPI 令牌。");
+            Alert.alert("视频通道还没配全", "去设置里填视频通道地址和 Key，或选中一条已有模型的通道。");
             return;
         }
         setBusy(true);
         setVideoUrl(null);
         setPhase("提交中");
-        append(`提交 ${model} · ${size} · ${duration}s · ${ratio}`);
+        append(`提交 ${option.label} · ${size} · ${duration}s · ${ratio}`);
         try {
             const res = await submitVideo({
-                fitBaseUrl,
-                fitKey,
-                model,
+                fitBaseUrl: option.baseUrl,
+                fitKey: option.key,
+                model: option.model,
                 prompt: `${prompt.trim()}${ratio !== "16:9" ? `（画面比例 ${ratio}）` : ""}${
                     videos.length || audios.length ? `（参考视频 ${videos.length} 个、参考音频 ${audios.length} 个）` : ""
                 }`,
@@ -187,12 +205,15 @@ export default function VideoScreen() {
                 PENDING_KEY,
                 JSON.stringify({
                     id,
-                    model,
+                    model: option.model,
+                    modelValue: option.value,
+                    baseUrl: option.baseUrl,
+                    key: option.key,
                     prompt: prompt.trim(),
                     createdAt: new Date().toISOString(),
                 } satisfies Pending),
             );
-            void poll(id, model, 0);
+            void poll(id, option.model, option.baseUrl, option.key, 0);
         } catch (e) {
             setBusy(false);
             setPhase("");
@@ -201,7 +222,7 @@ export default function VideoScreen() {
             h.error();
             Alert.alert("提交失败", msg);
         }
-    }, [append, audios.length, duration, fitBaseUrl, fitKey, h, image, model, poll, prompt, ratio, size, videos.length]);
+    }, [append, audios.length, duration, h, image, modelOption, poll, prompt, ratio, size, videos.length]);
 
     const cancel = useCallback(async () => {
         stopped.current = true;
@@ -258,10 +279,15 @@ export default function VideoScreen() {
     return (
         <ScrollView style={styles.root} contentContainerStyle={{ padding: gap.lg, paddingBottom: 48, gap: gap.md }}>
             <Section title="视频创作台">
-                <Field label="模型">
+                <Field label="模型（通道 · 模型）">
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: gap.sm }}>
-                        {models.map((m) => (
-                            <Chip key={m} label={m} active={model === m} onPress={() => setModel(m)} />
+                        {models.map((option) => (
+                            <Chip
+                                key={option.value}
+                                label={option.label}
+                                active={modelOption?.value === option.value}
+                                onPress={() => setSelectedModel(option.value)}
+                            />
                         ))}
                     </ScrollView>
                 </Field>

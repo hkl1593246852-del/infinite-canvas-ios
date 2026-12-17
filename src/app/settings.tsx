@@ -18,7 +18,7 @@ import {
 import { apiRequest, login } from "../lib/api";
 import { fetchCatalog } from "../lib/api-extra";
 import { normalizeServerUrl, syncServerUrl } from "../lib/server-select";
-import { DEFAULT_FIT_BASE_URL, useAppStore } from "../lib/store";
+import { DEFAULT_FIT_BASE_URL, useAppStore, type VideoChannel } from "../lib/store";
 import { APP_VERSION } from "../lib/version";
 import { radius, makeStyles, useColors, gap, font } from "../lib/theme";
 
@@ -40,6 +40,8 @@ export default function SettingsScreen() {
         setServerMode,
         setFit,
         setFitKeys,
+        videoChannels,
+        setVideoChannels,
         setSession,
         setTheme,
         setHaptics,
@@ -63,6 +65,7 @@ export default function SettingsScreen() {
     const [fitKeyImg, setFitKeyImg] = useState(useAppStore.getState().fitKeyImage);
     const [fitKeyVid, setFitKeyVid] = useState(useAppStore.getState().fitKeyVideo);
     const [fitKeyTxt, setFitKeyTxt] = useState(useAppStore.getState().fitKeyText);
+    const [videoChannelDrafts, setVideoChannelDrafts] = useState<VideoChannel[]>(videoChannels ?? []);
     const [username, setUsername] = useState("");
     const [password, setPassword] = useState("");
     const [busy, setBusy] = useState<null | "probe" | "login" | "save" | "scan">(null);
@@ -94,13 +97,14 @@ export default function SettingsScreen() {
             setFitKeyImg(useAppStore.getState().fitKeyImage);
             setFitKeyVid(useAppStore.getState().fitKeyVideo);
             setFitKeyTxt(useAppStore.getState().fitKeyText);
+            setVideoChannelDrafts(useAppStore.getState().videoChannels ?? []);
             setJimengBaseDraft(useAppStore.getState().jimengBaseUrl);
             setJimengTokenDraft(useAppStore.getState().jimengToken);
             setJimengModelDraft(useAppStore.getState().jimengModel || "jimeng-4.5");
             setJimengProxyDraft(useAppStore.getState().jimengProxy);
         }, 0);
         return () => clearTimeout(timer);
-    }, [serverUrl, fitBaseUrl, fitKey, jimengBaseUrl, jimengToken, jimengModel, jimengProxy]);
+    }, [serverUrl, fitBaseUrl, fitKey, videoChannels, jimengBaseUrl, jimengToken, jimengModel, jimengProxy]);
 
     /** 按当前输入和模式，测「实际会生效」的地址，两个都测一遍更直观 */
     const probe = useCallback(async () => {
@@ -167,6 +171,11 @@ export default function SettingsScreen() {
                 { label: "生图", base: (fitBaseImg.trim() || fitBase).replace(/\/+$/, ""), key: fitKeyImg.trim() || fitToken.trim() },
                 { label: "视频", base: (fitBaseVid.trim() || fitBase).replace(/\/+$/, ""), key: fitKeyVid.trim() || fitToken.trim() },
                 { label: "文本", base: (fitBaseTxt.trim() || fitBase).replace(/\/+$/, ""), key: fitKeyTxt.trim() || fitToken.trim() },
+                ...videoChannelDrafts.map((channel, index) => ({
+                    label: `视频通道 · ${channel.name.trim() || `通道 ${index + 1}`}`,
+                    base: channel.baseUrl.trim().replace(/\/+$/, ""),
+                    key: channel.key.trim(),
+                })),
             ].filter((r) => r.base && r.key);
             if (!rows.length) {
                 setScanResult("先填地址和至少一把 key。");
@@ -186,7 +195,7 @@ export default function SettingsScreen() {
         } finally {
             setBusy(null);
         }
-    }, [fitBase, fitBaseImg, fitBaseTxt, fitBaseVid, fitKeyImg, fitKeyTxt, fitKeyVid, fitToken]);
+    }, [fitBase, fitBaseImg, fitBaseTxt, fitBaseVid, fitKeyImg, fitKeyTxt, fitKeyVid, fitToken, videoChannelDrafts]);
     const save = useCallback(() => {
         setBusy("save");
         // 地址统一补协议，再交给 resolve 立即选出当前生效的那个
@@ -205,6 +214,16 @@ export default function SettingsScreen() {
             video: fitKeyVid,
             text: fitKeyTxt,
         });
+        setVideoChannels(
+            videoChannelDrafts
+                .map((channel, index) => ({
+                    id: channel.id || `video-channel-${Date.now().toString(36)}-${index}`,
+                    name: channel.name.trim() || `视频通道 ${index + 1}`,
+                    baseUrl: channel.baseUrl.trim().replace(/\/+$/, ""),
+                    key: channel.key.trim(),
+                }))
+                .filter((channel) => channel.baseUrl),
+        );
         setJimeng(jimengBaseDraft, jimengTokenDraft, jimengModelDraft, jimengProxyDraft);
         void syncServerUrl(true).then((picked) => {
             setBusy(null);
@@ -223,6 +242,8 @@ export default function SettingsScreen() {
         jimengModelDraft,
         jimengTokenDraft,
         jimengProxyDraft,
+        videoChannelDrafts,
+        setVideoChannels,
         serverLan,
         serverModeDraft,
         serverWan,
@@ -469,7 +490,7 @@ export default function SettingsScreen() {
                         这里分开填，模型列表会自动用三把 key 各探一次再合并；没填的落到上面的默认令牌。
                     </Text>
                     <Text style={styles.hint}>
-                        豆包免费视频走 dola-pool 桥接：视频地址填 dola-pool 地址（本机可用 http://电脑IP:8002，或画布服务器地址 + /api/dola），视频 key 填 dola-pool 的 API Key，视频模型填 doubao-seedance-2.0-fast 或 doubao-seedance-2.0-mini；豆包账号在 dola-pool 管理面板扫码登录。
+                        豆包免费视频走 dola-pool 桥接：在下方「额外视频通道」加一条，名称填 豆包，地址填 dola-pool 地址（本机可用 http://电脑IP:8002，或画布服务器地址 + /api/dola），key 填 dola-pool 的 API Key。主视频地址继续留给 GouGouAPI 等原有模型；豆包账号在 dola-pool 管理面板扫码登录。
                     </Text>
                     <Pressable
                         style={[styles.ghostBtn, { marginTop: 10, alignSelf: "flex-start" }]}
@@ -483,6 +504,87 @@ export default function SettingsScreen() {
                         )}
                     </Pressable>
                     {scanResult ? <Text style={styles.probe}>{scanResult}</Text> : null}
+                </View>
+
+                <Text style={styles.sectionTitle}>额外视频通道（可选，多平台模型混用）</Text>
+                <View style={styles.section}>
+                    <Text style={styles.hint}>
+                        每条通道会单独探测 /v1/models，模型名前面带通道名进入模型列表。短剧 Agent、画布和视频创作台选中哪条通道的模型，当次请求就走哪条通道。
+                    </Text>
+                    {videoChannelDrafts.map((channel, index) => (
+                        <View
+                            key={channel.id}
+                            style={{ marginTop: 14, paddingTop: 14, borderTopWidth: index === 0 ? 0 : 1, borderTopColor: c.border }}
+                        >
+                            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                                <Text style={{ color: c.text, fontSize: font.md, fontWeight: "600" }}>视频通道 {index + 1}</Text>
+                                <Pressable
+                                    hitSlop={8}
+                                    onPress={() => setVideoChannelDrafts((rows) => rows.filter((row) => row.id !== channel.id))}
+                                >
+                                    <Text style={[styles.ghostBtnText, { color: c.danger }]}>删除</Text>
+                                </Pressable>
+                            </View>
+                            <TextInput
+                                style={[styles.input, { marginTop: 8 }]}
+                                value={channel.name}
+                                onChangeText={(value) =>
+                                    setVideoChannelDrafts((rows) =>
+                                        rows.map((row) => (row.id === channel.id ? { ...row, name: value } : row)),
+                                    )
+                                }
+                                placeholder="通道名（例如 豆包）"
+                                placeholderTextColor={c.textFaint}
+                            />
+                            <TextInput
+                                style={[styles.input, { marginTop: 8 }]}
+                                value={channel.baseUrl}
+                                onChangeText={(value) =>
+                                    setVideoChannelDrafts((rows) =>
+                                        rows.map((row) => (row.id === channel.id ? { ...row, baseUrl: value } : row)),
+                                    )
+                                }
+                                autoCapitalize="none"
+                                autoCorrect={false}
+                                keyboardType="url"
+                                placeholder="通道地址（例如 画布服务器地址 + /api/dola）"
+                                placeholderTextColor={c.textFaint}
+                            />
+                            <TextInput
+                                style={[styles.input, { marginTop: 8 }]}
+                                value={channel.key}
+                                onChangeText={(value) =>
+                                    setVideoChannelDrafts((rows) =>
+                                        rows.map((row) => (row.id === channel.id ? { ...row, key: value } : row)),
+                                    )
+                                }
+                                autoCapitalize="none"
+                                autoCorrect={false}
+                                secureTextEntry
+                                placeholder="通道 key"
+                                placeholderTextColor={c.textFaint}
+                            />
+                        </View>
+                    ))}
+                    <Pressable
+                        style={[styles.ghostBtn, { marginTop: 14, alignSelf: "flex-start" }]}
+                        onPress={() =>
+                            setVideoChannelDrafts((rows) => [
+                                ...rows,
+                                {
+                                    id: `video-channel-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+                                    name: `视频通道 ${rows.length + 1}`,
+                                    baseUrl: "",
+                                    key: "",
+                                },
+                            ])
+                        }
+                    >
+                        <Text style={styles.ghostBtnText}>＋ 添加视频通道</Text>
+                    </Pressable>
+                    <Text style={[styles.hint, { marginTop: 10 }]}>
+                        点「保存设置」后生效。通道的模型列表来自它自己的 /v1/models；同名模型会分别列出，用通道名区分。
+                    </Text>
                 </View>
 
                 <Text style={styles.sectionTitle}>即梦通道（可选，OpenAI 兼容桥）</Text>
@@ -574,7 +676,8 @@ export default function SettingsScreen() {
                         placeholderTextColor={c.textFaint}
                     />
                     <Text style={styles.hint}>
-                        填了就用你指定的，留空则用服务器下发的默认模型。三者共用上面同一套地址和 Key。
+                        填了就用你指定的，留空则用服务器下发的默认模型。图片与文本沿用上面的分能力配置；
+                        视频模型在 Agent、画布和视频创作台的模型列表里按「通道名 · 模型」选择，选中哪条通道就发往哪条通道。
                         三栏都存本机，随时改。
                     </Text>
                 </View>

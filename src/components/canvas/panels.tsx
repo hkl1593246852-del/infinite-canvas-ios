@@ -145,6 +145,7 @@ export function PromptSheet({
     onModeChange,
     model,
     models,
+    modelLabels,
     onModelChange,
     prompt,
     onPromptChange,
@@ -161,6 +162,7 @@ export function PromptSheet({
     onModeChange: (mode: "image" | "video" | "audio" | "text" | "panorama") => void;
     model: string;
     models: string[];
+    modelLabels?: Record<string, string>;
     onModelChange: (m: string) => void;
     prompt: string;
     onPromptChange: (v: string) => void;
@@ -363,7 +365,7 @@ export function PromptSheet({
                         </Pressable>
                         <Pressable style={styles.modelChip} onPress={() => setModelOpen(true)}>
                             <Text style={styles.optText} numberOfLines={1}>
-                                {model || "选择模型"}
+                                {(model ? modelLabels?.[model] : "") || model || "选择模型"}
                             </Text>
                             <ChevronDown size={13} color={c.textDim} strokeWidth={2} />
                         </Pressable>
@@ -417,7 +419,7 @@ export function PromptSheet({
                                 }}
                             >
                                 <Text style={[styles.pickerRowText, m === model ? { color: c.accent } : null]} numberOfLines={1}>
-                                    {m}
+                                    {modelLabels?.[m] || m}
                                 </Text>
                                 {m === model ? <Text style={{ color: c.accent }}>✓</Text> : null}
                             </Pressable>

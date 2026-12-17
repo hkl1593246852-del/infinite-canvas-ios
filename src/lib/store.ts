@@ -6,6 +6,9 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import type { ThemeMode } from "./theme";
 import type { AuthUser } from "./types";
 
+/** 额外视频通道：一条地址 + 一把 key + 一个名字，视频模型按通道来源显示在模型列表里 */
+export type VideoChannel = { id: string; name: string; baseUrl: string; key: string };
+
 type AppState = {
     /** 画布服务器：当前生效的那个（由 serverUrlLan / serverUrlWan 自动选出） */
     serverUrl: string;
@@ -26,6 +29,8 @@ type AppState = {
     fitKeyImage: string;
     fitKeyVideo: string;
     fitKeyText: string;
+    /** 额外视频通道（可选，多平台视频模型混用） */
+    videoChannels: VideoChannel[];
     /** 画布账号登录态 */
     token: string | null;
     user: AuthUser | null;
@@ -50,6 +55,7 @@ type AppState = {
     setServerMode: (mode: "auto" | "lan" | "wan") => void;
     setFit: (baseUrl: string, key: string) => void;
     setFitKeys: (keys: { image?: string; video?: string; text?: string; imageBase?: string; videoBase?: string; textBase?: string }) => void;
+    setVideoChannels: (channels: VideoChannel[]) => void;
     setSession: (token: string, user: AuthUser) => void;
     setUser: (user: AuthUser | null) => void;
     setCredits: (credits: number) => void;
@@ -83,6 +89,7 @@ export const useAppStore = create<AppState>()(
             fitKeyImage: "",
             fitKeyVideo: "",
             fitKeyText: "",
+            videoChannels: [],
             token: null,
             user: null,
             theme: "dark",
@@ -115,6 +122,7 @@ export const useAppStore = create<AppState>()(
                     fitKeyVideo: keys.video ?? state.fitKeyVideo,
                     fitKeyText: keys.text ?? state.fitKeyText,
                 })),
+            setVideoChannels: (channels) => set({ videoChannels: channels }),
             setSession: (token, user) => set({ token, user }),
             setUser: (user) => set({ user }),
             setCredits: (credits) =>
@@ -151,6 +159,7 @@ export const useAppStore = create<AppState>()(
                 fitKeyImage: state.fitKeyImage,
                 fitKeyVideo: state.fitKeyVideo,
                 fitKeyText: state.fitKeyText,
+                videoChannels: state.videoChannels,
                 token: state.token,
                 user: state.user,
                 theme: state.theme,

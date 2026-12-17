@@ -97,7 +97,6 @@ import {
     pickAudioModels,
     pickImageModels,
     pickTextModels,
-    pickVideoModels,
     pollVideo,
     saveImageAsMyAsset,
     saveMyAsset,
@@ -107,7 +106,7 @@ import {
 import { cropImageRect, cropRatio, cropSquare, getImageSize, pickImageDataUrl, rotate90, splitImageGrid, upscaleToLongEdge } from "../../lib/image-ops";
 import { ASPECT_OPTIONS, imageQualityLabel, imageSizeLabel, resolveRequestSize } from "../../lib/image-settings";
 import { useHaptics } from "../../lib/haptics";
-import { useAppStore, useCatalogEndpoints, useImageBase, useImageKey, useTextBase, useTextKey, useVideoBase, useVideoKey } from "../../lib/store";
+import { useAppStore, useCatalogEndpoints, useImageBase, useImageKey, useTextBase, useTextKey } from "../../lib/store";
 import { font, gap, makeStyles, radius, useColors } from "../../lib/theme";
 import { Button, Chip } from "../../lib/ui";
 import {
@@ -131,6 +130,12 @@ import { SmartToolsSheet } from "../../components/canvas/smart-tools-sheet";
 import type { SmartImagePreset } from "../../lib/smart-tools";
 import { generateJimengImages } from "../../lib/jimeng";
 import { multipartFile } from "../../lib/multipart";
+import {
+    initialVideoOption,
+    resolveVideoOption,
+    useVideoModelOptions,
+    useVideoProviders,
+} from "../../lib/video-channels";
 import { AngleDialog, AudioTrimDialog, CropDialog, MaskEditDialog, SplitDialog, UpscaleDialog } from "../../components/canvas/image-tools-dialogs";
 import { BottomSheet, NodeTypeSheet, SheetList, type SheetItem } from "../../components/canvas/sheets";
 
@@ -778,10 +783,10 @@ function CanvasScreen() {
     const jimengToken = useAppStore((s) => s.jimengToken);
     const jimengModel = useAppStore((s) => s.jimengModel);
     const jimengProxy = useAppStore((s) => s.jimengProxy);
-    const videoBaseUrl = useVideoBase();
+    const videoProviders = useVideoProviders();
+    const videoOptions = useVideoModelOptions();
     const textBaseUrl = useTextBase();
     const fitKey = useImageKey();
-    const videoKey = useVideoKey();
     const textKey = useTextKey();
     const catalogEndpoints = useCatalogEndpoints();
     const user = useAppStore((s) => s.user);
@@ -905,9 +910,20 @@ function CanvasScreen() {
     const prefImageModel = useAppStore((st) => st.modelImage);
     const prefVideoModel = useAppStore((st) => st.modelVideo);
     const prefTextModel = useAppStore((st) => st.modelText);
+    const videoModelLabels = useMemo<Record<string, string>>(
+        () => Object.fromEntries(videoOptions.map((option) => [option.value, option.label])),
+        [videoOptions],
+    );
     const [imageModel, setImageModel] = useState(prefImageModel);
     const [genMode, setGenMode] = useState<GenKind>("image");
     const [genModel, setGenModel] = useState(prefImageModel);
+    const selectedVideoModel = useMemo(
+        () =>
+            resolveVideoOption(genModel, videoOptions, videoProviders) ??
+            initialVideoOption(videoOptions, videoProviders, prefVideoModel),
+        [genModel, prefVideoModel, videoOptions, videoProviders],
+    );
+    const activeGenModel = genMode === "video" ? selectedVideoModel?.value ?? "" : genModel;
     const [textModel, setTextModel] = useState(prefTextModel);
     const [promptText, setPromptText] = useState("");
     // 节点卡片上的就地浮层：与网页端 node prompt panel 的 popover 一致，点一下展开而不是跳页
@@ -1430,30 +1446,35 @@ function CanvasScreen() {
         const fallback = genMode === "video" ? prefVideoModel || "veo3" : genMode === "text" ? prefTextModel || "gpt-4o-mini" : genMode === "audio" ? "tts-1" : imageModel;
         const list =
             genMode === "video"
-                ? pickVideoModels(catalog)
+                ? videoOptions.map((option) => option.value)
                 : genMode === "audio"
                   ? pickAudioModels(catalog)
                   : genMode === "text"
                     ? pickTextModels(catalog)
                     : pickImageModels(catalog);
         return list.length ? list : [fallback];
-    }, [catalog, genMode, imageModel, prefTextModel, prefVideoModel]);
+    }, [catalog, genMode, imageModel, prefTextModel, prefVideoModel, videoOptions]);
 
     const switchGenMode = useCallback(
         (mode: GenKind) => {
             setGenMode(mode);
             const list =
                 mode === "video"
-                    ? pickVideoModels(catalog)
+                    ? videoOptions.map((option) => option.value)
                     : mode === "audio"
                       ? pickAudioModels(catalog)
                       : mode === "text"
                         ? pickTextModels(catalog)
                         : pickImageModels(catalog);
-            const fallback = mode === "video" ? prefVideoModel : mode === "text" ? prefTextModel : mode === "audio" ? "" : imageModel;
+            if (mode === "video") {
+                const preferred = initialVideoOption(videoOptions, videoProviders, prefVideoModel);
+                setGenModel(preferred?.value ?? "");
+                return;
+            }
+            const fallback = mode === "text" ? prefTextModel : mode === "audio" ? "" : imageModel;
             setGenModel(list[0] ?? fallback ?? imageModel);
         },
-        [catalog, imageModel, prefTextModel, prefVideoModel],
+        [catalog, imageModel, prefTextModel, prefVideoModel, videoOptions, videoProviders],
     );
 
     /* ---------- 画布背景手势：选择模式单指框选，平移模式单指平移，双指始终缩放 ---------- */
@@ -2824,7 +2845,7 @@ function CanvasScreen() {
 
     const runTask = useCallback(
         async (nodeId: string, kind: GenKind, text: string, opts: { ratio: string; duration: string; count: number; model: string; quality?: string; size?: string; format?: string }) => {
-            if (!fitKey) {
+            if (kind !== "video" && !fitKey) {
                 h.warn();
                 Alert.alert("还没填令牌", "去设置里填 GouGouAPI 令牌。");
                 return;
@@ -2880,11 +2901,15 @@ function CanvasScreen() {
                 } else if (kind === "video") {
                     // 视频有真实 progress，停掉预估 ticker 避免两边打架
                     stopTicker();
+                    const route = resolveVideoOption(opts.model, videoOptions, videoProviders);
+                    if (!route || !route.baseUrl || !route.key) {
+                        throw new Error("视频通道还没配全，先在设置里补视频通道地址与 Key。");
+                    }
                     const seconds = opts.duration.replace(/[^\d]/g, "") || "5";
                     const submitted = await submitVideo({
-                        fitBaseUrl: videoBaseUrl,
-                        fitKey: videoKey,
-                        model: opts.model,
+                        fitBaseUrl: route.baseUrl,
+                        fitKey: route.key,
+                        model: route.model,
                         prompt: text,
                         duration: seconds,
                         size: opts.ratio === "自动" ? undefined : opts.ratio,
@@ -2892,13 +2917,13 @@ function CanvasScreen() {
                     const taskId = String(submitted.id ?? "");
                     if (!taskId) throw new Error("接口没返回任务编号");
                     patchNodeMeta(nodeId, { videoTaskId: taskId, seconds });
-                    for (let i = 0; i < 150; i += 1) {
+                    for (let i = 0; i < 240; i += 1) {
                         await new Promise((r) => setTimeout(r, 4000));
                         if (cancelledTasks.current.has(nodeId)) {
                             patchNodeMeta(nodeId, { status: "stopped" });
                             return;
                         }
-                        const task = await pollVideo({ fitBaseUrl: videoBaseUrl, fitKey: videoKey, id: taskId, model: opts.model });
+                        const task = await pollVideo({ fitBaseUrl: route.baseUrl, fitKey: route.key, id: taskId, model: route.model });
                         const status = String(task.status ?? "");
                         if (typeof task.progress === "number") patchNodeMeta(nodeId, { progress: task.progress });
                         if (status === "completed" || status === "succeeded" || status === "success") {
@@ -2910,7 +2935,7 @@ function CanvasScreen() {
                         if (status === "failed" || status === "error" || status === "cancelled") {
                             throw new Error(String(task.error ?? task.message ?? "生成失败"));
                         }
-                        if (i === 149) throw new Error("轮询超时");
+                        if (i === 239) throw new Error("轮询超时");
                     }
                 } else {
                     const geo = genSize(kind, opts.ratio);
@@ -2974,7 +2999,7 @@ function CanvasScreen() {
                 setNodesRunning([nodeId], false);
             }
         },
-        [fitBaseUrl, fitKey, h, incomingRefs, nodeRefsFor, patchNodeMeta, resizeNodeToAspect, setNodesRunning],
+        [fitBaseUrl, fitKey, h, incomingRefs, nodeRefsFor, patchNodeMeta, resizeNodeToAspect, setNodesRunning, videoOptions, videoProviders],
     );
 
     const generate = useCallback(
@@ -2995,7 +3020,12 @@ function CanvasScreen() {
                         ? CanvasNodeType.Text
                         : CanvasNodeType.Image;
             const geo = genSize(kind, opts.ratio);
-            const model = genModel || imageModel;
+            const model = genMode === "video" ? activeGenModel : genModel || imageModel;
+            if (!model) {
+                h.warn();
+                Alert.alert("缺少视频模型", "先在模型列表里选一个视频模型。");
+                return;
+            }
             const nodeId = uid(type);
             patch((p) => {
                 const spot = nextSpot(p.nodes);
@@ -3018,7 +3048,7 @@ function CanvasScreen() {
             setPromptOpen(false);
             await runTask(nodeId, kind, text, { ...opts, model });
         },
-        [genMode, genModel, h, imageModel, patch, promptText, runTask],
+        [activeGenModel, genMode, genModel, h, imageModel, patch, promptText, runTask],
     );
 
     /** 在选中节点内生成（覆盖该节点），用于底部输入框 */
@@ -3033,7 +3063,10 @@ function CanvasScreen() {
                 return;
             }
             const kind = KIND_OF_NODE[node.type] ?? "image";
-            const model = (node.metadata?.model as string) || genModel || imageModel;
+            const videoFallback =
+                kind === "video" ? initialVideoOption(videoOptions, videoProviders, prefVideoModel)?.value : undefined;
+            const model =
+                (node.metadata?.model as string) || (kind === "video" ? videoFallback || "" : genModel || imageModel);
             // 用卡片浮层里选的图像设置（官方 node prompt panel 的同一套字段）
             await runTask(nodeId, kind, text, {
                 ratio: "自动",
@@ -3045,7 +3078,21 @@ function CanvasScreen() {
                 format: boardFormat,
             });
         },
-        [boardCount, boardFormat, boardQuality, boardSize, genModel, h, imageModel, project?.nodes, promptText, runTask],
+        [
+            boardCount,
+            boardFormat,
+            boardQuality,
+            boardSize,
+            genModel,
+            h,
+            imageModel,
+            prefVideoModel,
+            project?.nodes,
+            promptText,
+            runTask,
+            videoOptions,
+            videoProviders,
+        ],
     );
     /** 节点卡片右下那颗按钮：生成中=停止，空闲=提交 */
     /** 节点卡片右下那颗按钮：生成中=停止，空闲=提交（柯里化成 () => void，避免渲染期读 ref） */
@@ -5259,14 +5306,14 @@ function CanvasScreen() {
                                               style={styles.boardRow}
                                               onPress={() => {
                                                   setGenModel(m);
-                                                  setImageModel(m);
+                                                  if (genMode !== "video") setImageModel(m);
                                                   setBoardPop(null);
                                               }}
                                           >
-                                              <Text style={[styles.boardRowText, m === imageModel ? { color: c.accent } : null]} numberOfLines={1}>
-                                                  {m}
+                                              <Text style={[styles.boardRowText, m === activeGenModel ? { color: c.accent } : null]} numberOfLines={1}>
+                                                  {videoModelLabels[m] || m}
                                               </Text>
-                                              {m === imageModel ? <Text style={{ color: c.accent }}>✓</Text> : null}
+                                              {m === activeGenModel ? <Text style={{ color: c.accent }}>✓</Text> : null}
                                           </Pressable>
                                       ))}
                                   </View>
@@ -6135,8 +6182,9 @@ function CanvasScreen() {
                 references={references}
                 mode={genMode}
                 onModeChange={switchGenMode}
-                model={genModel}
+                model={activeGenModel}
                 models={genModels}
+                modelLabels={videoModelLabels}
                 onModelChange={setGenModel}
                 prompt={promptText}
                 onPromptChange={setPromptText}
