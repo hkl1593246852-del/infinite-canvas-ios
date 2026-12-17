@@ -377,6 +377,8 @@ const fitNodesViewport = (nodes: CanvasNodeData[], stageWidth: number, stageHeig
 /** 生成任务类型，与官方 handleGenerateNode 的 mode 对应 */
 type GenKind = "image" | "video" | "audio" | "text" | "panorama";
 
+type NodeModelInfo = { kind: GenKind; model: string; label: string };
+
 /** 官方 nodeSizeFromRatio / image.ts 的尺寸约定：全景固定 2:1 */
 function genSize(kind: GenKind, ratio: string) {
     if (kind === "panorama") return { size: "1536x768", width: 220, height: 110 };
@@ -1437,10 +1439,15 @@ function CanvasScreen() {
         return { left, right };
     }, [linkAnchor, nodes]);
     const credits = user?.credits ?? 0;
-    const models = useMemo(() => {
+    const nodeImageModels = useMemo(() => {
         const list = pickImageModels(catalog);
-        return list.length ? list : [imageModel];
-    }, [catalog, imageModel]);
+        return Array.from(new Set([prefImageModel, imageModel, ...list].filter(Boolean)));
+    }, [catalog, imageModel, prefImageModel]);
+    const nodeTextModels = useMemo(() => {
+        const list = pickTextModels(catalog);
+        return Array.from(new Set([prefTextModel, textModel, ...list].filter(Boolean)));
+    }, [catalog, prefTextModel, textModel]);
+    const nodeAudioModels = useMemo(() => Array.from(new Set(pickAudioModels(catalog).filter(Boolean))), [catalog]);
     /** PromptSheet 的模型清单随生成模式切换，与官方 buildGenerationConfig 按 mode 取模型一致 */
     const genModels = useMemo(() => {
         const fallback = genMode === "video" ? prefVideoModel || "veo3" : genMode === "text" ? prefTextModel || "gpt-4o-mini" : genMode === "audio" ? "tts-1" : imageModel;
@@ -1475,6 +1482,42 @@ function CanvasScreen() {
             setGenModel(list[0] ?? fallback ?? imageModel);
         },
         [catalog, imageModel, prefTextModel, prefVideoModel, videoOptions, videoProviders],
+    );
+
+    /** 节点输入框的模型：按节点类型走各自通道，和网页端 CanvasNodePromptPanel 的 mode 一致 */
+    const nodeModelFor = useCallback(
+        (node: CanvasNodeData): NodeModelInfo => {
+            const kind = KIND_OF_NODE[node.type] ?? "image";
+            const raw = typeof node.metadata?.model === "string" ? node.metadata.model : "";
+            const metaModel = raw === "drama" ? "" : raw;
+            if (kind === "video") {
+                const matched = videoOptions.find((option) => option.value === metaModel || option.model === metaModel);
+                const option = matched ?? initialVideoOption(videoOptions, videoProviders, prefVideoModel);
+                return { kind, model: option?.value ?? "", label: option?.label ?? "" };
+            }
+            if (kind === "text") {
+                const model = metaModel || prefTextModel || textModel || nodeTextModels[0] || "gpt-4o-mini";
+                return { kind, model, label: model };
+            }
+            if (kind === "audio") {
+                const model = metaModel || nodeAudioModels[0] || "tts-1";
+                return { kind, model, label: model };
+            }
+            const model = metaModel || prefImageModel || imageModel || nodeImageModels[0] || "";
+            return { kind, model, label: model };
+        },
+        [
+            imageModel,
+            nodeAudioModels,
+            nodeImageModels,
+            nodeTextModels,
+            prefImageModel,
+            prefTextModel,
+            prefVideoModel,
+            textModel,
+            videoOptions,
+            videoProviders,
+        ],
     );
 
     /* ---------- 画布背景手势：选择模式单指框选，平移模式单指平移，双指始终缩放 ---------- */
@@ -2845,9 +2888,15 @@ function CanvasScreen() {
 
     const runTask = useCallback(
         async (nodeId: string, kind: GenKind, text: string, opts: { ratio: string; duration: string; count: number; model: string; quality?: string; size?: string; format?: string }) => {
-            if (kind !== "video" && !fitKey) {
+            if (kind === "text" || kind === "audio") {
+                if (!textBaseUrl || !textKey) {
+                    h.warn();
+                    Alert.alert("还没填文本接口", "去设置里填文本 API 与 Key。");
+                    return;
+                }
+            } else if (kind !== "video" && !fitKey) {
                 h.warn();
-                Alert.alert("还没填令牌", "去设置里填 GouGouAPI 令牌。");
+                Alert.alert("还没填令牌", "去设置里填图片 API 与 Key。");
                 return;
             }
             if (runningNodeIdsRef.current.has(nodeId)) {
@@ -2857,7 +2906,19 @@ function CanvasScreen() {
             cancelledTasks.current.delete(nodeId);
             setNodesRunning([nodeId], true);
             const startedAt = Date.now();
+            const settingMeta: Partial<CanvasNodeMetadata> = {};
+            if (kind === "image" || kind === "panorama") {
+                if (typeof opts.quality === "string") settingMeta.quality = opts.quality;
+                if (typeof opts.size === "string") settingMeta.size = opts.size;
+                if (typeof opts.count === "number") settingMeta.count = opts.count;
+                if (typeof opts.format === "string") settingMeta.format = opts.format;
+            } else if (kind === "video") {
+                if (typeof opts.quality === "string") settingMeta.vquality = opts.quality;
+                if (typeof opts.size === "string") settingMeta.size = opts.size;
+                if (typeof opts.duration === "string") settingMeta.seconds = opts.duration;
+            }
             patchNodeMeta(nodeId, {
+                ...settingMeta,
                 status: "loading",
                 prompt: text,
                 model: opts.model,
@@ -2883,8 +2944,8 @@ function CanvasScreen() {
             try {
                 if (kind === "text") {
                     const content = await chatCompletion({
-                        fitBaseUrl,
-                        fitKey,
+                        fitBaseUrl: textBaseUrl,
+                        fitKey: textKey,
                         model: opts.model,
                         messages: [{ role: "user", content: text }],
                     });
@@ -2906,13 +2967,17 @@ function CanvasScreen() {
                         throw new Error("视频通道还没配全，先在设置里补视频通道地址与 Key。");
                     }
                     const seconds = opts.duration.replace(/[^\d]/g, "") || "5";
+                    const videoSize = opts.size && opts.size !== "auto" ? opts.size : opts.ratio === "自动" ? undefined : opts.ratio;
+                    const resolution = opts.quality && opts.quality !== "auto" ? opts.quality : undefined;
                     const submitted = await submitVideo({
                         fitBaseUrl: route.baseUrl,
                         fitKey: route.key,
                         model: route.model,
                         prompt: text,
                         duration: seconds,
-                        size: opts.ratio === "自动" ? undefined : opts.ratio,
+                        size: videoSize,
+                        ratio: opts.ratio === "自动" ? undefined : opts.ratio,
+                        resolution,
                     });
                     const taskId = String(submitted.id ?? "");
                     if (!taskId) throw new Error("接口没返回任务编号");
@@ -2999,7 +3064,7 @@ function CanvasScreen() {
                 setNodesRunning([nodeId], false);
             }
         },
-        [fitBaseUrl, fitKey, h, incomingRefs, nodeRefsFor, patchNodeMeta, resizeNodeToAspect, setNodesRunning, videoOptions, videoProviders],
+        [fitBaseUrl, fitKey, h, incomingRefs, nodeRefsFor, patchNodeMeta, resizeNodeToAspect, setNodesRunning, textBaseUrl, textKey, videoOptions, videoProviders],
     );
 
     const generate = useCallback(
@@ -3023,7 +3088,7 @@ function CanvasScreen() {
             const model = genMode === "video" ? activeGenModel : genModel || imageModel;
             if (!model) {
                 h.warn();
-                Alert.alert("缺少视频模型", "先在模型列表里选一个视频模型。");
+                Alert.alert("缺少模型", "先在模型列表里选一个模型。");
                 return;
             }
             const nodeId = uid(type);
@@ -3046,7 +3111,11 @@ function CanvasScreen() {
                 };
             });
             setPromptOpen(false);
-            await runTask(nodeId, kind, text, { ...opts, model });
+            await runTask(nodeId, kind, text, {
+                ...opts,
+                model,
+                ...(kind === "video" ? { count: 1, quality: "720p", size: undefined, format: undefined } : null),
+            });
         },
         [activeGenModel, genMode, genModel, h, imageModel, patch, promptText, runTask],
     );
@@ -3062,20 +3131,32 @@ function CanvasScreen() {
                 Alert.alert("提示词是空的", node.type === CanvasNodeType.Text ? "先写点内容。" : "写一段画面或镜头描述。");
                 return;
             }
-            const kind = KIND_OF_NODE[node.type] ?? "image";
-            const videoFallback =
-                kind === "video" ? initialVideoOption(videoOptions, videoProviders, prefVideoModel)?.value : undefined;
-            const model =
-                (node.metadata?.model as string) || (kind === "video" ? videoFallback || "" : genModel || imageModel);
-            // 用卡片浮层里选的图像设置（官方 node prompt panel 的同一套字段）
+            const nodeModel = nodeModelFor(node);
+            const kind = nodeModel.kind;
+            const model = nodeModel.model;
+            if (!model) {
+                h.warn();
+                Alert.alert("缺少模型", "先在模型列表里选一个模型。");
+                return;
+            }
+            const meta = node.metadata ?? {};
+            const isVideo = kind === "video";
+            const isImage = kind === "image" || kind === "panorama";
+            // 和网页端一样，节点输入框里改过的模型与生成参数都以节点 metadata 为准。
             await runTask(nodeId, kind, text, {
                 ratio: "自动",
-                duration: "5s",
-                count: boardCount,
+                duration: isVideo && typeof meta.seconds === "string" ? meta.seconds : "5s",
+                count: isImage ? Math.max(1, Number(meta.count ?? boardCount) || 1) : 1,
                 model,
-                quality: boardQuality,
-                size: boardSize,
-                format: boardFormat,
+                quality: isVideo
+                    ? typeof meta.vquality === "string"
+                        ? meta.vquality
+                        : "720p"
+                    : typeof meta.quality === "string"
+                      ? meta.quality
+                      : boardQuality,
+                size: typeof meta.size === "string" ? meta.size : isImage ? boardSize : undefined,
+                format: isImage && typeof meta.format === "string" ? meta.format : isImage ? boardFormat : undefined,
             });
         },
         [
@@ -3083,15 +3164,11 @@ function CanvasScreen() {
             boardFormat,
             boardQuality,
             boardSize,
-            genModel,
             h,
-            imageModel,
-            prefVideoModel,
+            nodeModelFor,
             project?.nodes,
             promptText,
             runTask,
-            videoOptions,
-            videoProviders,
         ],
     );
     /** 节点卡片右下那颗按钮：生成中=停止，空闲=提交 */
@@ -4112,20 +4189,29 @@ function CanvasScreen() {
                     return;
                 }
             }
-            const requestedModel = String(meta.model || genModel || imageModel);
-            const fallbackModel =
-                /^jimeng/i.test(requestedModel) && fitKey ? String(genModel || imageModel || requestedModel) : requestedModel;
+            const nodeModel = nodeModelFor(node);
+            let model = nodeModel.model;
+            if (kind === "image" && /^jimeng/i.test(model) && fitKey) {
+                model = imageModel || prefImageModel || model;
+            }
+            const isVideo = kind === "video";
             void runTask(node.id, kind, text, {
                 ratio: "自动",
                 duration: typeof meta.seconds === "string" ? meta.seconds : "5s",
                 count: Math.max(1, Number(meta.count ?? 1) || 1),
-                model: fallbackModel,
-                quality: typeof meta.quality === "string" ? meta.quality : undefined,
+                model,
+                quality: isVideo
+                    ? typeof meta.vquality === "string"
+                        ? meta.vquality
+                        : "720p"
+                    : typeof meta.quality === "string"
+                      ? meta.quality
+                      : undefined,
                 size: typeof meta.size === "string" ? meta.size : undefined,
                 format: typeof meta.format === "string" ? meta.format : undefined,
             });
         },
-        [connections, fitKey, generateImageFromSource, genModel, imageModel, nodes, runTask, serverUrl],
+        [connections, fitKey, generateImageFromSource, imageModel, nodeModelFor, nodes, prefImageModel, runTask, serverUrl],
     );
     const applyAgentTool = useCallback(
         async (tool: AgentTool) => {
@@ -4176,7 +4262,7 @@ function CanvasScreen() {
                                           prompt: tool.prompt ?? n.metadata?.prompt,
                                           references: [storedUri],
                                           storageKey: storageKey ?? n.metadata?.storageKey,
-                                          model: "drama",
+                                          source: "drama",
                                           assetKey: tool.assetKey,
                                       },
                                   }
@@ -4202,7 +4288,7 @@ function CanvasScreen() {
                                 prompt: tool.prompt,
                                 references: [storedUri],
                                 storageKey,
-                                model: "drama",
+                                source: "drama",
                                 assetKey: tool.assetKey,
                             },
                         },
@@ -4275,9 +4361,9 @@ function CanvasScreen() {
             Alert.alert("先写点内容", "写一句大概想法再点优化。");
             return;
         }
-        if (!fitKey) {
+        if (!textBaseUrl || !textKey) {
             h.warn();
-            Alert.alert("还没填令牌", "设置里填上 GouGouAPI 令牌。");
+            Alert.alert("还没填文本接口", "设置里填上文本 API 与 Key。");
             return;
         }
         setPolishing(true);
@@ -4298,7 +4384,7 @@ function CanvasScreen() {
         } finally {
             setPolishing(false);
         }
-    }, [fitBaseUrl, fitKey, h, promptText]);
+    }, [h, prefTextModel, promptText, textBaseUrl, textKey, textModel]);
 
     const references = useMemo(
         () =>
@@ -5243,8 +5329,31 @@ function CanvasScreen() {
                       const isVideo = n.type === CanvasNodeType.Video;
                       const isAudio = n.type === CanvasNodeType.Audio;
                       const isPanorama = n.type === CanvasNodeType.Panorama;
-                      const isImage = n.type === CanvasNodeType.Image;
                       const hasContent = Boolean((n.metadata as { content?: string } | undefined)?.content);
+                      const nodeModelInfo = nodeModelFor(n);
+                      const nodeKind = nodeModelInfo.kind;
+                      const nodeModelValue = nodeModelInfo.model;
+                      const nodeModelLabel = nodeModelInfo.label;
+                      const nodeModelChoices = (() => {
+                          const list =
+                              nodeKind === "video"
+                                  ? videoOptions.map((option) => ({ value: option.value, label: option.label }))
+                                  : (nodeKind === "text" ? nodeTextModels : nodeKind === "audio" ? nodeAudioModels : nodeImageModels).map(
+                                        (model) => ({ value: model, label: model }),
+                                    );
+                          if (nodeModelValue && !list.some((item) => item.value === nodeModelValue)) {
+                              list.unshift({ value: nodeModelValue, label: nodeModelLabel || nodeModelValue });
+                          }
+                          return list;
+                      })();
+                      const nodeImageQuality = typeof n.metadata?.quality === "string" ? n.metadata.quality : boardQuality;
+                      const nodeImageSize = typeof n.metadata?.size === "string" ? n.metadata.size : boardSize;
+                      const nodeImageCount =
+                          typeof n.metadata?.count === "number" && n.metadata.count > 0 ? n.metadata.count : boardCount;
+                      const nodeImageFormat = typeof n.metadata?.format === "string" ? n.metadata.format : boardFormat;
+                      const nodeImageSnap16 = typeof n.metadata?.snap16 === "boolean" ? n.metadata.snap16 : boardSnap16;
+                      const nodeVideoQuality = typeof n.metadata?.vquality === "string" ? n.metadata.vquality : "720p";
+                      const nodeVideoSize = typeof n.metadata?.size === "string" ? n.metadata.size : "1280x720";
                       const refs = ((n.metadata as { references?: string[] } | undefined)?.references ?? []).filter(
                           (uri) => typeof uri === "string" && uri.length > 0,
                       );
@@ -5256,8 +5365,11 @@ function CanvasScreen() {
                           const q = mentionQuery.trim().toLowerCase();
                           return !q || item.label.toLowerCase().includes(q);
                       });
+                      const hasTextContent = Boolean((n.metadata as { content?: string } | undefined)?.content?.trim());
                       const promptPlaceholder = isText
-                          ? "输入文本内容"
+                          ? hasTextContent
+                              ? "请输入你想要将本段文本修改成什么"
+                              : "请输入你想要生成的文本内容"
                           : isVideo
                             ? "描述要生成的视频内容"
                             : isAudio
@@ -5300,20 +5412,22 @@ function CanvasScreen() {
                                               <X size={15} color={c.textDim} strokeWidth={2} />
                                           </Pressable>
                                       </View>
-                                      {genModels.map((m) => (
+                                      {nodeModelChoices.map((choice) => (
                                           <Pressable
-                                              key={m}
+                                              key={choice.value}
                                               style={styles.boardRow}
                                               onPress={() => {
-                                                  setGenModel(m);
-                                                  if (genMode !== "video") setImageModel(m);
+                                                  patchNodeMeta(n.id, { model: choice.value });
                                                   setBoardPop(null);
                                               }}
                                           >
-                                              <Text style={[styles.boardRowText, m === activeGenModel ? { color: c.accent } : null]} numberOfLines={1}>
-                                                  {videoModelLabels[m] || m}
+                                              <Text
+                                                  style={[styles.boardRowText, choice.value === nodeModelValue ? { color: c.accent } : null]}
+                                                  numberOfLines={1}
+                                              >
+                                                  {choice.label}
                                               </Text>
-                                              {m === activeGenModel ? <Text style={{ color: c.accent }}>✓</Text> : null}
+                                              {choice.value === nodeModelValue ? <Text style={{ color: c.accent }}>✓</Text> : null}
                                           </Pressable>
                                       ))}
                                   </View>
@@ -5325,35 +5439,35 @@ function CanvasScreen() {
                                               <X size={15} color={c.textDim} strokeWidth={2} />
                                           </Pressable>
                                       </View>
-                                      {isVideo ? (
+                                      {nodeKind === "video" ? (
                                           <VideoSettingsContent
-                                              quality={String((n.metadata as { vquality?: string } | undefined)?.vquality ?? "720p")}
-                                              size={String((n.metadata as { size?: string } | undefined)?.size ?? "1280x720")}
+                                              quality={nodeVideoQuality}
+                                              size={nodeVideoSize}
                                               onQuality={(v) => patchNodeMeta(n.id, { vquality: v })}
                                               onSize={(v) => {
                                                   patchNodeMeta(n.id, { size: v });
                                                   resizeNodeToAspect(n.id, aspectFromSetting(v));
                                               }}
                                           />
-                                      ) : (
+                                      ) : nodeKind === "image" || nodeKind === "panorama" ? (
                                           <ImageSettingsContent
-                                              quality={boardQuality}
-                                              size={boardSize}
-                                              count={boardCount}
-                                              format={boardFormat}
-                                              snap16={boardSnap16}
+                                              quality={nodeImageQuality}
+                                              size={nodeImageSize}
+                                              count={nodeImageCount}
+                                              format={nodeImageFormat}
+                                              snap16={nodeImageSnap16}
                                               showSize={!isPanorama}
                                               showCount={!isVideo && !isAudio}
-                                              onQuality={setBoardQuality}
+                                              onQuality={(v) => patchNodeMeta(n.id, { quality: v })}
                                               onSize={(v) => {
-                                                  setBoardSize(v);
+                                                  patchNodeMeta(n.id, { size: v });
                                                   resizeNodeToAspect(n.id, aspectFromSetting(v));
                                               }}
-                                              onCount={setBoardCount}
-                                              onFormat={setBoardFormat}
-                                              onSnap16={setBoardSnap16}
+                                              onCount={(v) => patchNodeMeta(n.id, { count: v })}
+                                              onFormat={(v) => patchNodeMeta(n.id, { format: v })}
+                                              onSnap16={(v) => patchNodeMeta(n.id, { snap16: v })}
                                           />
-                                      )}
+                                      ) : null}
                                   </View>
                               ) : boardPop === "camera" ? (
                                   <View style={{ gap: gap.sm }}>
@@ -5559,23 +5673,21 @@ function CanvasScreen() {
                                       >
                                           <BookOpen size={15} color={c.textDim} strokeWidth={1.9} />
                                       </Pressable>
-                                      {isText ? null : (
-                                          <Pressable
-                                              style={styles.promptChip}
-                                              onPress={() => {
-                                                  setMentionOpen(false);
-                                                  setMentionQuery("");
-                                                  Keyboard.dismiss();
-                                                  setBoardPop((v) => (v === "model" ? null : "model"));
-                                              }}
-                                          >
-                                              <Text style={styles.promptChipText} numberOfLines={1}>
-                                                  {imageModel}
-                                              </Text>
-                                              <ChevronDown size={12} color={c.textDim} strokeWidth={2} />
-                                          </Pressable>
-                                      )}
-                                      {isText ? null : (
+                                      <Pressable
+                                          style={styles.promptChip}
+                                          onPress={() => {
+                                              setMentionOpen(false);
+                                              setMentionQuery("");
+                                              Keyboard.dismiss();
+                                              setBoardPop((v) => (v === "model" ? null : "model"));
+                                          }}
+                                      >
+                                          <Text style={styles.promptChipText} numberOfLines={1}>
+                                              {nodeModelLabel || "选择模型"}
+                                          </Text>
+                                          <ChevronDown size={12} color={c.textDim} strokeWidth={2} />
+                                      </Pressable>
+                                      {nodeKind === "image" || nodeKind === "panorama" || nodeKind === "video" ? (
                                           <Pressable
                                               style={styles.promptChip}
                                               onPress={() => {
@@ -5586,13 +5698,16 @@ function CanvasScreen() {
                                               }}
                                           >
                                               <Text style={styles.promptChipText} numberOfLines={1}>
-                                                  画质 {imageQualityLabel(boardQuality)} · 尺寸 {imageSizeLabel(boardSize)}
-                                                  {boardCount > 1 ? ` · ${boardCount} 张` : ""}
+                                                  {nodeKind === "video"
+                                                      ? `视频 ${nodeVideoQuality} · ${nodeVideoSize}`
+                                                      : `画质 ${imageQualityLabel(nodeImageQuality)} · 尺寸 ${imageSizeLabel(nodeImageSize)}${
+                                                            nodeImageCount > 1 ? ` · ${nodeImageCount} 张` : ""
+                                                        }`}
                                               </Text>
                                               <ChevronDown size={12} color={c.textDim} strokeWidth={2} />
                                           </Pressable>
-                                      )}
-                                      {isText ? null : (
+                                      ) : null}
+                                      {nodeKind === "image" || nodeKind === "video" ? (
                                           <Pressable
                                               style={styles.promptChip}
                                               onPress={() => {
@@ -5605,7 +5720,7 @@ function CanvasScreen() {
                                               <Aperture size={13} color={c.textDim} strokeWidth={2} />
                                               <Text style={styles.promptChipText}>摄像机</Text>
                                           </Pressable>
-                                      )}
+                                      ) : null}
                                       <Pressable
                                           style={styles.promptIconBtn}
                                           onPress={() => {

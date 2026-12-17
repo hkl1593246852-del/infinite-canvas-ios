@@ -308,6 +308,13 @@ export type VideoTaskResult = {
     [key: string]: unknown;
 };
 
+function videoApiError(text: string, status: number) {
+    if (/no account in pool/i.test(text)) {
+        return "豆包视频号池为空：在 dola-pool 面板添加豆包账号并扫码登录。";
+    }
+    return text.slice(0, 240) || `HTTP ${status}`;
+}
+
 export async function submitVideo(params: {
     fitBaseUrl: string;
     fitKey: string;
@@ -337,7 +344,7 @@ export async function submitVideo(params: {
         body: JSON.stringify(body),
     });
     const text = await res.text();
-    if (!res.ok) throw new ApiError(text.slice(0, 240) || `HTTP ${res.status}`, res.status);
+    if (!res.ok) throw new ApiError(videoApiError(text, res.status), res.status);
     return JSON.parse(text) as VideoTaskResult;
 }
 
@@ -350,7 +357,7 @@ export async function pollVideo(params: {
     const url = `${norm(params.fitBaseUrl)}/v1/videos/${encodeURIComponent(params.id)}${params.model ? `?model=${encodeURIComponent(params.model)}` : ""}`;
     const res = await fetch(url, { headers: { Authorization: `Bearer ${params.fitKey}` } });
     const text = await res.text();
-    if (!res.ok) throw new ApiError(text.slice(0, 240) || `HTTP ${res.status}`, res.status);
+    if (!res.ok) throw new ApiError(videoApiError(text, res.status), res.status);
     return JSON.parse(text) as VideoTaskResult;
 }
 
