@@ -67,7 +67,7 @@ function readableError(error: unknown): string {
     return raw.slice(0, 400);
 }
 
-export type AgentTool = { tool: string; title?: string; content?: string; prompt?: string; uri?: string };
+export type AgentTool = { tool: string; title?: string; content?: string; prompt?: string; uri?: string; assetKey?: string };
 
 function extractTools(text: string): AgentTool[] {
     const out: AgentTool[] = [];
@@ -1016,7 +1016,8 @@ export function CanvasAgentPanel({
                     <DramaWorkspace
                         sink={{
                             addText: (title, content) => onApply({ tool: "insert_text", title, content }),
-                            addImage: (title, uri, prompt) => onApply({ tool: "attach_image", title, uri, prompt }),
+                            addImage: (title, uri, prompt, assetKey) =>
+                                onApply({ tool: "attach_image", title, uri, prompt, assetKey }),
                             addVideo: (title, uri, prompt) => onApply({ tool: "attach_video", title, uri, prompt }),
                         }}
                     />

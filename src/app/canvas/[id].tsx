@@ -4105,12 +4105,39 @@ function CanvasScreen() {
             if (tool.tool === "attach_image" && tool.uri) {
                 let storedUri = tool.uri;
                 let storageKey: string | undefined;
-                if (token && tool.uri.startsWith("data:")) {
+                if (token && /^(data:|file:)/i.test(tool.uri)) {
                     const key = await uploadFileToServer(serverUrl, token, tool.uri, `drama-${Date.now()}`);
                     if (key) {
                         storageKey = key;
                         storedUri = storageUrl(serverUrl, key) || tool.uri;
                     }
+                }
+                const existing = tool.assetKey
+                    ? (project?.nodes ?? []).find((n) => n.metadata?.assetKey === tool.assetKey)
+                    : undefined;
+                if (existing) {
+                    patch((prev) => ({
+                        ...prev,
+                        nodes: prev.nodes.map((n) =>
+                            n.id === existing.id
+                                ? {
+                                      ...n,
+                                      title: (tool.title ?? n.title).slice(0, 24),
+                                      metadata: {
+                                          ...n.metadata,
+                                          status: "success",
+                                          prompt: tool.prompt ?? n.metadata?.prompt,
+                                          references: [storedUri],
+                                          storageKey: storageKey ?? n.metadata?.storageKey,
+                                          model: "drama",
+                                          assetKey: tool.assetKey,
+                                      },
+                                  }
+                                : n,
+                        ),
+                    }));
+                    centerOn(existing.position);
+                    return;
                 }
                 patch((prev) => ({
                     ...prev,
@@ -4129,6 +4156,7 @@ function CanvasScreen() {
                                 references: [storedUri],
                                 storageKey,
                                 model: "drama",
+                                assetKey: tool.assetKey,
                             },
                         },
                     ],

@@ -30,7 +30,7 @@ export type DramaStoryboard = {
 
 export type DramaNodeSink = {
     addText?: (title: string, content: string) => Promise<void>;
-    addImage?: (title: string, uri: string, prompt: string) => Promise<void>;
+    addImage?: (title: string, uri: string, prompt: string, assetKey?: string) => Promise<void>;
     addVideo?: (title: string, uri: string, prompt: string) => Promise<void>;
 };
 
@@ -75,9 +75,10 @@ export function normalizeDramaAssets(raw: unknown): DramaAssets {
     };
 }
 
-export function normalizeStoryboard(raw: unknown): DramaStoryboard {
+export function normalizeStoryboard(raw: unknown, clipSeconds?: number): DramaStoryboard {
     const data = (raw ?? {}) as Record<string, unknown>;
     const shots = Array.isArray(data.shots) ? data.shots.slice(0, 10) : [];
+    const fixed = clipSeconds === 5 || clipSeconds === 10 || clipSeconds === 15 ? clipSeconds : undefined;
     const normalized: DramaShot[] = shots
         .map((rawShot, i) => {
             const shot = (rawShot ?? {}) as Record<string, unknown>;
@@ -88,7 +89,7 @@ export function normalizeStoryboard(raw: unknown): DramaStoryboard {
             return {
                 index: i + 1,
                 title: cleanText(shot.title, 80) || `镜头 ${i + 1}`,
-                durationSeconds: duration === 10 || duration === 15 ? duration : 5,
+                durationSeconds: fixed ?? (duration === 10 || duration === 15 ? duration : 5),
                 summary: cleanText(shot.summary, 400),
                 videoPrompt: cleanText(shot.videoPrompt, 1200),
                 references: refs,
@@ -96,7 +97,7 @@ export function normalizeStoryboard(raw: unknown): DramaStoryboard {
         })
         .filter((shot) => Boolean(shot.videoPrompt || shot.summary));
     return {
-        title: cleanText(data.title, 80) || "第 1 集故事板",
+        title: cleanText(data.title, 80) || "故事板",
         shots: normalized,
     };
 }
@@ -135,6 +136,8 @@ export function buildStoryboardMessages(
     style: DramaStyle,
     transcript: string,
     assets: DramaAssets | null,
+    episodeIndex = 1,
+    clipSeconds = 5,
 ): ChatMessage[] {
     const assetSummary = assets
         ? `已拆解资产：
@@ -145,22 +148,23 @@ export function buildStoryboardMessages(
     return [
         {
             role: "system",
-            content: `你是短剧分镜设计器。把对话记录里的第 1 集正文拆成分镜，并为每个镜头写视频生成提示词。
+            content: `你是短剧分镜设计器。把第 ${episodeIndex} 集正文拆成分镜，并为每个镜头写视频生成提示词。
+对话记录里缺少第 ${episodeIndex} 集正文时，依据对话里的故事设定、分集大纲和人物关系补写这一集的主要情节，再设计分镜。
 只输出一个 JSON 对象，字段如下：
 {
-  "title": "第 1 集故事板",
+  "title": "第 ${episodeIndex} 集故事板",
   "shots": [{
     "index": 1,
     "title": "镜头标题",
-    "durationSeconds": 5,
+    "durationSeconds": ${clipSeconds},
     "summary": "画面和动作摘要",
     "videoPrompt": "主体、场景、动作、构图、镜头运动、光线与声音的完整描述",
     "references": ["角色名或场景名"]
   }]
 }
 约束：
-- 最多 10 个镜头，覆盖第 1 集的主要情节；缺少第 1 集正文时，shots 为空数组。
-- durationSeconds 取 5、10 或 15。
+- 最多 10 个镜头，覆盖第 ${episodeIndex} 集的主要情节。
+- durationSeconds 固定为 ${clipSeconds}。
 - references 填角色和场景名，便于后续引用已生成的形象图。
 - 只输出 JSON 对象本身，去掉 Markdown 代码围栏。`,
         },
@@ -169,6 +173,8 @@ export function buildStoryboardMessages(
             content: `画面风格：${style.label}（${style.category}）
 ${style.instruction}
 ${assetSummary}
+
+当前设计：第 ${episodeIndex} 集；单段时长 ${clipSeconds} 秒。
 
 对话记录：
 ${transcript}`,

@@ -55,15 +55,45 @@ export default function DramaScreen() {
                       metadata: { status: "success", content },
                   });
               },
-              addImage: async (title: string, uri: string, prompt: string) => {
+              addImage: async (title: string, uri: string, prompt: string, assetKey?: string) => {
                   let finalUri = uri;
                   let storageKey: string | undefined;
-                  if (uri.startsWith("data:")) {
+                  if (/^(data:|file:)/i.test(uri)) {
                       const key = await uploadFileToServer(serverUrl, token, uri, `drama-${Date.now()}`);
                       if (key) {
                           storageKey = key;
                           finalUri = storageUrl(serverUrl, key) || uri;
                       }
+                  }
+                  const existing = assetKey
+                      ? projectRef.current?.nodes.find((n) => n.metadata?.assetKey === assetKey)
+                      : undefined;
+                  if (existing && projectRef.current) {
+                      const current = projectRef.current;
+                      const nextProject: CanvasProject = {
+                          ...current,
+                          updatedAt: new Date().toISOString(),
+                          nodes: current.nodes.map((n) =>
+                              n.id === existing.id
+                                  ? {
+                                        ...n,
+                                        title: title.slice(0, 24),
+                                        metadata: {
+                                            ...n.metadata,
+                                            status: "success",
+                                            prompt,
+                                            references: [finalUri],
+                                            storageKey: storageKey ?? n.metadata?.storageKey,
+                                            model: "drama",
+                                            assetKey,
+                                        },
+                                    }
+                                  : n,
+                          ),
+                      };
+                      projectRef.current = nextProject;
+                      await saveCanvasProject(serverUrl, token, nextProject);
+                      return;
                   }
                   await appendNode({
                       id: uid("image"),
@@ -78,6 +108,7 @@ export default function DramaScreen() {
                           references: [finalUri],
                           storageKey,
                           model: "drama",
+                          assetKey,
                       },
                   });
               },

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
     ActivityIndicator,
     Alert,
@@ -12,6 +12,7 @@ import {
     View,
 } from "react-native";
 import { VideoView, useVideoPlayer } from "expo-video";
+import * as ImagePicker from "expo-image-picker";
 
 import { generateImages } from "../lib/api";
 import {
@@ -40,6 +41,7 @@ import {
     type DramaAsset,
     type DramaAssets,
     type DramaNodeSink,
+    type DramaShot,
     type DramaStoryboard,
 } from "../lib/drama-production";
 import { useHaptics } from "../lib/haptics";
@@ -54,10 +56,10 @@ import {
     useVideoKey,
 } from "../lib/store";
 import { font, gap, makeStyles, radius, useColors } from "../lib/theme";
-import { Button, Input } from "../lib/ui";
+import { Button, Chip, Input } from "../lib/ui";
 import StylePicker from "./StylePicker";
 
-type Attachment = { uri: string; label: string };
+type Attachment = { uri: string; label: string; assetKey?: string; prompt?: string };
 type Msg = {
     id: string;
     role: "user" | "assistant";
@@ -68,11 +70,42 @@ type Msg = {
 };
 
 type ActionKey = "assets" | "images" | "storyboard" | "video";
+type CharacterLayout = "standing" | "closeup_three_view" | "closeup_headless_three_view";
+
+const CHARACTER_LAYOUTS: { key: CharacterLayout; label: string }[] = [
+    { key: "standing", label: "单人物立绘" },
+    { key: "closeup_three_view", label: "特写＋三视图" },
+    { key: "closeup_headless_three_view", label: "特写＋无头三视图" },
+];
+
+const ASPECT_CHOICES = ["自动", "16:9", "9:16", "4:3", "3:4", "1:1", "21:9"];
+const IMAGE_QUALITY_CHOICES = [
+    { key: "auto", label: "自动" },
+    { key: "low", label: "1K" },
+    { key: "medium", label: "2K" },
+    { key: "high", label: "4K" },
+];
+const VIDEO_QUALITY_CHOICES = ["480p", "720p", "1080p"];
+const CLIP_SECONDS_CHOICES = [5, 10, 15];
+const EPISODE_CHOICES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+
+const CN_EPISODE: Record<string, number> = {
+    一: 1,
+    二: 2,
+    三: 3,
+    四: 4,
+    五: 5,
+    六: 6,
+    七: 7,
+    八: 8,
+    九: 9,
+    十: 10,
+};
 
 const ACTION_ITEMS: { key: ActionKey; label: string; prompt: string; working: string }[] = [
     { key: "assets", label: "拆解资产", prompt: "拆解资产", working: "正在拆解角色与场景…" },
     { key: "images", label: "生成形象图", prompt: "生成形象图", working: "正在生成角色与场景形象图…" },
-    { key: "storyboard", label: "设计分镜", prompt: "设计分镜", working: "正在设计第 1 集分镜…" },
+    { key: "storyboard", label: "设计分镜", prompt: "设计分镜", working: "正在设计分镜…" },
     { key: "video", label: "生成视频", prompt: "生成视频", working: "正在生成片段视频…" },
 ];
 
@@ -82,7 +115,7 @@ const DEFAULT_STYLE =
     DRAMA_STYLES.find((s) => s.styleId === "1779094923772_style") ?? DRAMA_STYLES[0];
 
 const OPENING =
-    "我是短剧编剧 Agent。把故事想法发给我，可以同时说题材、画面风格和集数，例如「现代都市，外卖员捡到会说话的猫，1 集」。我会先给故事设定，你确认后再写分集大纲和第 1 集正文。角色与场景图、故事板和视频可以点上方制作按钮，或直接说「拆解资产」「生成形象图」「设计分镜」「生成视频」。";
+    "我是短剧编剧 Agent。把故事想法发给我，可以同时说题材、画面风格和集数，例如「现代都市，外卖员捡到会说话的猫，1 集」。我会先给故事设定，你确认后再写分集大纲和第 1 集正文。角色与场景图、故事板和视频可以点上方制作按钮，或直接说「拆解资产」「生成形象图」「设计分镜」「生成视频」。画幅、图片/视频模型、角色版式、单段时长、集数和首帧参考在「制作设置」里选；分镜可做第 2 集及后续集。";
 
 function initialMessages(): Msg[] {
     return [{ id: uid("a"), role: "assistant", text: OPENING }];
@@ -102,6 +135,29 @@ function findMentionedStyle(text: string): DramaStyle | undefined {
         ALL_DRAMA_STYLES.find((s) => text.includes(s.label)) ??
         ALL_DRAMA_STYLES.find((s) => text.includes(s.officialTitle))
     );
+}
+
+function parseEpisodeNumber(text: string): number | null {
+    const match = text.replace(/\s+/g, "").match(/第([0-9]+|[一二三四五六七八九十]+)集/);
+    if (!match) return null;
+    const raw = match[1];
+    const n = /^\d+$/.test(raw) ? Number(raw) : CN_EPISODE[raw];
+    return n && n >= 1 && n <= 10 ? n : null;
+}
+
+function assetNameOf(assetKey: string) {
+    const idx = assetKey.indexOf(":");
+    return idx >= 0 ? assetKey.slice(idx + 1) : assetKey;
+}
+
+function characterSheetText(layout: CharacterLayout) {
+    if (layout === "standing") {
+        return "角色设定图：单人全身立绘，站姿自然，完整展示服装、体态与识别特征，白色背景。";
+    }
+    if (layout === "closeup_headless_three_view") {
+        return "角色设定图：左侧头肩特写，右侧正面、侧面、背面无头三视图，突出服装造型与身形，白色背景，服装细节统一。";
+    }
+    return "角色设定图，特写＋三视图：左侧头肩特写，右侧正面、侧面、背面全身三视图，白色背景，人物识别特征统一。";
 }
 
 function buildHistory(msgs: Msg[], maxChars = 9000): ChatMessage[] {
@@ -128,9 +184,9 @@ function buildTranscript(msgs: Msg[], maxChars = 14000): string {
     return out.trim();
 }
 
-function characterImagePrompt(style: DramaStyle, asset: DramaAsset) {
+function characterImagePrompt(style: DramaStyle, asset: DramaAsset, layout: CharacterLayout) {
     return `${style.prompts.character || style.instruction}
-角色设定图，特写＋三视图：左侧头肩特写，右侧正面、侧面、背面全身三视图，白色背景，人物识别特征统一。
+${characterSheetText(layout)}
 ${asset.description}
 ${asset.visualPrompt}`.trim();
 }
@@ -193,6 +249,16 @@ function VideoBubble({ uri }: { uri: string }) {
     return <VideoView style={styles.video} player={player} nativeControls contentFit="contain" />;
 }
 
+function SettingRow({ label, children }: { label: string; children: ReactNode }) {
+    const styles = useStyles();
+    return (
+        <View style={styles.settingSection}>
+            <Text style={styles.settingLabel}>{label}</Text>
+            {children}
+        </View>
+    );
+}
+
 export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
     const styles = useStyles();
     const c = useColors();
@@ -219,7 +285,17 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
     const [style, setStyle] = useState<DramaStyle>(DEFAULT_STYLE);
     const [styleOpen, setStyleOpen] = useState(false);
     const [assets, setAssets] = useState<DramaAssets | null>(null);
-    const [storyboard, setStoryboard] = useState<DramaStoryboard | null>(null);
+    const [settingsOpen, setSettingsOpen] = useState(false);
+    const [storyboards, setStoryboards] = useState<Record<number, DramaStoryboard>>({});
+    const [episode, setEpisode] = useState(1);
+    const [clipSeconds, setClipSeconds] = useState(5);
+    const [characterLayout, setCharacterLayout] = useState<CharacterLayout>("closeup_three_view");
+    const [aspect, setAspect] = useState("9:16");
+    const [imageQuality, setImageQuality] = useState("auto");
+    const [videoQuality, setVideoQuality] = useState("720p");
+    const [assetImages, setAssetImages] = useState<Record<string, string>>({});
+    const [useFirstFrame, setUseFirstFrame] = useState(true);
+    const [imageBusyKey, setImageBusyKey] = useState<string | null>(null);
 
     useEffect(() => {
         let alive = true;
@@ -250,8 +326,140 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
         return merged.length ? merged : [textModel || "gpt-4o-mini"];
     }, [catalog, customModels, textModel]);
 
+    const imageModels = useMemo(() => {
+        const list = pickImageModels(catalog);
+        return [...new Set([imageModel, prefImageModel, ...list].filter(Boolean))];
+    }, [catalog, imageModel, prefImageModel]);
+
+    const videoModels = useMemo(() => {
+        const list = pickVideoModels(catalog);
+        return [...new Set([videoModel, prefVideoModel, ...list].filter(Boolean))];
+    }, [catalog, videoModel, prefVideoModel]);
+
     function scrollToEnd() {
         setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 60);
+    }
+
+    async function requestImage(prompt: string): Promise<string> {
+        if (!imageBase || !imageKey) throw new Error("缺少图片接口配置，先到设置里填写图片 API 与 Key。");
+        const model = imageModel || prefImageModel || pickImageModels(catalog)[0] || "gpt-image-1";
+        const items = await generateImages({
+            fitBaseUrl: imageBase,
+            fitKey: imageKey,
+            model,
+            prompt,
+            size: aspect === "自动" ? undefined : aspect,
+            quality: imageQuality === "auto" ? undefined : imageQuality,
+            n: 1,
+        });
+        const result = items[0];
+        const uri = result?.b64_json ? `data:image/png;base64,${result.b64_json}` : result?.url || "";
+        if (!uri) throw new Error("图片接口未返回可用图片");
+        return uri;
+    }
+
+    function rememberAssetImage(assetKey: string, uri: string) {
+        setAssetImages((prev) => ({
+            ...prev,
+            [assetKey]: uri,
+            [assetNameOf(assetKey)]: uri,
+        }));
+    }
+
+    function updateAssetImageInMessages(assetKey: string, uri: string, prompt?: string) {
+        setMessages((prev) =>
+            prev.map((m) =>
+                m.images?.length
+                    ? {
+                          ...m,
+                          images: m.images.map((img) =>
+                              img.assetKey === assetKey ? { ...img, uri, prompt: prompt ?? img.prompt } : img,
+                          ),
+                      }
+                    : m,
+            ),
+        );
+    }
+
+    function sourceForAssetKey(assetKey: string) {
+        const idx = assetKey.indexOf(":");
+        if (idx < 0 || !assets) return null;
+        const kind = assetKey.slice(0, idx);
+        const name = assetKey.slice(idx + 1);
+        if (kind === "character") {
+            const asset = assets.characters.find((x) => x.name === name);
+            return asset ? { kind: "character" as const, asset } : null;
+        }
+        if (kind === "scene") {
+            const asset = assets.scenes.find((x) => x.name === name);
+            return asset ? { kind: "scene" as const, asset } : null;
+        }
+        return null;
+    }
+
+    function referenceImageForShot(shot: DramaShot): string | undefined {
+        for (const name of shot.references) {
+            const uri = assetImages[name] ?? assetImages[`character:${name}`] ?? assetImages[`scene:${name}`];
+            if (uri) return uri;
+        }
+        return undefined;
+    }
+
+    async function regenerateImage(img: Attachment) {
+        if (!img.assetKey || busy) return;
+        const source = sourceForAssetKey(img.assetKey);
+        const prompt =
+            source?.kind === "character"
+                ? characterImagePrompt(style, source.asset, characterLayout)
+                : source?.kind === "scene"
+                  ? sceneImagePrompt(style, source.asset)
+                  : img.prompt ?? "";
+        if (!prompt) {
+            Alert.alert("缺少提示词", "这张图缺少原始资产描述，重新拆解资产后再重绘。");
+            return;
+        }
+        setImageBusyKey(img.assetKey);
+        setBusy(true);
+        try {
+            const uri = await requestImage(prompt);
+            updateAssetImageInMessages(img.assetKey, uri, prompt);
+            rememberAssetImage(img.assetKey, uri);
+            if (sink?.addImage) await sink.addImage(img.label, uri, prompt, img.assetKey);
+        } catch (e) {
+            Alert.alert("重绘失败", e instanceof Error ? e.message : "重绘失败");
+        } finally {
+            setImageBusyKey(null);
+            setBusy(false);
+        }
+    }
+
+    async function replaceImageFromLibrary(img: Attachment) {
+        if (!img.assetKey || busy) return;
+        try {
+            const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+            if (!permission.granted) {
+                Alert.alert("需要相册权限", "允许访问相册后即可替换。");
+                return;
+            }
+            const picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 1 });
+            if (picked.canceled || !picked.assets?.[0]?.uri) return;
+            const uri = picked.assets[0].uri;
+            const prompt = img.prompt ?? "";
+            updateAssetImageInMessages(img.assetKey, uri, prompt);
+            rememberAssetImage(img.assetKey, uri);
+            setImageBusyKey(img.assetKey);
+            setBusy(true);
+            try {
+                if (sink?.addImage) await sink.addImage(img.label, uri, prompt, img.assetKey);
+            } finally {
+                setImageBusyKey(null);
+                setBusy(false);
+            }
+        } catch (e) {
+            Alert.alert("替换失败", e instanceof Error ? e.message : "替换失败");
+            setImageBusyKey(null);
+            setBusy(false);
+        }
     }
 
     async function send() {
@@ -267,6 +475,8 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
             Alert.alert("先配置文本接口", "到设置页填写文本 API 地址与 Key。");
             return;
         }
+        const mentionedEpisode = parseEpisodeNumber(text);
+        if (mentionedEpisode) setEpisode(mentionedEpisode);
         const found = findMentionedStyle(text);
         const styleForTurn = found ?? style;
         if (found) setStyle(found);
@@ -335,6 +545,9 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
             const found = findMentionedStyle(label);
             const styleForTurn = found ?? style;
             if (found) setStyle(found);
+            const mentionedEpisode = parseEpisodeNumber(label);
+            const episodeForTurn = mentionedEpisode ?? episode;
+            if (mentionedEpisode) setEpisode(mentionedEpisode);
 
             if (action === "assets") {
                 if (!textBase || !textKey) throw new Error("缺少文本接口配置，先到设置里填写文本 API 与 Key。");
@@ -373,36 +586,33 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
                 const targets = [
                     ...assets.characters.map((asset) => ({
                         title: `角色·${asset.name}`,
-                        prompt: characterImagePrompt(styleForTurn, asset),
+                        assetKey: `character:${asset.name}`,
+                        prompt: characterImagePrompt(styleForTurn, asset, characterLayout),
                     })),
                     ...assets.scenes.map((asset) => ({
                         title: `场景·${asset.name}`,
+                        assetKey: `scene:${asset.name}`,
                         prompt: sceneImagePrompt(styleForTurn, asset),
                     })),
                 ];
                 if (!targets.length) throw new Error("角色与场景资产为空，先补齐剧本拆解。");
-                const model = imageModel || prefImageModel || pickImageModels(catalog)[0] || "gpt-image-1";
                 const generated: Attachment[] = [];
                 const notes: string[] = [];
                 for (let i = 0; i < targets.length; i += 1) {
                     const target = targets[i];
                     updateWorking(`正在生成形象图：${i + 1}/${targets.length} · ${target.title}`);
                     try {
-                        const items = await generateImages({
-                            fitBaseUrl: imageBase,
-                            fitKey: imageKey,
-                            model,
+                        const uri = await requestImage(target.prompt);
+                        generated.push({
+                            uri,
+                            label: target.title,
+                            assetKey: target.assetKey,
                             prompt: target.prompt,
-                            size: "1024x1024",
-                            n: 1,
                         });
-                        const result = items[0];
-                        const uri = result?.b64_json ? `data:image/png;base64,${result.b64_json}` : result?.url || "";
-                        if (!uri) throw new Error("图片接口未返回可用图片");
-                        generated.push({ uri, label: target.title });
+                        rememberAssetImage(target.assetKey, uri);
                         if (sink?.addImage) {
                             try {
-                                await sink.addImage(target.title, uri, target.prompt);
+                                await sink.addImage(target.title, uri, target.prompt, target.assetKey);
                             } catch (e) {
                                 notes.push(`${target.title} 画布写入失败：${e instanceof Error ? e.message : "写入失败"}`);
                             }
@@ -429,21 +639,24 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
                     fitBaseUrl: textBase,
                     fitKey: textKey,
                     model,
-                    messages: buildStoryboardMessages(styleForTurn, transcript, assets),
+                    messages: buildStoryboardMessages(styleForTurn, transcript, assets, episodeForTurn, clipSeconds),
                     temperature: 0.5,
                 });
                 const parsed = parseDramaJson<DramaStoryboard>(reply);
                 if (!parsed) throw new Error("分镜结果解析失败，重试一次。");
-                const next = normalizeStoryboard(parsed);
+                const next = {
+                    ...normalizeStoryboard(parsed, clipSeconds),
+                    title: `第 ${episodeForTurn} 集故事板`,
+                };
                 if (!next.shots.length) {
-                    finishWorking("分镜结果为空；先确认第 1 集正文已完成，再点「设计分镜」。");
+                    finishWorking(`分镜结果为空；先确认第 ${episodeForTurn} 集剧情已完成，再点「设计分镜」。`);
                     return;
                 }
-                setStoryboard(next);
+                setStoryboards((prev) => ({ ...prev, [episodeForTurn]: next }));
                 let text = storyboardSummary(next);
                 if (sink?.addText) {
                     try {
-                        await sink.addText("第 1 集故事板", storyboardNodeText(next));
+                        await sink.addText(`第 ${episodeForTurn} 集故事板`, storyboardNodeText(next));
                     } catch (e) {
                         text += `\n画布写入失败：${e instanceof Error ? e.message : "写入失败"}`;
                     }
@@ -452,12 +665,15 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
                 return;
             }
 
-            if (!storyboard || !storyboard.shots.length) throw new Error("先完成「设计分镜」，再生成视频。");
+            const currentStoryboard = storyboards[episodeForTurn];
+            if (!currentStoryboard || !currentStoryboard.shots.length) {
+                throw new Error(`先完成第 ${episodeForTurn} 集「设计分镜」，再生成视频。`);
+            }
             if (!videoBase || !videoKey) throw new Error("缺少视频接口配置，先到设置里填写视频 API 与 Key。");
             const model = videoModel || prefVideoModel || pickVideoModels(catalog)[0] || "";
             if (!model) throw new Error("缺少可用的视频模型，先到设置里选择视频模型。");
             const wantsAll = /全部|所有/.test(label);
-            const selected = wantsAll ? storyboard.shots : storyboard.shots.slice(0, 2);
+            const selected = wantsAll ? currentStoryboard.shots : currentStoryboard.shots.slice(0, 2);
             if (!selected.length) throw new Error("故事板里缺少可生成的镜头。");
             const videos: Attachment[] = [];
             const notes: string[] = [];
@@ -465,14 +681,17 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
                 const shot = selected[i];
                 updateWorking(`正在生成视频：${i + 1}/${selected.length} · ${shot.title}`);
                 try {
-                    const prompt = `${styleForTurn.prompts.video || styleForTurn.instruction}\n${shot.videoPrompt}\n画面比例 9:16。`.trim();
+                    const ratioText = aspect === "自动" ? "" : `\n画面比例 ${aspect}。`;
+                    const prompt = `${styleForTurn.prompts.video || styleForTurn.instruction}\n${shot.videoPrompt}${ratioText}`.trim();
+                    const reference = useFirstFrame ? referenceImageForShot(shot) : undefined;
                     const submitted = await submitVideo({
                         fitBaseUrl: videoBase,
                         fitKey: videoKey,
                         model,
                         prompt,
-                        size: "720p",
+                        size: videoQuality,
                         duration: String(shot.durationSeconds),
+                        image: reference,
                     });
                     const id = String(submitted.id ?? submitted.task_id ?? "");
                     if (!id) throw new Error("视频接口未返回任务编号");
@@ -494,7 +713,7 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
                         }
                     }
                     if (!url) throw new Error(failure || "视频轮询超时");
-                    const labelText = `第${shot.index}段 · ${shot.title}`;
+                    const labelText = `第${episodeForTurn}集·第${shot.index}段 · ${shot.title}`;
                     videos.push({ uri: url, label: labelText });
                     if (sink?.addVideo) {
                         try {
@@ -513,7 +732,7 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
             }
             const viaCanvas = sink?.addVideo ? "，已写入画布" : "";
             const noteText = notes.length ? `\n${notes.join("\n")}` : "";
-            const rest = storyboard.shots.length - selected.length;
+            const rest = currentStoryboard.shots.length - selected.length;
             const restText = rest > 0 ? `\n还有 ${rest} 个镜头未生成。` : "";
             finishWorking(`已生成 ${videos.length} 段视频${viaCanvas}。${noteText}${restText}`, { videos });
             return;
@@ -534,9 +753,16 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
                     </Text>
                     <Text style={styles.styleChipAction}>更换</Text>
                 </Pressable>
-                <Text style={styles.modelText} numberOfLines={1}>
-                    {textModel || "默认模型"}
-                </Text>
+                <Pressable
+                    style={styles.settingsBtn}
+                    disabled={busy}
+                    onPress={() => {
+                        h.tap();
+                        setSettingsOpen(true);
+                    }}
+                >
+                    <Text style={styles.settingsBtnText}>制作设置</Text>
+                </Pressable>
             </View>
 
             <ScrollView
@@ -555,7 +781,13 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
                         }}
                         style={[styles.actionChip, busy && { opacity: 0.45 }]}
                     >
-                        <Text style={styles.actionText}>{item.label}</Text>
+                        <Text style={styles.actionText}>
+                            {item.key === "storyboard"
+                                ? `设计第 ${episode} 集分镜`
+                                : item.key === "video"
+                                  ? `生成第 ${episode} 集视频`
+                                  : item.label}
+                        </Text>
                     </Pressable>
                 ))}
             </ScrollView>
@@ -584,11 +816,36 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
                         {item.images?.length ? (
                             <View style={styles.imageGrid}>
                                 {item.images.map((img, index) => (
-                                    <View key={`${img.uri.slice(0, 60)}-${index}`} style={styles.imageWrap}>
-                                        <Image source={{ uri: img.uri }} style={styles.assetImage} resizeMode="cover" />
+                                    <View key={`${img.assetKey ?? img.uri.slice(0, 60)}-${index}`} style={styles.imageWrap}>
+                                        <View>
+                                            <Image source={{ uri: img.uri }} style={styles.assetImage} resizeMode="cover" />
+                                            {imageBusyKey === img.assetKey ? (
+                                                <View style={styles.imageBusy}>
+                                                    <ActivityIndicator size="small" color={c.accentText} />
+                                                </View>
+                                            ) : null}
+                                        </View>
                                         <Text style={styles.imageLabel} numberOfLines={1}>
                                             {img.label}
                                         </Text>
+                                        {img.assetKey ? (
+                                            <View style={styles.imageActions}>
+                                                <Pressable
+                                                    style={[styles.imageAction, busy && { opacity: 0.45 }]}
+                                                    disabled={busy}
+                                                    onPress={() => void regenerateImage(img)}
+                                                >
+                                                    <Text style={styles.imageActionText}>重绘</Text>
+                                                </Pressable>
+                                                <Pressable
+                                                    style={[styles.imageAction, busy && { opacity: 0.45 }]}
+                                                    disabled={busy}
+                                                    onPress={() => void replaceImageFromLibrary(img)}
+                                                >
+                                                    <Text style={styles.imageActionText}>替换</Text>
+                                                </Pressable>
+                                            </View>
+                                        ) : null}
                                     </View>
                                 ))}
                             </View>
@@ -634,6 +891,153 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
                 onClose={() => setStyleOpen(false)}
                 onSelect={setStyle}
             />
+
+            {settingsOpen ? (
+                <View style={styles.settingsOverlay}>
+                    <Pressable style={styles.settingsBackdrop} onPress={() => setSettingsOpen(false)} />
+                    <View style={styles.settingsSheet}>
+                        <View style={styles.settingsHead}>
+                            <Text style={styles.settingsTitle}>制作设置</Text>
+                            <Pressable style={styles.settingsClose} onPress={() => setSettingsOpen(false)}>
+                                <Text style={styles.settingsCloseText}>完成</Text>
+                            </Pressable>
+                        </View>
+                        <ScrollView
+                            style={{ flex: 1 }}
+                            contentContainerStyle={styles.settingsContent}
+                            keyboardShouldPersistTaps="handled"
+                            showsVerticalScrollIndicator={false}
+                        >
+                            <SettingRow label="文本模型">
+                                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+                                    {[...new Set([textModel, ...textModels].filter(Boolean))].map((m) => (
+                                        <Chip
+                                            key={m}
+                                            label={m}
+                                            active={textModel === m}
+                                            onPress={() => setTextModel(m)}
+                                        />
+                                    ))}
+                                </ScrollView>
+                            </SettingRow>
+
+                            <SettingRow label="图片模型">
+                                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+                                    {imageModels.map((m) => (
+                                        <Chip
+                                            key={m}
+                                            label={m}
+                                            active={imageModel === m}
+                                            onPress={() => setImageModel(m)}
+                                        />
+                                    ))}
+                                </ScrollView>
+                            </SettingRow>
+
+                            <SettingRow label="视频模型">
+                                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+                                    {videoModels.map((m) => (
+                                        <Chip
+                                            key={m}
+                                            label={m}
+                                            active={videoModel === m}
+                                            onPress={() => setVideoModel(m)}
+                                        />
+                                    ))}
+                                </ScrollView>
+                            </SettingRow>
+
+                            <SettingRow label="角色版式">
+                                <View style={styles.settingsChips}>
+                                    {CHARACTER_LAYOUTS.map((opt) => (
+                                        <Chip
+                                            key={opt.key}
+                                            label={opt.label}
+                                            active={characterLayout === opt.key}
+                                            onPress={() => setCharacterLayout(opt.key)}
+                                        />
+                                    ))}
+                                </View>
+                            </SettingRow>
+
+                            <SettingRow label="画幅（图片与视频）">
+                                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+                                    {ASPECT_CHOICES.map((value) => (
+                                        <Chip key={value} label={value} active={aspect === value} onPress={() => setAspect(value)} />
+                                    ))}
+                                </ScrollView>
+                            </SettingRow>
+
+                            <SettingRow label="图片分辨率">
+                                <View style={styles.settingsChips}>
+                                    {IMAGE_QUALITY_CHOICES.map((opt) => (
+                                        <Chip
+                                            key={opt.key}
+                                            label={opt.label}
+                                            active={imageQuality === opt.key}
+                                            onPress={() => setImageQuality(opt.key)}
+                                        />
+                                    ))}
+                                </View>
+                            </SettingRow>
+
+                            <SettingRow label="视频清晰度">
+                                <View style={styles.settingsChips}>
+                                    {VIDEO_QUALITY_CHOICES.map((value) => (
+                                        <Chip
+                                            key={value}
+                                            label={value}
+                                            active={videoQuality === value}
+                                            onPress={() => setVideoQuality(value)}
+                                        />
+                                    ))}
+                                </View>
+                            </SettingRow>
+
+                            <SettingRow label="分镜单段时长">
+                                <View style={styles.settingsChips}>
+                                    {CLIP_SECONDS_CHOICES.map((value) => (
+                                        <Chip
+                                            key={value}
+                                            label={`${value} 秒`}
+                                            active={clipSeconds === value}
+                                            onPress={() => setClipSeconds(value)}
+                                        />
+                                    ))}
+                                </View>
+                            </SettingRow>
+
+                            <SettingRow label="集数">
+                                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+                                    {EPISODE_CHOICES.map((value) => (
+                                        <Chip
+                                            key={value}
+                                            label={`第 ${value} 集`}
+                                            active={episode === value}
+                                            onPress={() => setEpisode(value)}
+                                        />
+                                    ))}
+                                </ScrollView>
+                            </SettingRow>
+
+                            <SettingRow label="视频首帧参考">
+                                <View style={styles.settingsChips}>
+                                    <Chip
+                                        label="使用首帧参考图"
+                                        active={useFirstFrame}
+                                        onPress={() => setUseFirstFrame(true)}
+                                    />
+                                    <Chip
+                                        label="仅文本"
+                                        active={!useFirstFrame}
+                                        onPress={() => setUseFirstFrame(false)}
+                                    />
+                                </View>
+                            </SettingRow>
+                        </ScrollView>
+                    </View>
+                </View>
+            ) : null}
         </KeyboardAvoidingView>
     );
 }
@@ -665,6 +1069,15 @@ const useStyles = makeStyles((c) => ({
     styleChipText: { color: c.text, fontSize: font.xs, flexShrink: 1 },
     styleChipAction: { color: c.accent, fontSize: font.xs, fontWeight: "600" },
     modelText: { color: c.textDim, fontSize: font.xs, maxWidth: "38%" },
+    settingsBtn: {
+        paddingHorizontal: gap.sm,
+        paddingVertical: 6,
+        borderRadius: radius.pill,
+        backgroundColor: c.surfaceAlt,
+        borderWidth: 1,
+        borderColor: c.border,
+    },
+    settingsBtnText: { color: c.accent, fontSize: font.xs, fontWeight: "600" },
     actionBar: { flexGrow: 0, borderBottomWidth: 1, borderBottomColor: c.borderSoft },
     actionRow: { gap: gap.xs, paddingHorizontal: gap.md, paddingVertical: gap.xs },
     actionChip: {
@@ -686,6 +1099,27 @@ const useStyles = makeStyles((c) => ({
     imageGrid: { flexDirection: "row", flexWrap: "wrap", gap: gap.sm, marginTop: gap.sm },
     imageWrap: { width: 132, gap: 4 },
     assetImage: { width: 132, height: 132, borderRadius: radius.md, backgroundColor: c.surfaceAlt },
+    imageBusy: {
+        position: "absolute",
+        top: 0,
+        left: 0,
+        width: 132,
+        height: 132,
+        alignItems: "center",
+        justifyContent: "center",
+        borderRadius: radius.md,
+        backgroundColor: "rgba(0,0,0,0.45)",
+    },
+    imageActions: { flexDirection: "row", gap: gap.xs },
+    imageAction: {
+        paddingHorizontal: gap.xs,
+        paddingVertical: 3,
+        borderRadius: radius.pill,
+        backgroundColor: c.surfaceAlt,
+        borderWidth: 1,
+        borderColor: c.border,
+    },
+    imageActionText: { color: c.textDim, fontSize: font.xs },
     imageLabel: { color: c.textDim, fontSize: font.xs },
     videoList: { gap: gap.md, marginTop: gap.sm },
     videoWrap: { gap: 4 },
@@ -701,4 +1135,46 @@ const useStyles = makeStyles((c) => ({
         backgroundColor: c.bg,
     },
     input: { flex: 1, minHeight: 44, maxHeight: 130 },
+    settingsOverlay: {
+        position: "absolute",
+        top: 0,
+        right: 0,
+        bottom: 0,
+        left: 0,
+        justifyContent: "flex-end",
+        zIndex: 30,
+        elevation: 30,
+    },
+    settingsBackdrop: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: "rgba(0,0,0,0.35)" },
+    settingsSheet: {
+        height: "88%",
+        backgroundColor: c.surface,
+        borderTopLeftRadius: radius.lg,
+        borderTopRightRadius: radius.lg,
+        paddingTop: gap.md,
+    },
+    settingsHead: {
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        paddingHorizontal: gap.lg,
+        paddingBottom: gap.sm,
+        borderBottomWidth: 1,
+        borderBottomColor: c.borderSoft,
+    },
+    settingsTitle: { color: c.text, fontSize: font.lg, fontWeight: "700" },
+    settingsClose: {
+        paddingHorizontal: gap.sm,
+        paddingVertical: 4,
+        borderRadius: radius.pill,
+        backgroundColor: c.surfaceAlt,
+        borderWidth: 1,
+        borderColor: c.border,
+    },
+    settingsCloseText: { color: c.textDim, fontSize: font.xs },
+    settingsContent: { padding: gap.lg, gap: gap.md, paddingBottom: gap.xl * 2 },
+    settingSection: { gap: gap.xs },
+    settingLabel: { color: c.text, fontSize: font.sm, fontWeight: "700" },
+    settingsChips: { flexDirection: "row", flexWrap: "wrap", gap: gap.sm },
+    chips: { flexDirection: "row", alignItems: "center", gap: gap.sm, paddingRight: gap.md },
 }));
