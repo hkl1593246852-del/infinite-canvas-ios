@@ -620,7 +620,16 @@ export default function HomeScreen() {
             ) : null}
 
             {tab === "projects" ? (
-                <Pressable style={[styles.fab, { bottom: insets.bottom + 28 }]} onPress={() => void create()} disabled={importing}>
+                <Pressable
+                    style={[styles.fab, { bottom: insets.bottom + 28 }]}
+                    onPress={() => {
+                        void (async () => {
+                            const id = await create();
+                            if (id) router.push(`/canvas/${id}`);
+                        })();
+                    }}
+                    disabled={importing}
+                >
                     {importing ? <ActivityIndicator color={c.accentText} size="small" /> : <Text style={styles.fabText}>＋ 新建</Text>}
                 </Pressable>
             ) : null}

@@ -1,6 +1,22 @@
 import { File as ExpoFile } from "expo-file-system";
 import * as FileSystem from "expo-file-system/legacy";
 
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(message)), ms);
+        promise.then(
+            (value) => {
+                clearTimeout(timer);
+                resolve(value);
+            },
+            (error) => {
+                clearTimeout(timer);
+                reject(error);
+            },
+        );
+    });
+}
+
 const mimeFromName = (name: string) =>
     /\.mp4$/i.test(name)
         ? "video/mp4"
@@ -31,7 +47,7 @@ export async function multipartFile(uri: string, desiredName: string): Promise<E
     }
     if (/^https?:/i.test(uri)) {
         const path = `${FileSystem.cacheDirectory ?? ""}mp-${Date.now()}-${safeName}`;
-        const dl = await FileSystem.downloadAsync(uri, path);
+        const dl = await withTimeout(FileSystem.downloadAsync(uri, path), 120000, "远程图片下载超时");
         return new ExpoFile(dl.uri);
     }
     if (!uri.startsWith("file://")) {

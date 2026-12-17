@@ -755,7 +755,14 @@ function snapPosition(
     return { x, y, guideX, guideY };
 }
 
-export default function CanvasScreen() {
+export default function CanvasRoute() {
+    const { id } = useLocalSearchParams<{ id: string }>();
+    // 按画布 id 重新挂载：切换画布时清掉上一张画布的 busy、选区、面板和任务状态，
+    // 避免旧画布的生成任务把新画布卡在 loading 或把底部面板带到新画布。
+    return <CanvasScreen key={String(id ?? "")} />;
+}
+
+function CanvasScreen() {
     const { id } = useLocalSearchParams<{ id: string }>();
     const navigation = useNavigation();
     const router = useRouter();
@@ -2907,7 +2914,11 @@ export default function CanvasScreen() {
                     if (token) {
                         const uploaded: string[] = [];
                         for (const uri of uris) {
-                            const key = await uploadFileToServer(serverUrl, token, uri, `gen-${Date.now()}`);
+                            const key = await withHardTimeout(
+                                uploadFileToServer(serverUrl, token, uri, `gen-${Date.now()}`),
+                                125000,
+                                "上传结果超时",
+                            ).catch(() => null);
                             uploaded.push(key ?? uri);
                         }
                         stored = uploaded;

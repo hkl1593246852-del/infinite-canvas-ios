@@ -127,6 +127,9 @@ export function storageUrl(baseUrl: string, storageKey: string) {
 /** 新建 / 覆盖保存一张画布（后端只认 id、createdAt、updatedAt，其余原样存 JSON）。 */
 /** 把内联图片/视频上传到画布服务器的 /api/v1/files，换成 storageKey，避免项目 JSON 里塞 base64 */
 export async function uploadFileToServer(baseUrl: string, token: string, uri: string, fileName?: string): Promise<string | null> {
+    const controller = new AbortController();
+    // 出图后的上传也要有上限，否则接口已返回、节点会一直停在 95%。
+    const timer = setTimeout(() => controller.abort(), 120000);
     try {
         const form = new FormData();
         const suggested = fileName || `canvas-${Date.now()}`;
@@ -139,6 +142,7 @@ export async function uploadFileToServer(baseUrl: string, token: string, uri: st
             method: "POST",
             headers: { Authorization: `Bearer ${token}` },
             body: form,
+            signal: controller.signal,
         });
         if (!res.ok) return null;
         const text = await res.text();
@@ -147,6 +151,8 @@ export async function uploadFileToServer(baseUrl: string, token: string, uri: st
         return id ? `server:${id}` : null;
     } catch {
         return null;
+    } finally {
+        clearTimeout(timer);
     }
 }
 
