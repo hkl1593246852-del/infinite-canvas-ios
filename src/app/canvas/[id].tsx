@@ -258,6 +258,23 @@ const JIMENG_RATIOS: { label: string; value: number }[] = [
     { label: "2:3", value: 2 / 3 },
     { label: "21:9", value: 21 / 9 },
 ];
+/** 给 Promise 加一层硬超时：即使底层 fetch 的 abort 未生效，界面也能在限定时间内退出 loading。 */
+function withHardTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(message)), ms);
+        promise.then(
+            (value) => {
+                clearTimeout(timer);
+                resolve(value);
+            },
+            (error) => {
+                clearTimeout(timer);
+                reject(error);
+            },
+        );
+    });
+}
+
 function jimengRatioOf(width: number, height: number): string {
     const target = width > 0 && height > 0 ? width / height : 1;
     let best = "1:1";
@@ -985,17 +1002,35 @@ export default function CanvasScreen() {
                 if (!alive) return;
                 if (!found) setError("这台服务器上找不到这张画布");
                 else {
-                    // 旧数据：生成结果只存在 references 里，补一次 content，避免节点变空白
+                    // 旧数据：生成结果只存在 references 里，补一次 content，避免节点变空白；
+                    // 重新加载画布时，旧进程里的请求已经断开，loading 节点归为出错并允许重试。
+                    let staleLoadingFixed = false;
                     const nodes = (found.nodes ?? []).map((n) => {
-                        const m = n.metadata ?? {};
-                        if (!m.content && m.status === "success" && Array.isArray(m.references) && m.references.length) {
-                            return { ...n, metadata: { ...m, content: m.references[0] } };
+                        let next = n;
+                        const m = next.metadata ?? {};
+                        if (m.status === "loading") {
+                            next = {
+                                ...next,
+                                metadata: {
+                                    ...m,
+                                    status: "error",
+                                    errorDetails: "上次生成在后台中断，点重试继续",
+                                    progress: 0,
+                                    elapsedSec: undefined,
+                                    startedAt: undefined,
+                                },
+                            };
+                            staleLoadingFixed = true;
                         }
-                        return n;
+                        const nm = next.metadata ?? {};
+                        if (!nm.content && nm.status === "success" && Array.isArray(nm.references) && nm.references.length) {
+                            next = { ...next, metadata: { ...nm, content: nm.references[0] } };
+                        }
+                        return next;
                     });
                     const loadedConnections = sanitizeCanvasConnections(nodes, found.connections ?? []);
                     setProject({ ...found, nodes, connections: loadedConnections });
-                    if (loadedConnections.length !== (found.connections?.length ?? 0)) setDirty(true);
+                    if (staleLoadingFixed || loadedConnections.length !== (found.connections?.length ?? 0)) setDirty(true);
                 }
             } catch (e) {
                 if (alive) setError(e instanceof Error ? e.message : "加载失败");
@@ -2828,17 +2863,21 @@ export default function CanvasScreen() {
                     const geo = genSize(kind, opts.ratio);
                     // 官方 image-settings 的 size 优先（auto 时退回比例算出的尺寸）
                     const sizeValue = opts.size && opts.size !== "auto" ? resolveRequestSize(opts.size) : geo.size;
-                    const items = await generateImages({
-                        fitBaseUrl,
-                        fitKey,
-                        model: opts.model,
-                        prompt: text,
-                        size: sizeValue,
-                        quality: opts.quality && opts.quality !== "auto" ? opts.quality : undefined,
-                        format: opts.format || undefined,
-                        n: Math.max(1, Math.min(10, opts.count)),
-                        imageUris: [...nodeRefsFor(nodeId, text), ...incomingRefs(nodeId)],
-                    });
+                    const items = await withHardTimeout(
+                        generateImages({
+                            fitBaseUrl,
+                            fitKey,
+                            model: opts.model,
+                            prompt: text,
+                            size: sizeValue,
+                            quality: opts.quality && opts.quality !== "auto" ? opts.quality : undefined,
+                            format: opts.format || undefined,
+                            n: Math.max(1, Math.min(10, opts.count)),
+                            imageUris: [...nodeRefsFor(nodeId, text), ...incomingRefs(nodeId)],
+                        }),
+                        250000,
+                        "出图超时（240s 内接口未返回）",
+                    );
                     const uris = items
                         .map((it) => (it.b64_json ? `data:image/png;base64,${it.b64_json}` : it.url))
                         .filter((u): u is string => !!u);
@@ -3321,6 +3360,10 @@ export default function CanvasScreen() {
                 Alert.alert("图片节点为空", "先给这个节点放一张图片。");
                 return;
             }
+            if (busy) {
+                Alert.alert("正在生成", "当前任务还在进行，先等它结束或点停止。");
+                return;
+            }
             const jimengBase = jimengProxy ? (serverUrl ? `${serverUrl.replace(/\/+$/, "")}/api/jimeng` : "") : jimengBaseUrl;
             const canJimeng = Boolean(jimengBase.trim() && (jimengProxy || jimengToken.trim()));
             // 参考图编辑优先走现有生图通道（出图张数可选 1-4）；没有生图令牌时才落到即梦通道。
@@ -3373,6 +3416,9 @@ export default function CanvasScreen() {
                 progress: 0,
                 elapsedSec: undefined,
             };
+            // 预设/智能改图本身会立即发起请求；把 busy 置上，面板按钮切换成停止，避免再点一次发送重复生成。
+            cancelledTasks.current.delete(childIds[0]);
+            setBusy(true);
             if (targetId) {
                 patch((prev) => ({
                     ...prev,
@@ -3416,6 +3462,8 @@ export default function CanvasScreen() {
                 }));
             }
             setSelectedIds([childIds[0]]);
+            // 面板必须跟着切到新节点，否则仍显示原节点的参考内容，看起来像“提交后参考图消失”。
+            setPanelNodeId(childIds[0]);
             /** 把接口结果转成能持久保存的地址（data URL 上传到画布服务器；即梦远程 URL 也先转存） */
             const persistResult = async (item: { b64_json?: string; url?: string }) => {
                 const resultUri = item?.b64_json ? `data:image/png;base64,${item.b64_json}` : item?.url || "";
@@ -3444,8 +3492,8 @@ export default function CanvasScreen() {
                 return { stored, storageKey };
             };
             try {
-                const items: { b64_json?: string; url?: string }[] = useJimeng
-                    ? await generateJimengImages({
+                const request = useJimeng
+                    ? generateJimengImages({
                           baseUrl: jimengBase,
                           token: jimengToken,
                           prompt,
@@ -3455,7 +3503,7 @@ export default function CanvasScreen() {
                           resolution: targetResolution,
                           n: requestCount,
                       })
-                    : await generateImages({
+                    : generateImages({
                           fitBaseUrl,
                           fitKey,
                           model,
@@ -3466,6 +3514,22 @@ export default function CanvasScreen() {
                           n: requestCount,
                           imageUris: [localUri],
                       });
+                const items: { b64_json?: string; url?: string }[] = await withHardTimeout(
+                    request,
+                    250000,
+                    "出图超时（240s 内接口未返回）",
+                );
+                if (cancelledTasks.current.has(childIds[0])) {
+                    patch((prev) => ({
+                        ...prev,
+                        nodes: prev.nodes.map((n) =>
+                            childIds.includes(n.id)
+                                ? { ...n, metadata: { ...n.metadata, status: "stopped" as const, progress: 0, elapsedSec: undefined } }
+                                : n,
+                        ),
+                    }));
+                    return;
+                }
                 const updates = new Map<string, CanvasNodeMetadata>();
                 let successCount = 0;
                 let firstError = "";
@@ -3510,19 +3574,35 @@ export default function CanvasScreen() {
                 }
             } catch (e) {
                 const msg = e instanceof Error ? e.message : "生成失败";
+                const stopped = cancelledTasks.current.has(childIds[0]);
                 patch((prev) => ({
                     ...prev,
                     nodes: prev.nodes.map((n) =>
                         childIds.includes(n.id)
-                            ? { ...n, metadata: { ...n.metadata, status: "error" as const, errorDetails: msg, progress: 0 } }
+                            ? {
+                                  ...n,
+                                  metadata: {
+                                      ...n.metadata,
+                                      status: stopped ? ("stopped" as const) : ("error" as const),
+                                      errorDetails: stopped ? undefined : msg,
+                                      progress: 0,
+                                  },
+                              }
                             : n,
                     ),
                 }));
-                Alert.alert("生成失败", msg);
-                h.error();
+                if (stopped) {
+                    h.warn();
+                } else {
+                    Alert.alert("生成失败", msg);
+                    h.error();
+                }
+            } finally {
+                setBusy(false);
             }
         },
         [
+            busy,
             ensureLocalImageUri,
             fitBaseUrl,
             fitKey,
@@ -5532,6 +5612,7 @@ export default function CanvasScreen() {
                               }}
                               onGenerate={(preset, count) => {
                                   setSmartToolsFor(null);
+                                  // eslint-disable-next-line react-hooks/refs -- onGenerate runs on user tap; generateImageFromSource manages its own task ref
                                   void generateImageFromSource(node, preset.prompt, preset.title, {
                                       ratio: preset.ratio,
                                       resolution: preset.resolution,
