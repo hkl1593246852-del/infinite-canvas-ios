@@ -89,9 +89,11 @@ const IMAGE_QUALITY_CHOICES = [
 const VIDEO_QUALITY_CHOICES = ["480p", "720p", "1080p"];
 const CLIP_SECONDS_CHOICES = [15, 30, 45];
 const EPISODE_CHOICES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-const TOTAL_EPISODE_CHOICES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+const TOTAL_EPISODE_CHOICES = [1, 5, 10, 30, 60, 80, 100];
 
-const CN_EPISODE: Record<string, number> = {
+const CN_DIGITS: Record<string, number> = {
+    零: 0,
+    〇: 0,
     一: 1,
     二: 2,
     三: 3,
@@ -101,8 +103,30 @@ const CN_EPISODE: Record<string, number> = {
     七: 7,
     八: 8,
     九: 9,
-    十: 10,
 };
+
+function parseChineseNumber(raw: string) {
+    let total = 0;
+    let current = 0;
+    for (const ch of raw) {
+        if (ch === "十") {
+            total += (current || 1) * 10;
+            current = 0;
+        } else if (ch === "百") {
+            total += (current || 1) * 100;
+            current = 0;
+        } else if (ch in CN_DIGITS) {
+            current = CN_DIGITS[ch];
+        }
+    }
+    return total + current;
+}
+
+function parseCount(raw: string) {
+    const digits = raw.replace(/[^\d]/g, "");
+    if (digits) return Number(digits);
+    return parseChineseNumber(raw);
+}
 
 const ACTION_ITEMS: { key: ActionKey; label: string; prompt: string; working: string }[] = [
     { key: "assets", label: "拆解资产", prompt: "拆解资产", working: "正在拆解角色与场景…" },
@@ -121,7 +145,7 @@ const DEFAULT_STYLE =
     DRAMA_STYLES.find((s) => s.styleId === "1779094923772_style") ?? DRAMA_STYLES[0];
 
 const OPENING =
-    "我是短剧编剧 Agent。把故事想法发给我，可以同时说题材、画面风格和集数，例如「现代都市，外卖员捡到会说话的猫，1 集」。我会先给故事设定，你确认后再写分集大纲和第 1 集正文。角色与场景图、故事板和视频可以点上方制作按钮，或直接说「拆解资产」「生成形象图」「设计分镜」「生成视频」。画幅、图片/视频模型、角色版式、分镜单段最大时长（15/30/45 秒）、总集数、当前集和首帧参考在「制作设置」里选；下方「全剧」一排可写完每集、生成全剧分镜和全剧视频，或点「全剧制作」一次跑完这三步。";
+    "我是短剧编剧 Agent。把故事想法发给我，可以同时说题材、画面风格和集数，例如「现代都市，外卖员捡到会说话的猫，1 集」。我会先给故事设定，你确认后再写分集大纲和第 1 集正文。角色与场景图、故事板和视频可以点上方制作按钮，或直接说「拆解资产」「生成形象图」「设计分镜」「生成视频」。画幅、图片/视频模型、角色版式、分镜单段最大时长（15/30/45 秒）、总集数（最高 100 集）、当前集和首帧参考在「制作设置」里选；下方「全剧」一排可写完每集、生成全剧分镜和全剧视频，或点「全剧制作」一次跑完这三步。";
 
 function initialMessages(): Msg[] {
     return [{ id: uid("a"), role: "assistant", text: OPENING }];
@@ -150,33 +174,30 @@ function findMentionedStyle(text: string): DramaStyle | undefined {
 }
 
 function parseEpisodeNumber(text: string): number | null {
-    const match = text.replace(/\s+/g, "").match(/第([0-9]+|[一二三四五六七八九十]+)集/);
+    const match = text.replace(/\s+/g, "").match(/第([0-9]+|[零〇一二三四五六七八九十百]+)集/);
     if (!match) return null;
-    const raw = match[1];
-    const n = /^\d+$/.test(raw) ? Number(raw) : CN_EPISODE[raw];
-    return n && n >= 1 && n <= 10 ? n : null;
+    const n = parseCount(match[1]);
+    return n && n >= 1 && n <= 100 ? n : null;
 }
 
 function parseTotalEpisodeMention(text: string): number | null {
     const t = text.replace(/\s+/g, "");
     const patterns = [
-        /(?:共|总共|一共|全剧|整部)([0-9]+|[一二三四五六七八九十]+)集/,
-        /([0-9]+|[一二三四五六七八九十]+)集(?:短剧|全剧|系列|故事)/,
-        /(?:写|做|拍|出)([0-9]+|[一二三四五六七八九十]+)集/,
+        /(?:共|总共|一共|全剧|整部)([0-9]+|[零〇一二三四五六七八九十百]+)集/,
+        /([0-9]+|[零〇一二三四五六七八九十百]+)集(?:短剧|全剧|系列|故事)/,
+        /(?:写|做|拍|出)([0-9]+|[零〇一二三四五六七八九十百]+)集/,
     ];
     for (const pattern of patterns) {
         const match = t.match(pattern);
         if (!match) continue;
-        const raw = match[1];
-        const n = /^\d+$/.test(raw) ? Number(raw) : CN_EPISODE[raw];
-        if (n && n >= 1 && n <= 10) return n;
+        const n = parseCount(match[1]);
+        if (n && n >= 1 && n <= 100) return n;
     }
-    for (const match of t.matchAll(/([0-9]+|[一二三四五六七八九十]+)集/g)) {
+    for (const match of t.matchAll(/([0-9]+|[零〇一二三四五六七八九十百]+)集/g)) {
         const before = t.slice(0, match.index ?? 0);
         if (before.endsWith("第")) continue;
-        const raw = match[1];
-        const n = /^\d+$/.test(raw) ? Number(raw) : CN_EPISODE[raw];
-        if (n && n >= 1 && n <= 10) return n;
+        const n = parseCount(match[1]);
+        if (n && n >= 1 && n <= 100) return n;
     }
     return null;
 }
@@ -188,7 +209,7 @@ function assetNameOf(assetKey: string) {
 
 function scriptEpisodeTitle(script: string, index: number) {
     const firstLine = script.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "";
-    const title = firstLine.replace(/^第\s*[0-9一二三四五六七八九十]+\s*集[\s:：·.-]*/, "").trim();
+    const title = firstLine.replace(/^第\s*[0-9零〇一二三四五六七八九十百]+\s*集[\s:：·.-]*/, "").trim();
     return (title || `第 ${index} 集`).slice(0, 30);
 }
 
@@ -331,6 +352,8 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
     const [storyboards, setStoryboards] = useState<Record<number, DramaStoryboard>>({});
     const [episode, setEpisode] = useState(1);
     const [totalEpisodes, setTotalEpisodes] = useState(1);
+    const [episodeInput, setEpisodeInput] = useState("1");
+    const [totalEpisodesInput, setTotalEpisodesInput] = useState("1");
     const [episodeScripts, setEpisodeScripts] = useState<Record<number, string>>({});
     const [maxSegmentSeconds, setMaxSegmentSeconds] = useState(15);
     const [characterLayout, setCharacterLayout] = useState<CharacterLayout>("closeup_three_view");
@@ -741,6 +764,29 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
             }
         }
         return { images, notes, imagesMap };
+    }
+
+    useEffect(() => {
+        setTotalEpisodesInput(String(totalEpisodes));
+    }, [totalEpisodes]);
+
+    useEffect(() => {
+        setEpisodeInput(String(episode));
+    }, [episode]);
+
+    function applyCountInput(
+        raw: string,
+        setDraft: (value: string) => void,
+        setValue: (value: number) => void,
+    ) {
+        const digits = raw.replace(/[^\d]/g, "");
+        setDraft(digits);
+        if (!digits) return;
+        const n = Math.min(100, Number(digits));
+        if (n >= 1) {
+            setValue(n);
+            setDraft(String(n));
+        }
     }
 
     async function send() {
@@ -1517,6 +1563,19 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
                                         />
                                     ))}
                                 </ScrollView>
+                                <View style={styles.countRow}>
+                                    <Text style={styles.countLabel}>自定义 1–100 集</Text>
+                                    <Input
+                                        value={totalEpisodesInput}
+                                        onChangeText={(text) =>
+                                            applyCountInput(text, setTotalEpisodesInput, setTotalEpisodes)
+                                        }
+                                        onBlur={() => setTotalEpisodesInput(String(totalEpisodes))}
+                                        keyboardType="number-pad"
+                                        maxLength={3}
+                                        style={styles.countInput}
+                                    />
+                                </View>
                             </SettingRow>
 
                             <SettingRow label="当前集数">
@@ -1530,6 +1589,17 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
                                         />
                                     ))}
                                 </ScrollView>
+                                <View style={styles.countRow}>
+                                    <Text style={styles.countLabel}>自定义当前集</Text>
+                                    <Input
+                                        value={episodeInput}
+                                        onChangeText={(text) => applyCountInput(text, setEpisodeInput, setEpisode)}
+                                        onBlur={() => setEpisodeInput(String(episode))}
+                                        keyboardType="number-pad"
+                                        maxLength={3}
+                                        style={styles.countInput}
+                                    />
+                                </View>
                             </SettingRow>
 
                             <SettingRow label="视频首帧参考">
@@ -1690,5 +1760,8 @@ const useStyles = makeStyles((c) => ({
     settingSection: { gap: gap.xs },
     settingLabel: { color: c.text, fontSize: font.sm, fontWeight: "700" },
     settingsChips: { flexDirection: "row", flexWrap: "wrap", gap: gap.sm },
+    countRow: { flexDirection: "row", alignItems: "center", gap: gap.sm, marginTop: gap.xs },
+    countLabel: { color: c.textDim, fontSize: font.xs },
+    countInput: { width: 74, minHeight: 36, paddingVertical: 4, textAlign: "center" },
     chips: { flexDirection: "row", alignItems: "center", gap: gap.sm, paddingRight: gap.md },
 }));
