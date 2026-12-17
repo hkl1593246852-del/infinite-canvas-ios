@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import * as Clipboard from "expo-clipboard";
+import { Image } from "expo-image";
 import {
     ActivityIndicator,
     Alert,
@@ -30,6 +31,7 @@ import {
     type DramaStyle,
 } from "../lib/drama";
 import { useHaptics } from "../lib/haptics";
+import { styleCoverThumb } from "../lib/novel-styles";
 import { useAppStore, useCatalogEndpoints, useTextBase, useTextKey } from "../lib/store";
 import { font, gap, makeStyles, radius, useColors } from "../lib/theme";
 import { Button, Chip, Input } from "../lib/ui";
@@ -232,6 +234,15 @@ export default function DramaStudio({ embedded = false }: { embedded?: boolean }
                         </Pressable>
                     </View>
                     <Pressable style={styles.styleCurrent} onPress={() => setStyleOpen(true)}>
+                        {style.cover ? (
+                            <Image
+                                source={{ uri: styleCoverThumb(style.cover, 160) }}
+                                style={styles.styleCurrentCover}
+                                contentFit="cover"
+                                transition={120}
+                                cachePolicy="memory-disk"
+                            />
+                        ) : null}
                         <View style={{ flex: 1, minWidth: 0 }}>
                             <Text style={styles.styleCurrentTitle} numberOfLines={1}>
                                 {style.label}
@@ -361,6 +372,7 @@ const useStyles = makeStyles((c) => ({
         borderWidth: 1,
         borderColor: c.border,
     },
+    styleCurrentCover: { width: 46, height: 62, borderRadius: radius.sm, backgroundColor: c.surfaceAlt },
     styleCurrentTitle: { color: c.text, fontSize: font.sm, fontWeight: "700" },
     styleCurrentMeta: { color: c.textDim, fontSize: font.xs },
     styleCurrentAction: { color: c.accent, fontSize: font.xs, fontWeight: "600" },

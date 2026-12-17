@@ -29,6 +29,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import DramaWorkspace from "../DramaWorkspace";
 import { chatCompletion, fetchAgentSkills, fetchUserAgentSkills, pickImageModels, pickTextModels, saveUserAgentSkill, type AgentSkill, type Catalog, type ChatMessage } from "../../lib/api-extra";
 import { imageQualityLabel, imageSizeLabel } from "../../lib/image-settings";
+import { matchSkillsForInput } from "../../lib/agent-skills";
 import { VideoSettingsContent, ImageSettingsContent } from "./gen-settings";
 import { useHaptics } from "../../lib/haptics";
 import { useAppStore } from "../../lib/store";
@@ -308,8 +309,8 @@ export function CanvasAgentPanel({
     const imageModels = useMemo(() => pickImageModels(catalog), [catalog]);
 
     // Skill 列表：通用来自 /api/agent-skills，我的来自 /api/v1/agent-skills（需要登录）
+    // 面板打开时就先拉一次，用户输入时才能按即梦的方式自动加载技能
     useEffect(() => {
-        if (!skillOpen) return;
         let alive = true;
         (async () => {
             const [system, user] = await Promise.all([
@@ -388,14 +389,17 @@ export function CanvasAgentPanel({
             Alert.alert("还没填令牌", "设置里填上 GouGouAPI 令牌。");
             return;
         }
-        const user: Msg = { id: uid(), role: "user", text, refs: [...refs], skills: [...skills] };
+        const manualSkills = skillList.filter((sk) => skills.includes(sk.name));
+        const autoSkills = manualSkills.length ? [] : matchSkillsForInput(text, skillList, 1);
+        const activeSkills = [...manualSkills, ...autoSkills].slice(0, 5);
+        const shownSkills = Array.from(new Set([...skills, ...autoSkills.map((sk) => sk.name)]));
+        const user: Msg = { id: uid(), role: "user", text, refs: [...refs], skills: shownSkills };
         const pending: Msg = { id: uid(), role: "assistant", text: "", busy: true };
         setMsgs((m) => [...m, user, pending]);
         setInput("");
         setRefs([]);
         setBusy(true);
 
-        const activeSkills = skillList.filter((sk) => skills.includes(sk.name));
         const skillBlock = activeSkills.length
             ? `\n\n已启用 Skill：\n${activeSkills.map((sk) => `## ${sk.name}\n${sk.content}`).join("\n\n")}`
             : "";

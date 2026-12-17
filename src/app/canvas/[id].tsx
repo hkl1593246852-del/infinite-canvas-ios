@@ -2530,12 +2530,23 @@ function CanvasScreen() {
                     .join("\n") ||
                 cfg.title;
             const count = Math.max(1, Math.min(8, Number(meta.count ?? 1) || 1));
-            const size = String(meta.size ?? (cfg.type === CanvasNodeType.Panorama ? "2048x1024" : "1024x1024"));
+            const rawSize = String(meta.size ?? (cfg.type === CanvasNodeType.Panorama ? "2048x1024" : "1024x1024"));
+            const size = rawSize === "auto" ? "1024x1024" : resolveRequestSize(rawSize);
+            const quality = typeof meta.quality === "string" && meta.quality !== "auto" ? meta.quality : undefined;
             if (runningNodeIds.has(cfg.id)) {
                 h.warn();
                 return;
             }
             setNodesRunning([cfg.id], true);
+            patch(
+                (p) => ({
+                    ...p,
+                    nodes: p.nodes.map((n) =>
+                        n.id === cfg.id ? { ...n, metadata: { ...n.metadata, status: "loading" as const, progress: 0, errorDetails: undefined } } : n,
+                    ),
+                }),
+                false,
+            );
             try {
                 const items = await generateImages({
                     fitBaseUrl,
@@ -2543,6 +2554,7 @@ function CanvasScreen() {
                     prompt,
                     model: String(meta.model ?? imageModel),
                     size,
+                    quality,
                     n: count,
                 });
                 const uris = items
@@ -2598,13 +2610,70 @@ function CanvasScreen() {
                 h.success();
                 Alert.alert("生成完成", `按配置出了 ${uris.length} 张，已挂在「${cfg.title || "配置节点"}」下。`);
             } catch (e) {
+                const msg = e instanceof Error ? e.message : "未知错误";
+                patch(
+                    (p) => ({
+                        ...p,
+                        nodes: p.nodes.map((n) => (n.id === cfg.id ? { ...n, metadata: { ...n.metadata, status: "error" as const, errorDetails: msg } } : n)),
+                    }),
+                    false,
+                );
                 h.error();
-                Alert.alert("生成失败", e instanceof Error ? e.message : "未知错误");
+                Alert.alert("生成失败", msg);
             } finally {
                 setNodesRunning([cfg.id], false);
             }
         },
         [cameraHint, connections, fitBaseUrl, fitKey, h, imageModel, nodes, patch, runningNodeIds, serverUrl, setNodesRunning],
+    );
+    /** 用文本生图：与网页端 generateImageFromTextNode 一致，新建图像配置节点并连过来，结果挂到配置节点下 */
+    const generateImageFromTextNode = useCallback(
+        (textNode: CanvasNodeData) => {
+            const prompt = String(textNode.metadata?.content || textNode.metadata?.prompt || "").trim();
+            if (!prompt) {
+                h.warn();
+                Alert.alert("文本节点为空", "先给这个文本节点写点内容。");
+                return;
+            }
+            const cfgId = uid("config");
+            const width = 200;
+            const height = 120;
+            const cfgSize = boardSize === "auto" ? "1024x1024" : boardSize;
+            patch((prev) => {
+                const source = prev.nodes.find((n) => n.id === textNode.id) ?? textNode;
+                const position = { x: Math.round(source.position.x + source.width + 90), y: Math.round(source.position.y) };
+                return {
+                    ...prev,
+                    nodes: [
+                        ...prev.nodes.map((n) =>
+                            n.id === textNode.id ? { ...n, metadata: { ...n.metadata, content: prompt, prompt, status: "success" as const } } : n,
+                        ),
+                        {
+                            id: cfgId,
+                            type: CanvasNodeType.Config,
+                            title: "用文本生图",
+                            position,
+                            width,
+                            height,
+                            metadata: {
+                                status: "idle",
+                                generationMode: "image",
+                                prompt: "",
+                                model: imageModel || prefImageModel || "",
+                                size: cfgSize,
+                                count: boardCount,
+                                quality: boardQuality,
+                            },
+                        },
+                    ],
+                    connections: [...prev.connections, { id: uid("conn"), fromNodeId: textNode.id, toNodeId: cfgId }],
+                };
+            });
+            setSelectedIds([cfgId]);
+            setPanelNodeId(null);
+            h.tap();
+        },
+        [boardCount, boardQuality, boardSize, h, imageModel, patch, prefImageModel],
     );
     const minimap = useMemo(() => {
         if (!nodes.length || !stageSize.w) return null;
@@ -5109,7 +5178,7 @@ function CanvasScreen() {
                             key: "generateImage",
                             label: "生图",
                             icon: <ImageIcon size={15} color={c.text} strokeWidth={2} />,
-                            onPress: () => void generateIntoNode(n.id),
+                            onPress: () => generateImageFromTextNode(n),
                         });
                     }
                     if (isConfig) {

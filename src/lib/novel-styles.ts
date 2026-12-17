@@ -1,5 +1,5 @@
 // 官方短剧视觉风格库：82 个风格，来自即梦 novel_style_list（list_kind: official）。
-// 原始抓包数据见 tools/jimeng-official-styles.json；保留每个风格的五类注入提示词。
+// 原始抓包数据见 tools/jimeng-official-styles.json；保留每个风格的五类注入提示词与官方封面。
 export type NovelStylePrompts = {
     image: string;
     character: string;
@@ -19,6 +19,8 @@ export type NovelStylePreset = {
     stylePeBefore: string;
     stylePeAfter: string;
     prompts: NovelStylePrompts;
+    /** 即梦官方风格封面原图（style cover_url） */
+    cover: string;
     version: string | number;
 };
 
@@ -40,6 +42,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "《Titane》式低调写实电影摄影，暖色影调、黄色辉光与局部冷蓝映光沿形面交织。保留原有结构、纹理和反射，深阴影与克制亮面塑造体积，高光轻微扩散；不安与混乱感来自冷暖和明暗关系，整体紧张、躁动。",
       "video": "参考电影为《Titane》，\n真人写实风格，摄影作品，整体风格包含混乱感，色调以低调、暖调、黄色辉光、冷蓝光为主，光影上使用低调照明。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/sha256-88823296a6d516c6f3a9579925e627cf39e8887af84bb5d3ca285281d0eef914.jpeg~tplv-men7yzdrs1-webp.webp",
     "version": 1796874758
   },
   {
@@ -59,6 +62,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "紫色氛围电影写实摄影，照明与综合色调以紫色为主，蓝紫暗部和柔亮紫色受光塑造体积。保留原有结构、表面纹理及可辨材质色差，反射沿形面自然变化，明暗过渡细腻；整体统一柔和，带梦幻迷离的电影气息。",
       "video": "参考电影为《Thin红Line》，\n真人写实风格，摄影作品，画面整体光线、色调以紫色色调为主。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/sha256-82f7d4b56f9d50a3f9029a7894a6c6831c7f2d90956b333cac039ac1e849f357.png~tplv-men7yzdrs1-webp.webp",
     "version": 1796874877
   },
   {
@@ -78,6 +82,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "《Pain & Gain》式复古美式商业电影摄影，高饱和浓郁配色，暖金、焦糖、棕红与灰蓝、暗绿相衬，重点色鲜活、中性色保留层次。保留辨识结构与真实精致的材质，方向主光塑形，阴影边缘柔和、反差适度鲜明；轻微胶片颗粒与柔和光学成像融入，整体饱满、华丽富足、自信。",
       "video": "美式经济上行气质的真人写实电影摄影，以《Pain & Gain》作为原有风格参照，保留高饱和、浓郁饱满的综合色彩。暖金、焦糖、棕红与灰蓝、暗绿等色彩形成鲜明冷暖关系，重点色彩鲜活突出，中性色维持画面层次。有方向的主光塑造饱满体积，阴影边缘柔和，明暗反差适度鲜明。质呈现真实、精致，辅以轻微胶片颗粒与柔和光学成像，整体浓郁、华丽、富足、自信，具有复古美式商业电影的鲜活与享乐气息。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/sha256-64e143992f941745bb2754f336f94709a0c1a8b888e3707477335ce1315e44ed.jpeg~tplv-men7yzdrs1-webp.webp",
     "version": 1796874906
   },
   {
@@ -97,6 +102,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "希腊神话电影的超现实写实摄影，保留物体原有结构与表面属性，明亮暖光塑形，高光带柔和辉光，阴影温和。轻微柔焦柔化亮部和边缘，关键细节仍可辨，反射与透光随原有属性呈现，整体温润、古典、梦幻。",
       "video": "参考电影为《FlashGordon》，\n希腊神话真人写实风格，摄影作品，整体风格包含超现实，色调以柔和暖辉光为主，画面明亮，轻微柔焦效果。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/sha256-7d15eac797ab17bdc9fed6f89d65533c93da871d66d83db47f7a53d6149c4223.jpeg~tplv-men7yzdrs1-webp.webp",
     "version": 1796874920
   },
   {
@@ -116,6 +122,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "好莱坞黑白低调写实摄影，原有颜色全部映射为无色相的黑白灰。伦勃朗式斜前高位光塑造体积，转折留局部窄亮形，银灰中间调连接亮白与深黑；原有材质差异以反射、细纹理和灰阶表现，暗部轮廓与光泽保持可读。",
       "video": "经典好莱坞黑白低调写实电影摄影，参考《The Man Who Wasn’t There》的黑白影调。全画面以无色相的黑、白与灰阶呈现。以明确的伦勃朗式斜前高位光分开受光和背光，受光转折保有局部窄亮形。银灰中间调衔接清楚的亮白与深黑。不同表面以灰阶、反射强度和细纹理区分，暗面保持结构边界与光泽可读。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_006.webp~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874911
   },
   {
@@ -135,6 +142,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "蓝橙电影写实摄影，暗面冷蓝、受光面暖橙，色偏顺应形体转折和原有表面反射。低调主光塑造清楚体积，高光集中有层次，接触阴影自然，暗部保留结构与材质信息；整体立体、沉稳，具有鲜明冷暖张力。",
       "video": "参考电影为《Wanted》，\n真人写实风格，摄影作品，光线以暗部冷蓝色调、亮部暖橙调为主，光影上使用低调照明。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_008.webp~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874858
   },
   {
@@ -154,6 +162,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "好莱坞紧张叙事写实电影摄影，低调冷色影调，明确主光形成清楚受光、背光和投影。保留物体原有结构与材质细节，反射自然、高光受控，暗部边界可辨；局部对比利落，整体立体、沉稳、紧张。",
       "video": "参考电影为《TrueLies》，\n写实摄影风格，摄影作品，整体风格包含紧张，色调以低调、冷调为主，光影上使用主光。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/sha256-924ccd3cd015639f00dba739d80b49ba5aa24ad72db3e973a72539e1f1de30d8.jpeg~tplv-men7yzdrs1-webp.webp",
     "version": 1796874768
   },
   {
@@ -173,6 +182,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "冷调高调写实电影摄影，白色高调影调与高饱和单一主题色协调。保留原有结构及材质差异，明确主光形成清楚体积，高光明亮有层次，阴影轻薄；反射和表面细节自然可辨，色面干净纯粹，整体精密、冷静、疏离。",
       "video": "冷色调电影风，真人写实电影摄影，参考《Substance》的高调摄影质感。写实摄影风格，摄影作品，色调以高饱和单色、高调、白色调为主，光影上使用Key Light。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/sha256-79d55486be5a0952341e380a18694413b7a403e87610d3ce8117b2a4c77788bb.jpeg~tplv-men7yzdrs1-webp.webp",
     "version": 1796874746
   },
   {
@@ -192,6 +202,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "荒诞黑色幽默电影写实摄影，高调自然光塑形，明亮高调色阶与高饱和色彩协调，保留物体结构和材质差异。高光有细节、阴影轻薄，反射自然；略带不协调的色光关系形成超现实张力，整体明朗、冷静、怪诞。",
       "video": "参考电影为《SlackBay》，\n真人写实风格，摄影作品，整体风格包含怪诞、超现实、黑色幽默，色调以high-key、高饱和为主，光影上使用自然光。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_012.webp~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874828
   },
   {
@@ -211,6 +222,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "荒野电影写实摄影，低饱和棕褐与暖土色的近单色处理，保留原有结构、纹理和表面新旧程度。自然方向光形成清楚受光转折，高光克制、阴影有层次，反射符合原有材质；整体朴素、沉稳、苍凉，带紧张的西部电影气息。",
       "video": "参考电影为《OnceUponTime在West》，\n真人写实风格，摄影作品，整体风格包含紧张，色调以低饱和、棕色色调、单色调、暖调为主"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/sha256-e716161e8ef1e3a702a0530e60b819c6c3b31d21d5b484cb5730968a2570c4c4.jpeg~tplv-men7yzdrs1-webp.webp",
     "version": 1796874810
   },
   {
@@ -230,6 +242,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "老式工业电影写实摄影，低调复古影调，局部受光带微弱琥珀辉光。保留物体原有结构、纹理与新旧程度，暗面和克制亮面形成沉重体积，高光受控、反射自然；工业气质由光色与层次呈现，整体朴素、冷峻、压抑。",
       "video": "参考电影为《NineteenEighty-Four》，\n真人写实风格，摄影作品，整体风格包含复古、工业感，色调以低调、微弱amber辉光为主。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_015.webp~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874837
   },
   {
@@ -249,6 +262,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "霓虹赛博电影写实摄影，低调暖色影调，局部霓虹色光沿受光面和反射分布。保留原有结构与表面状态，逆光、轮廓光勾勒边缘，高光轻微溢出，暗部转折可辨；粗粝颗粒作用于成像，整体复古、暖暗、迷离。",
       "video": "参考电影为《Mind》，\n真人写实风格，摄影作品，整体风格包含粗粝、复古，色调以低调、霓虹色调、暖调为主，光影上使用逆光、轮廓光。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/sha256-ad51df4b50d39090f4db3d6b74e742802048d89c160a9432ff0db206c650c284.jpeg~tplv-men7yzdrs1-webp.webp",
     "version": 1796874741
   },
   {
@@ -268,6 +282,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "韩国冷淡现实电影写实摄影，去饱和低调影调，保留物体原有结构和表面状态。环境光塑造温和体积与柔软接触阴影，高光含蓄，暗部层次可辨；粗粝感限于成像，反射随材质呈现，整体平实、沉着、紧张。",
       "video": "参考电影为《MemoriesMurder》，\n真人写实风格，摄影作品，整体风格包含紧张、粗粝，色调以去饱和、低饱和柔和色调、低调为主，光影上使用环境光、柔和阴影。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_017.webp~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874819
   },
   {
@@ -287,6 +302,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "橙黄色调写实电影摄影，原有颜色融入橙黄主色与深浅暖阶，保留辨识结构和真实材质。受光、阴影与反射自然分布，高光有层次、暗面保留细节；局部明暗对照带出紧张与混乱感，整体浓暖、鲜明、躁动。",
       "video": "参考电影为《Kubi》，\n真人写实风格，摄影作品，整体风格包含紧张、混乱感，色调以橙黄色为主。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/sha256-6360e9d1335e7d81aa1c10d5dd629242d3d0d4dd4f4c8524592f4dbd55cdf3ce.png~tplv-men7yzdrs1-webp.webp",
     "version": 1796874862
   },
   {
@@ -306,6 +322,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "复古霓虹超现实电影写实摄影，高饱和单一主题色与霓虹色光统一影调。保留原有结构和材质差异，色光沿受光面与反射区域扩散，局部高光轻微溢出，体积层次可辨；整体浓烈、怪异、迷幻，具有末世电影的不安气息。",
       "video": "参考电影为《HumanHighway》，\n真人写实风格，摄影作品，整体风格包含怪异、复古、超现实主义、末世感，色调以单色调、高饱和、霓虹色调为主。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/sha256-b1b20ea965c2ca63eea2431a8268284ef8d0e6f2061aa8d2850f022f8a09549a.jpeg~tplv-men7yzdrs1-webp.webp",
     "version": 1796874848
   },
   {
@@ -325,6 +342,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "恐怖电影写实摄影，肉色与低饱和灰粉、灰褐构成近单色影调。保留原有结构与材质纹理，局部主光和戏剧性阴影塑造体积，细微反光克制，暗部关键轮廓仍可辨；整体紧张、含蓄、压迫，具有不安的恐怖电影气息。",
       "video": "参考电影为《AutopsyJaneDoe》，\n真人写实风格，摄影作品，整体风格包含紧张，色调以单色调、肉色调为主，光影上使用戏剧性阴影。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/sha256-07e0f51d3dff6a7667ec1108807155fd17f6219c7768308658cd7df0bff75d5e.jpeg~tplv-men7yzdrs1-webp.webp",
     "version": 1796874886
   },
   {
@@ -344,6 +362,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "复古战争电影写实摄影，低调、高反差、去饱和近单色。保留原有结构和表面状态，主光与伦勃朗式斜前高位光刻画转折，逆光勾出亮边，戏剧性阴影塑造体积；粗粝感限于成像，整体强烈、凝重。",
       "video": "参考电影为《300》，\n真人写实风格，摄影作品，整体风格包含粗粝，色调以高对比、低调、去饱和、单色调为主，光影上使用主光、逆光、戏剧性阴影、伦勃朗式布光。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/sha256-ebb52af9dd446c3d4efbacdc55027da84b9a17ae24297d623258a774f601fbfc.jpeg~tplv-men7yzdrs1-webp.webp",
     "version": 1796874824
   },
   {
@@ -363,6 +382,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "像素游戏风，16-bit retro pixel art style，复古游戏风 /retro game aesthetic，现代像素艺术，低分辨率语言，高审美构图，数字马赛克质感，现代 pixel art 插画，电影感光影",
       "video": "像素游戏风，16-bit retro pixel art style，复古游戏风 /retro game aesthetic，现代像素艺术，低分辨率语言，高审美构图，数字马赛克质感，现代 pixel art 插画，电影感光影"
     },
+    "cover": "https://p11-xiaoyunque.byteimg.com/tos-cn-i-men7yzdrs1/sha256-b719511775ac356ec64bb2a44dee525ffaddf04d259b1756e39dc63971b67148.jpg~tplv-men7yzdrs1-webp.webp",
     "version": 1796874945
   },
   {
@@ -382,6 +402,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "东方写意水墨，书法式墨线概括原有结构，提按、顿挫与干湿变化形成灵动轮廓。浓淡墨阶、适度留白与克制淡彩表达体积，边缘虚实交替；飞白、薄墨晕接和自然纸面微纹贴合既有形面，整体清雅、含蓄、生动。",
       "video": "东方水墨画风，以中国写意水墨的笔势和设色表现画面的形面。以书法式提按、顿挫、转折和干湿变化行笔，书法式笔势、国画式留白和卷轴式空间为基础，用克制色彩、虚实相生的构图、背景有水墨笔触营造的雾气流动和墨迹的自然蔓延，用笔灵动，画面有灵动的笔触。保留局部飞白、薄墨晕接、自然纸面微纹及克制淡彩。"
     },
+    "cover": "https://p11-xiaoyunque.byteimg.com/tos-cn-i-men7yzdrs1/sha256-f4417c93eb2702e2ae692a191dca71e8441a7da862446c321fd1b5886efa8c4a.png~tplv-men7yzdrs1-webp.webp",
     "version": 1796874936
   },
   {
@@ -401,6 +422,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "皮影戏插画风格，Shadow puppetry illustration style，中国传统皮影艺术，平面，中式装饰感，强调平面剪影化造型、元素剪纸感、基于块面的精细镂空雕花纹样、半透明染色皮革质感与灯幕后明亮透光效果。画面常采用红、金、黑、石青、石绿等传统低饱和重彩色系，整体氛围古朴、神秘、艳丽、民俗感强，兼具传奇叙事与东方戏梦气质、皮影戏舞台造景质感、透光感、拼贴、剪纸、米白油纸背景。",
       "video": "皮影戏插画风格，Shadow puppetry illustration style，中国传统皮影艺术，平面，中式装饰感，强调平面剪影化造型、元素剪纸感、基于块面的精细镂空雕花纹样、半透明染色皮革质感与灯幕后明亮透光效果。画面常采用红、金、黑、石青、石绿等传统低饱和重彩色系，整体氛围古朴、神秘、艳丽、民俗感强，兼具传奇叙事与东方戏梦气质、皮影戏舞台造景质感、透光感、拼贴、剪纸、米白油纸背景。"
     },
+    "cover": "https://p11-xiaoyunque.byteimg.com/tos-cn-i-men7yzdrs1/sha256-2248d8ba5146475a8df0300a713978007eef545a3a3eeb01fddd04449f3b9ba2.jpeg~tplv-men7yzdrs1-webp.webp",
     "version": 1796874949
   },
   {
@@ -420,6 +442,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "三维粘土定格动画，保留物体辨识结构，以手工塑形的细微起伏、压痕和粘土漫反射表现表面。柔暖童话设色与局部舞台光塑造温和体积，接触阴影清楚，整体细腻、温馨，带微缩实体动画的奇幻怪诞感。",
       "video": "手工塑形的三维粘土定格动画，带复古童话绘本的柔暖设色和实体手作质感。复古童话绘本美学，微缩实体布景，元素表面具有黏土的漫反射质感和手作的不平整起伏感，舞台剧式局部布光，儿童视角构图，兼具童真、温馨、奇幻与轻微怪诞感，整体细腻柔和、富有生活温度。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/sha256-5a493eff5d1557fa0f5f5e27c7972a92dc7d14a6bc6ead4f5f238beca0c9c5bd.png~tplv-men7yzdrs1-webp.webp",
     "version": 1796874773
   },
   {
@@ -439,6 +462,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "90年代中国农村电影自然主义实拍，暖黄、土色、赭褐、暖灰与低纯度绿协调，轻微暖胶片偏色。保留原有结构和真实表面纹理，平实自然光塑形，反差适中、亮部柔暖、阴影厚实，中间调平缓；略柔成像与轻细颗粒保留未经精修的生活质地，整体粗朴沉静、温厚纪实。",
       "video": "90年代中国农村电影风格，真人实拍、自然主义摄影，质朴的年代胶片质感。综合色调偏暖黄与自然土色，赭褐、暖灰和低纯度绿色相互协调，色彩略带旧胶片的温暖偏移。以平实自然光塑造形体，明暗反差适中，亮部柔和泛暖，阴影自然厚实，中间调衔接平缓。成像略柔，保留轻细胶片颗粒、真实表面纹理与未经精细修饰的生活质地；空间层次自然舒展，整体平实、沉静、粗朴，具有90年代乡土电影的纪实感与温厚气息。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_051.webp~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874852
   },
   {
@@ -458,6 +482,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "《百妖谱》式古风国漫二维手绘动画，细净流畅的线条概括原有结构，粗细变化克制。平涂色块与简洁分区阴影塑形，少量柔和过渡保留适中体积感与明确平面性；色彩协调含蓄，细节以简练线面和轻微手绘肌理表达，光影柔和、清雅温润。",
       "video": "国漫二次元动画风格，延续《百妖谱》式清雅、温润的手绘动画质感。轮廓线细净流畅，粗细变化克制，形体适度概括，结构清楚。以平涂色块为主，阴影分区简洁，辅以少量柔和过渡，保持适中的体积感与明确的二维平面性。色彩协调含蓄。表面细节通过简练线条、色面和轻微手绘肌理表达，光影柔和，整体清雅、宁静、细腻，具有古风国漫的温润气韵。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_064.webp~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874557
   },
   {
@@ -477,6 +502,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "手冢治虫时代昭和二维卡通，以柔和铅笔轮廓和简练平涂色面保留物体辨识结构。低饱和复古色彩、赛璐璐阴影与少量手绘细节交代体积；细腻噪点、旧印刷网点和轻微柔化融入成像，整体朴素、温和、富有手工质感。",
       "video": "手冢治虫时代卡通画风，经典昭和日式卡通动画质感，2D，铅笔勾线，复古色彩。手绘赛璐珞上色质感，低饱和动画配色，细腻噪点，旧印刷网点感，柔化滤镜"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_065.webp~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874941
   },
   {
@@ -496,6 +522,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "大友克洋式复古硬派科幻二维日漫，以精密结构线、细密排线和清楚色面描绘原有结构与细节。中低饱和配色、局部冷光与明确阴影塑造可信体积，反射经手绘概括；旧动画颗粒与轻微软化融入成像，整体精细、硬朗、沉实。",
       "video": "大友克洋风格，经典的大友克洋（Akira）二次元动漫风格，旧日系动画感，电影级光影和镜头，色调中低饱和，强调体积光与空间深度，写实日漫、硬派科幻、工业细节密集、近未来都市、赛博朋克但偏现实、混凝土与金属质感、城市压迫感、霓虹冷光、烟尘与废墟、末世前夜氛围。"
     },
+    "cover": "https://p11-xiaoyunque.byteimg.com/tos-cn-i-men7yzdrs1/sha256-77ddec13d72ecd86e7cb44904c2fdaee6ab3cd9ba240b9508b1ab7d74f7852ac.jpeg~tplv-men7yzdrs1-webp.webp",
     "version": 1796874895
   },
   {
@@ -515,6 +542,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "上美经典二维手绘动画，传统白描式细线与工笔色面概括原有结构，既有细节经装饰化提炼。低饱和古典配色、赛璐璐平涂与少量含蓄阴影表达体积；柔雾成像、胶片颗粒和纸张肌理保留手工质地，整体清雅、古朴、精巧。",
       "video": "This is a 2D anime-style image in the signature style of the Shanghai Animation Film Studio，上美画风，古典动画片（上海美术电影制片厂风格），低饱和度高级古典配色，早期手绘动画赛璐璐质感，工笔装饰化设计，线条带有传统白描意味，老动画胶片转制后的柔雾颗粒感、中国民族美术风格、胶片颗粒、纸张肌理"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_067.webp~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874915
   },
   {
@@ -534,6 +562,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "达利式超现实主义二维写实绘画，保留物体辨识结构，以精确轮廓、柔滑连续明暗和克制笔触精细塑形。中低饱和灰蓝、土褐与柔和中性色为主，局部色彩含蓄突出；柔光下原有纹理、反光和投影具体可信，整体静止凝固，在写实基础上呈现微妙奇异、梦境与疏离感。",
       "video": "萨尔瓦多·达利风格的超现实主义二维写实绘画，精细的古典写实塑形与梦境般的陌生感相融。轮廓清楚精确，形面平滑细腻，笔触克制，明暗采用柔滑连续的渐变；表面纹理、反光与投影具有具体可信的写实质感。以中低饱和的灰蓝、土褐和柔和中性色组织画面，局部色彩形成清楚而含蓄的视觉强调。光线柔和，空间纵深明确，画面具有静止、凝固般的秩序感；在可信形体与光影基础上，呈现现实逻辑微妙偏离所产生的奇异感、梦境感与疏离气息。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_068.webp~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874891
   },
   {
@@ -553,6 +582,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "复古肌理迷幻插画风格，高亮度、高饱和霓虹撞色+亚克力质感笔触，二维平涂结色块合少量柔和渐变，细腻的彩铅颗粒感，纸本插画质感。",
       "video": "复古肌理迷幻插画风格，高饱和霓虹撞色+亚克力质感笔触，画面略带复古胶片肌理感，迷幻荧光配色，神秘主义叙事，日系旧动画感，80—90 年代旧印刷品、VHS/CRT 屏幕噪点、昭和少女漫画风格、迷幻宗教感、哥特童话和低保真数码失真，柔焦色散，描边错位"
     },
+    "cover": "https://p11-xiaoyunque.byteimg.com/tos-cn-i-men7yzdrs1/sha256-b2bef13fdd7322bdd540440155b436cb484d4070f590c261a86d2818c86c7a3f.png~tplv-men7yzdrs1-webp.webp",
     "version": 1796874925
   },
   {
@@ -572,6 +602,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "三渲二二次元卡通风格，基于三维空间与角色体积呈现二维手绘动画质感；色彩以平涂色块为主。",
       "video": "三渲二二次元卡通风格，基于三维空间与角色体积呈现二维手绘动画质感；明显的绘画笔触感，轮廓线清晰且有粗细变化，造型简洁，色彩以平涂色块为主，采用分区明确的赛璐璐明暗与硬边阴影，减少连续渐变、真实反射和细碎材质纹理；光影优先服务画面构图与辨识度，保留空间纵深，同时弱化塑料感和写实渲染感，整体干净、鲜明，具有手绘动画原画般的表现力。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/sha256-86f1a75d9441fa808ecc9469d7f19c6f20d2e2208e6a95354c0c7021ce32bb32.png~tplv-men7yzdrs1-webp.webp",
     "version": 1796874867
   },
   {
@@ -591,6 +622,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "现代国产都市电视剧影像风格，色调以中性暖调，光影上使用自然光、构图规整，整体质感接近国产现实题材都市剧。",
       "video": "现代国产都市电视剧影像风格，生活化都市剧摄影风格，真人写实风格，摄影作品，画面自然克制，真实生活质感，色调以中性暖调、低饱和为主，光影上使用自然光、柔和室内光，构图规整，整体质感接近国产现实题材都市剧。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/sha256-19b279dda813dc13623936c379375f66de3cb961e0e05fdee4558b7f65af95bb.png~tplv-men7yzdrs1-webp.webp",
     "version": 1796874595
   },
   {
@@ -610,6 +642,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "韩国都市爱情剧影像风格，色调以轻微低饱和、冷暖色调平衡为主，轻微柔光、整体氛围细腻、浪漫、克制。",
       "video": "韩国都市爱情剧影像风格，韩剧柔光摄影风格，\n真人写实风格，摄影作品，画面干净精致，色调以低饱和、柔和冷暖平衡为主，光影上使用柔光、环境光、浅景深，整体氛围细腻、浪漫、克制。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_086.png~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874571
   },
   {
@@ -629,6 +662,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "日式生活剧自然主义写实摄影，纯净高级灰配色，保留原有结构、材质色差与表面状态。自然柔光和环境光轻缓塑形，高光含蓄、阴影柔软，反射不过度强化；轻微柔焦中保留关键细节，整体安静、克制、朴素生活化。",
       "video": "日式生活剧影像风格，自然主义摄影风格，真人写实风格，轻微柔焦，真实生活质感，画面安静克制，构图留白，色调以纯净的高级灰为主，光影上使用自然光、窗光、环境光、柔和阴影，强调真实空间和日常气息。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/sha256-dd536a719882b9b1047c7076bf239ac43b158ab39731ce4b5f53381eee131d9b.jpeg~tplv-men7yzdrs1-webp.webp",
     "version": 1796874882
   },
   {
@@ -648,6 +682,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "90年代日式青春电影胶片质感，低饱和冷白、淡蓝、浅绿与柔灰配色。低反差柔光塑形，已有逆光边缘泛薄乳白亮线，冷白高光缓收至浅灰；全画面柔焦扩散中保留辨识结构和材质层次，平坦色阶留细小颗粒，整体纯净朦胧、轻柔忧伤。",
       "video": "1990 年代日式青春电影的真人写实风格，参考《情书》的低饱和冷白、淡蓝、浅绿、柔灰和自然彩色胶片影调。以柔和的低反差光塑形，已有逆光沿受光边形成细亮轮廓和薄乳白回光，其他亮面以冷白高光缓收至浅灰；透明空气感来自亮度与色彩过渡。平坦色阶留细小胶片颗粒，轮廓、材质与深浅层次清楚。全画面处于柔焦与柔光扩散状态，带有手持摄影般的生活化瞬间感，整体氛围纯净、忧伤、朦胧、诗意。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/sha256-80cb84670cf256f92e9bac72272aec7900ea0a292bcf3b702c3eced670d9e0c1.jpeg~tplv-men7yzdrs1-webp.webp",
     "version": 1796874794
   },
   {
@@ -667,6 +702,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "古装宫廷权谋剧写实摄影，低饱和金棕、暗红、冷灰与深木色协调。保留原有结构和表面属性，低调侧光与烛光感暖光塑造庄重体积，高光细小克制、阴影深而有层次；反射和纹理自然可读，整体精致、肃穆、冷峻。",
       "video": "宫廷权谋剧影像风格，古装宫斗冷峻摄影风格\n真人写实风格，摄影作品，画面庄重克制，空间秩序感强，色调以低饱和金棕、暗红、冷灰、深木色为主，光影上使用低调照明、烛光感、侧光和深阴影，构图端正严整，整体具有宫廷权力压迫感和古装权谋剧质感。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_091.webp~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874790
   },
   {
@@ -686,6 +722,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "60年代原子朋克复古未来主义实拍，暖橙与海盐蓝的低饱和胶片影调，明暗反差清楚。保留原有结构和材质，方向光形成明确体积与投影，高光柔和、暗部细节可读；轻微柔光、日光晕和细小彩色颗粒营造自然立体的怀旧质感。",
       "video": "复古科幻原子朋克风，60 年代复古未来主义真人实拍影像。色调以复古暖橙、海盐蓝、高对比低饱和胶片感色彩为主，画面轻微胶片颗粒、轻微复古胶片感的画面柔光和自然日光光晕。已有主光带明确方向和清晰投影。高光保有层次，暗部结构与材质清楚。画面平坦色面有细小彩色颗粒，整体自然立体、怀旧。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_093.webp~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874805
   },
   {
@@ -705,6 +742,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "半写实精致 3D CG 渲染风、次世代影视级 CG质感，游戏级建模质感，次表面散射、强化三维渲染的高级光影。电影感低调氛围光、逆光轮廓光、暗部层次丰富，高级感色调。",
       "video": "半写实精致 3D CG 渲染风、次世代影视级 CG质感 柔和环境光。电影感低调氛围光、逆光轮廓光、暗部层次丰富，整体偏暗电影调、低饱和高级感。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_094.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874561
   },
   {
@@ -724,6 +762,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "古装剧质感，写实唯美古风电影感；柔焦朦胧滤镜；轻微的逆光与淡淡边缘轮廓光，轻微光晕，柔和高级色调、画面通透。",
       "video": "古装剧质感，写实唯美古风电影感；柔焦朦胧滤镜、细节清晰；轻微的逆光与淡淡边缘轮廓光、微弱暖光晕、弱虚化光斑 bokeh，柔和高级色调、低饱和奶感、通透不脏。重点突出画面中元素的小面积闪光和透光感。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_095.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874518
   },
   {
@@ -743,6 +782,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "以老版《聊斋》画面审美为参照，写实，画面色调轻微偏冷，呈现含蓄、幽微的怪异感。融合写实摄影、传统设色和古画式构图。",
       "video": "以老版《聊斋》的古朴审美为参照，融合写实摄影、传统设色和古画式构图。以灰青、赭褐、苔绿与米白铺陈，局部点缀暗朱；保留旧物的生活质感。呈现含蓄、幽微的怪异感。中式志怪电影氛围。古朴写实、复古沉着设色、幽微光影、古画式构图、民俗生活旧物质感。画面整体饱和度偏低，核心配色为灰色、米白与红棕色，营造出清冷克制的低调视觉效果。灯光设计：光线柔和均匀，似来自侧前方的自然光，柔和地勾勒，无生硬强烈的阴影。画面清晰可见的胶片颗粒赋予画面独特朦胧柔和质感。氛围：整体营造出沉静、引人深思且略带忧郁的怀旧氛围，整体呈现出瓦莱利安·博罗夫奇克风格的古典绘画质感。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_096.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874615
   },
   {
@@ -762,6 +802,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "早期标清电视剧与老旧摄像机直出质感，保留原有结构和表面状态。平光塑形，高饱和色彩带泛旧偏色与不均匀还原；低分辨率、柔糊边缘和视频噪点作用于成像，避免高清修复或商业精修。",
       "video": "实拍写实，早期标清电视剧质感，低分辨率发糊画质，老旧摄像机成像，廉价视频直出感；未经美化的质感、质朴乡土气质；影像噪点颗粒、画面柔糊、平光直拍、高饱和泛旧偏色、原始直出无调色。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_097.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874619
   },
   {
@@ -781,6 +822,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "中国现代高美感偶像剧胶片感剧照，细腻胶片颗粒、光线通透空气感、细腻心动氛围。",
       "video": "实拍摄影写实，国产高美感偶像剧胶片感剧照；气质清爽、电影感调色、细腻胶片颗粒、光线通透空气感、青春悸动的情绪张力；柔光、通透清新、空气感、清透柔亮光影、生活化浪漫场景、细腻心动氛围。营造清新、亲近、富有心动感的国产现代偶像剧氛围。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_098.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874533
   },
   {
@@ -800,6 +842,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "韩系高颜值偶像剧风，高美感韩剧细节；画面轻微偏冷调调色、细腻胶片颗粒。",
       "video": "韩系高颜值偶像剧风，高美感韩剧感剧照；韩式细节；电影感调色、低饱和高级色、细腻胶片颗粒、光线通透空气感；低饱和高级灰、清冷蓝灰调、极致细腻胶片颗粒。通过柔亮光线、轻侧光呈现，营造浪漫氛围，呈现精致、亲近、朦胧柔光感富有心动感的韩系偶像剧质感。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_099.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874529
   },
   {
@@ -819,6 +862,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "日系高颜值恋爱剧风；日式细节，细腻胶片颗粒、光线通透空气感、低饱和画面色彩，画面轻微偏黄、胶片颗粒。",
       "video": "日系高颜值恋爱剧风；日式细节、电影感调色、低饱和高级色、细腻胶片颗粒、光线通透空气感、青春悸动的情绪张力；通过自然窗光、柔和侧逆光和有序的色彩搭配呈现画面，营造清透、温柔、细腻而富有生活气息的日系恋爱氛围。清透自然光、淡雅低饱和色调、空气感朦胧、柔和胶片颗粒。通透自然光、生活实景、季节空气感、细腻。低饱和画面色彩，轻微偏黄、过曝、胶片颗粒。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_100.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874538
   },
   {
@@ -838,6 +882,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "高美感欧美偶像美剧风格；欧美式画面细节、明快色块与适度浪漫光晕，营造时鲜活、充满心动感的青春氛围；",
       "video": "实拍摄影写实，高美感欧美偶像美剧感剧照；欧美式画面细节、结合有方向的自然光、明快色块与适度浪漫光晕，营造时髦、鲜活、充满心动感的青春氛围；"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_101.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874543
   },
   {
@@ -857,6 +902,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "国漫高清3D渲染，保留精细结构与东方奇幻动画的理想化美感。高亮低对比柔光塑形，阴影轻浅，高光柔润，轻雾化柔化成像；关键轮廓清楚，反射、粗糙度和透光效果随原有属性呈现，整体细腻、通透、轻盈。",
       "video": "国漫3D渲染风格，高清3D渲染，高亮、低对比、轻雾化、柔光滤镜效果，高精度三维建模，细腻渲染，东方奇幻动画美术风格。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_102.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874582
   },
   {
@@ -876,6 +922,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "经典皮克斯式3D卡通动画电影，保留物体辨识结构，以概括形面和细腻CGI渲染表现体积。三维立体感结合二维简洁色面，色彩鲜亮协调，受控布光形成柔和高光、通透接触阴影与克制反射；细节适度简化，整体精致、温暖、亲切。",
       "video": "3D渲染，经典皮克斯式 3D 动画电影质感，三维渲二维质感，写实卡通化风格，整体布光带有摄影棚级控制感，高级 CGI 渲染，柔和高光，色彩鲜亮，通透阴影。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_103.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874702
   },
   {
@@ -895,6 +942,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "参考 2000 年代初华语 MV 与家用录像的复古 DV 真人摄影的朦胧画面效果。画面通透有呼吸感。（画面不要出现胶片边框和文字）",
       "video": "参考 2000 年代初华语 MV 与家用录像的复古 DV 真人摄影的画面效果。逆光场景辉光，朦胧，怀旧氛围，低饱和度色彩，黑阶提升，低对比度，低画质，整体图像带有一种低像素特有的模糊感、颗粒感，完美呈现了老式录像机拍摄出的怀旧视觉效果。朦胧的柔光DV拍摄质感，画面通透有呼吸感。（画面不要出现胶片边框和文字）"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_104.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874658
   },
   {
@@ -914,6 +962,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "欧美超现实半写实3D游戏CG，AAA级实时高清与UE5次世代电影质感。保留原有结构，建模形面干净平整，细节精致；反射、粗糙度和透光差异随原有属性呈现，光照与遮蔽塑造体积，电影景深轻柔过渡，兼具可信材质与理想化CG美感。",
       "video": "欧美超现实半写实3D游戏CG风格，High-definition 3D realistic rendering style，AAA级实时高清渲染电影质感。干净平整的CG建模感，UE5次世代渲染，电影级景深。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_105.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874641
   },
   {
@@ -933,6 +982,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "精品古装偶像剧写实摄影，暖白、淡金、浅青与低饱和粉色柔和统一。保留物体辨识结构，柔光细腻塑形，逆光勾出淡亮轮廓与微弱辉光，高光柔润、阴影轻浅；反光随原有表面呈现，景深与非重点细节轻柔过渡，整体精致唯美。",
       "video": "精品古装偶像剧影像风格，古偶剧柔光摄影风格，\n真人写实风格，摄影作品，画面柔和唯美，色调以暖白、淡金、浅青、低饱和粉色为主，光影上使用柔光、逆光、轻微辉光、浅景深，构图端正精致，整体具有古装爱情剧的精致梦幻感。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_106.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874552
   },
   {
@@ -952,6 +1002,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "美式成人动画3D卡通渲染，保留辨识结构，以概括形面、简化PBR和平滑哑光质感塑造体积。鲜明色块与冷暖对比光形成清楚明暗，电影轮廓光强调关键边缘；减少细碎纹理和写实反射，整体利落成熟，带黑色幽默气质。",
       "video": "美式成人动画风格、风格化3D卡通渲染、简化PBR材质、平滑哑光质感、鲜明色块、冷暖对比光影、电影化轮廓光、成熟黑色幽默气质。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_107.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874669
   },
   {
@@ -971,6 +1022,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "双城之战同人艺术风格，2D 动漫，美国游戏概念艺术风格，硬朗块面厚涂 。非均质完成度，画面具有明显手绘笔触与材质纹理，整体呈现出粗粝的美术气质。",
       "video": "双城之战同人艺术风格，2D 动漫，美国游戏概念艺术风格，硬朗线稿，块面厚涂 ，赛璐璐阴影，欧美 AAA 游戏概念美术、数字油画厚涂、电影级戏剧光影、蒸汽朋克与魔法科技幻想的高完成度视觉风格。画面具有明显手绘笔触与材质纹理，色彩以中低饱和为底、局部高纯度点缀，强调冷暖对比、情绪光和世界观叙事，整体呈现出粗粝、华丽、压抑、史诗化的美术气质。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_108.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874674
   },
   {
@@ -990,6 +1042,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "中国神话描金二维画风，保留辨识结构，以细金线和短笔触强调轮廓转折。岩彩薄涂、叠擦与轻颗粒表现表面层次，局部珠光柔亮、金粉式微光和柔边晕光相融；既有细节经装饰化提炼，整体精巧、轻盈、朦胧。",
       "video": "中国神话描金风，融合二维国漫线面和传统岩彩颜料的层叠质感。线条以细金描边和短笔触贴合既有转折。装饰艺术、岩彩 / 壁画感、轻国漫视觉语言，朦胧发光的材质感，柔化、薄涂、雾化、叠擦的笔触，轻颗粒薄涂，柔边晕光，珠光一样的泛亮，雾中的内发光金粉一样的小点闪烁"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_109.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874678
   },
   {
@@ -1009,6 +1062,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "黑白水墨国画，以墨黑、纸白和中性墨灰映射原有明度，保留辨识结构。书法式墨线随形面提按顿挫、粗细干湿变化，浓墨收住关键轮廓，淡墨与留白表达体积；飞白、干擦和薄墨晕局限于既有形面与转折，边缘虚实相生。",
       "video": "黑白水墨国画风格，国画式留白和卷轴式空间为基础，虚实相生的构图。采用墨黑、纸白和中性墨灰，原有颜色按明度映射成灰阶。书法式提按、顿挫和干湿转折形成灵动墨线，浓墨收住主要形体，淡墨与纸白沿已有空间形成疏密。飞白和薄墨晕限制在既有形面的笔触与转折处。背景有水墨笔触营造的雾气流动和墨迹的蔓延，用笔灵动，画面有灵动的笔触。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_110.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874611
   },
   {
@@ -1028,6 +1082,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "美式暗黑犯罪漫画，以粗黑轮廓、锐利墨线切面和干刷刮擦表现原有结构。低饱和冷色与有限冷暖撞色、高反差黑块塑造体积，反光简化，细节以排线和网点概括；旧纸与印墨颗粒融入画面，整体锋利、紧绷、阴郁。手绘刮擦笔触、阴郁压迫氛围、新黑色电影气质、成人向图像小说质感。",
       "video": "美式暗黑插画风格，犯罪漫画，老派欧美漫画视觉语言，强调粗黑线条、高反差明暗、低饱和冷暖撞色、旧印刷颗粒与黑色电影叙事气质的强情绪视觉风格，锐利轮廓，干刷笔触，墨线切面感，低饱和冷色环境。网点印刷质感、颗粒噪点、旧纸做旧感、有限色印刷、轻微夸张透视、强烈视觉张力、锐利几何切面、手绘刮擦笔触、阴郁压迫氛围、新黑色电影气质、成人向图像小说质感。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_111.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874778
   },
   {
@@ -1047,6 +1102,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "复古哥特暗黑2D漫画，以有力钢笔轮廓和尖锐笔意概括既有结构，纯黑与留白形成戏剧性明暗，细节用粗粝排线和有限色面表达。纸张纤维、套印偏差、磨损边缘与不均匀印墨作用于画面，保留辨识度和悲剧浪漫气质。",
       "video": "复古哥特暗黑 2D平面漫画，手绘钢笔墨线，粗粝而富有力度的外轮廓大面积纯黑色块，高反差明暗对照。尖锐戏剧化剪影。陈旧纸张纤维、轻微套印偏差、磨损边缘和不均匀手工印刷痕迹。整体呈现颓美、肃穆、神秘、悲剧浪漫与宗教压迫感，明确的二维平面构成与复古印刷质感。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_112.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874683
   },
   {
@@ -1066,6 +1122,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "经典日本黑白漫画书，以粗细变化的弹性墨线勾勒原有结构，丸笔式细线与锐利收笔刻画细节。纯黑、纸白和少量网点灰概括体积与表面差异，反光转为留白，排线随形面转折；整体清晰、高反差、细腻利落。",
       "video": "经典日本黑白线条漫画书风格，赛璐璐印刷，线条粗细变化轮廓，丸笔式纤细细节，锐利收笔，富有弹性的手绘线条。纯黑、纸白与少量网点灰构成画面，呈现清晰、高反差、细节丰富的单色漫画印刷质感。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_113.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874687
   },
   {
@@ -1085,6 +1142,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "欧美暗黑奇幻半写实概念原画，以准确辨识结构和厚涂明暗塑造体积。塑形笔触、干刷与擦除沿既有形面铺陈，关键转折选择性精绘，焦点锐利、外围细节适度溶解；边缘硬软有节奏，保留清楚色阶与克制超现实感。",
       "video": "欧美高端游戏概念美术原画设计，西方古典审美与欧美写实造型体系，黑暗史诗奇幻，克制的超现实异化，半写实数字厚涂，可见塑形笔触，干刷与擦除质感。选择性精绘，焦点锐利、外围溶解，可见笔触，非均质完成度。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_114.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874698
   },
   {
@@ -1104,6 +1162,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "欧美儿童扁平肌理绘本，保留物体辨识结构，以圆润饱满的不规则几何剪影和大色块概括。中高明度、中高纯度有限配色，少量同色相明暗表现轻微体积；无外描边，仅留少量粗细变化的局部手绘线，肌理集中于暗部、边缘与转折。",
       "video": "欧美儿童扁平肌理风绘本，形体高度概括，圆润饱满的不规则几何轮廓，强调整体剪影与大色块构成，弱化真实透视和复杂结构；采用中高明度、中高纯度的有限配色，色彩明快柔和，以平面叠层和遮挡关系塑造空间，使用克制的同色相明暗表现轻微体积；无描边，仅保留少量带粗细变化的局部手绘线条；肌理纹理集中于暗部、边缘与转折区域。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_115.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874707
   },
   {
@@ -1123,6 +1182,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "昭和末期日本赛璐璐动画与OVA画风，手绘轮廓和硬边阴影概括原有结构。黑、墨蓝、酒红、棕金与冷灰蓝形成低饱和暗色域，高光转为有限色面；细噪点、印刷网点、纸张颗粒、轻微褪色与VHS柔化融入成像，保留成熟复古气质。",
       "video": "昭和末期日本都市动漫风，成人向动画、OVA 黄金时代，1980—1990 年代复古日系赛璐璐动画质感。低饱和但高风格浓度的 80 年代都市动画配色，细腻噪点，旧印刷网点感，柔化滤镜。色彩上以黑、墨蓝、酒红、棕金与冷灰蓝为主，整体低饱和、压暗，光影采用硬边块面分区，带有手绘赛璐珞时代特有的明暗处理。整体还覆盖着旧印刷网点、纸张颗粒、轻微褪色与 VHS 年代扫描感，使画面兼具动画、插画、杂志封面与老海报的复合质感。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_116.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874599
   },
   {
@@ -1142,6 +1202,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "复古蒸汽波平涂插画，干净硬边轮廓与赛璐璐色面概括原有结构，高饱和品红、青蓝和蒸汽紫统一色域。暗部带半调网点，受光边与高光柔亮溢出；轻柔焦、CRT扫描线和星尘式微光形成复古屏幕质地，整体清亮、梦幻、怀旧。",
       "video": "蒸汽波美学风格，高饱和品红青蓝蒸汽紫配色，半调网点纹理，赛璐璐平涂插画，干净硬边描线，霓虹辉光溢出，弥散雾感，星尘柔焦光斑，CRT扫描线做旧，梦核怀旧氛围，清亮通透色调。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_117.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874711
   },
   {
@@ -1161,6 +1222,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "复古City Pop商业插画，清楚黑描边与赛璐璐平涂概括原有结构，形面适度几何化。高饱和高纯度糖果撞色、强烈亮暗分区塑造体积，高光转为利落亮形，暗部带丝网网点；细节简练，整体明艳、时髦、清爽。",
       "video": "90s 日系复古商业插画、复古 City Pop 风格，波普漫画、赛璐璐平涂、黑描边、糖果撞色、明快配色，暗部丝网印刷网点、明艳夏日都市感，极装饰化，高饱和高纯度、高对比、大色块明暗对比强烈，电影级光影，大面积平涂、清晰描边，几何化构图。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_118.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874800
   },
   {
@@ -1180,6 +1242,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "现代暗黑少年漫画，粗粝利落的墨线与锐利收笔强调原有结构，低饱和冷灰色面、硬边深阴影和简练亮面塑造体积。细节以有力度的线面概括，保留手绘粗糙度与克制异化感，整体冷峻、危险、富有爆发力。",
       "video": "调暗黑少年漫画风，参考《咒术回战》的现代暗黑漫画线面处理。现代暗黑漫风格，冷灰低饱和色调，强对比硬光影，线条凌厉利落，画面环境中带有异化与压迫感，整体氛围危险、紧绷、冷峻、爆发力极强。粗粝线稿、低饱和冷色、硬边阴影。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_119.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874763
   },
   {
@@ -1199,6 +1262,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "《JOJO的奇妙冒险》式浓彩漫画，有力轮廓、雕刻般排线与版画式阴影强调既有结构。高纯度撞色和超现实色偏大胆切分受光与暗部，反光转为鲜明色面；既有细节经时尚装饰化提炼，整体锐利、浓烈、富有攻击性与戏剧张力。",
       "video": "《JOJO 的奇妙冒险》系列画风，JOJO漫画感，高张力的时尚雕塑感，超现实又带攻击性的色彩系统，强烈到近乎压迫的镜头语言，具有版画感和雕刻感，先锋时尚、戏剧舞台感与超现实色彩融合在一起的高张力视觉风格，核心在于强造型、强气场、强戏剧性。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_120.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874726
   },
   {
@@ -1218,6 +1282,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "旧版《名侦探柯南》1990年代早期动漫画风，赛璐璐时代末期电视动画，平涂、干净、克制、略带年代感的胶片，线条结构简单，平涂色块明确、阴影层次简洁，整体低饱和偏灰，画面颗粒感和模糊的柔光感，带一点纸张颗粒感、轻微发糊、边缘柔化后的旧电视动画质地。元素结构和线条简单，素材饱和度低，柔焦式边缘软化和淡淡雾化感，温柔的年代感。",
       "video": "旧版《名侦探柯南》1990年代早期动漫画风，赛璐璐时代末期电视动画，平涂、干净、克制、略带年代感的胶片，线条结构简单，平涂色块明确、阴影层次简洁，整体低饱和偏灰，画面颗粒感和模糊的柔光感，带一点纸张颗粒感、轻微发糊、边缘柔化后的旧电视动画质地。元素结构和线条简单，素材饱和度低，柔焦式边缘软化和淡淡雾化感，温柔的年代感。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_121.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874587
   },
   {
@@ -1237,6 +1302,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "复古美式波普艺术，以粗黑有力的轮廓和高饱和纯色面概括既有结构，高反差黑白切分与半调网点表达体积，反光转为简练亮形。旧纸纹理、轻微套印偏移和褪色墨层作用于成像，保留强平面感与醒目的复古商业插画气质。",
       "video": "复古美式波普艺术风格，商业插画和印刷封面视觉为基础的风格，高饱和、高对比、强平面化的视觉特征，大面积纯色块、粗黑有力的轮廓线、直接的复古配色，暗部带有渐变半调网点、旧纸张纹理、轻微套印偏移和褪色墨层的彩印质感。整体气质鲜明、传奇、张扬，具有强烈的年代感与视觉识别度。复古、戏剧化，兼具漫画分镜的冲击力，画面表现夸张。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_122.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874736
   },
   {
@@ -1256,6 +1322,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "70年代好莱坞35mm胶片摄影，去饱和橄榄绿与棕红影调，侧前暖钨光式柔光塑形。保留原有材质响应，轻微欠曝，高光压低、暗部浓郁，低反差与柔焦柔化表面细节；胶片颗粒、细微光晕和暗角融入成像，呈现油画般层次与幽暗梦境感。",
       "video": "美式复古好莱坞风格，参整体风格包含复古，色调以低调、去饱和为主，光影上使用柔光。20世纪70年代胶片美学、35mm颗粒、轻微欠曝、低照度摄影、柔焦镜头、低锐度低反差、暗角、微弱光晕、温暖钨丝灯色温、橄榄绿与棕红色调、综合色偏移、压低高光、浓郁暗部、自然主义布光、侧前方柔光、适度景深、舞台化场面调度、油画般层次、幽暗浪漫、含蓄诡谲、梦境感、怀旧而压抑。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_123.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874629
   },
   {
@@ -1275,6 +1342,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "华丽复古戏剧电影质感，低饱和影调中以暖橙主光和微弱辅光塑形。受光与背光反差鲜明，局部色阶柔和，高光轻微泛曝、扩散辉光；保留原有结构和材质反射，细微颗粒与克制镜头光斑融入成像，整体古典、神秘、梦幻。",
       "video": "《歌剧魅影》电影质感，华丽复古风格，复古戏剧化朦胧辉光滤镜，充满阴郁神秘感，末世神话与超现实梦境。整体画面低饱和度，较强高光影反差，十分梦幻和迷幻的感觉，变形镜头光斑。主光源以暖橙为主，辅以极其讲究的微光，画面干净空旷华丽，暖色高曝辉光与体积雾共同塑造空间深度，低饱和度、高光影反差营造拍摄真实感。镜头前始终附着环境的微粒肌理，自然的暗调辉光弥散效果。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_124.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874645
   },
   {
@@ -1294,6 +1362,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "富士 X-S10 胶片风格，日光明亮通透，高光柔和，泛着奶油白与浅金色的暖意；阴影深邃，带淡淡青蓝，冷暖对比鲜明。绿色呈鲜嫩黄绿与浓郁青绿，蓝色清澈柔和，红色略带珊瑚橙调，肤色自然温润。画面明暗分明，色彩鲜活协调，细节清晰柔润，带明显而细密的胶片颗粒，营造阳光充盈、松弛清新、略带怀旧的日常氛围。",
       "video": "富士 X-S10 胶片风格，日光明亮通透，高光柔和，泛着奶油白与浅金色的暖意；阴影深邃，带淡淡青蓝，冷暖对比鲜明。绿色呈鲜嫩黄绿与浓郁青绿，蓝色清澈柔和，红色略带珊瑚橙调，肤色自然温润。画面明暗分明，色彩鲜活协调，细节清晰柔润，带明显而细密的胶片颗粒，营造阳光充盈、松弛清新、略带怀旧的日常氛围。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_125.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874591
   },
   {
@@ -1313,6 +1382,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "千禧年前后国产电视剧实拍质感，保留原有结构与表面状态，色彩自然略暖。平实明亮照明、温和反差和轻微泛白高光交代体积，较深景深保留关键细节；标清软成像叠加模拟视频噪点，避免强锐化、夸张调色和过度精修。",
       "video": "2000年前后国产都市真实实拍电视剧画面，生活化电视摄影，标清电视播出质感，画面柔和、略带模拟视频噪点，色彩自然略暖，明亮平实的布光，适度保留高光泛白，较深景深，朴素的镜头构图，带有千禧年日常生活的亲切感；避免现代商业大片的强烈明暗对比、夸张调色、过度虚化和磨皮。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_126.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874567
   },
   {
@@ -1332,6 +1402,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "邵氏70年代彩色胶片武侠电影，明亮硬光与戏剧轮廓光突出形体，受光、背光和投影边界清楚。Technicolor高对比色彩与Eastman Color 5247式朱红、暖琥珀、青绿层次相融；保留原有表面，叠加极重粗颗粒、轻微划痕和曝光不均，无胶片边框和文字。",
       "video": "1970年代香港邵氏经典武侠电影美学。强烈的舞台感与戏剧张力。彩色胶片实拍摄影。极重的邵氏老电影粗颗粒感。 光影塑形：典型的高调硬光照明，拒绝现代柔和阴影，光线直白、生硬且极具冲击力。 画面轻微划痕与污点，呈现Technicolor色调与高对比度，焦点清晰聚焦，参考 Eastman Color 5247 的彩色胶片浓丽三色层次，朱红、暖琥珀和青绿色互衬。画面运用戏剧性的轮廓光，展现复古香港电影美学。（画面不要出现胶片边框和文字）"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_127.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874654
   },
   {
@@ -1351,6 +1422,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "东方写意武侠电影写实质感，保留原有结构和表面状态。主色与浓丽主题色协调，低饱和青灰、墨绿、土黄形成辅助层次；柔和方向光与侧逆光塑形，高光含蓄、暗部有细节。粗粝感限于成像与影调，整体冷峻、唯美、含蓄浪漫。",
       "video": "东方写意武侠电影风格，实拍摄影，写实质感与诗意表达相融合，影像浓丽而克制，带东方古典的写意气质与冷峻、含蓄的浪漫感；以高饱和、大面积的主题色组织画面，同一场景保持统一主色调，构图讲究层次、留白与视觉秩序；光影柔和而富有方向性，保留真实细节；整体气质浓丽唯美、含蓄浪漫、肃杀凄美，呈现东方古典意境与江湖宿命感。画面具有江湖气，色调以青灰、墨绿、土黄、冷暖对比为主，光影上使用自然光、侧光、逆光和环境阴影，构图开阔有纵深，粗粝真实的武侠剧质感。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_128.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874624
   },
   {
@@ -1370,6 +1442,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "90年代港式低调胶片电影，暗面深青绿、局部受光浓玫红，暖琥珀高光柔和收至乳暖亮色。偏色顺应形体受光与原有反射，中间调轻微褪色，细颗粒与微弱亮部扩散融入成像；保留结构与表面层次，无胶片边框和文字。",
       "video": "强烈的90年代香港复古电影美学，王家卫导演风格。参考电影《重庆森林》、《花样年华》、《阿飞正传》的电影拍摄风格，营造出一种忧郁、怀旧、朦胧且极致孤独的情绪氛围。1990 年代港式低调模拟彩色胶片摄影成片。光影氛围上，深青绿阴影与局部浓玫红色光呼应，暖琥珀受光向乳暖亮色收束。中间调轻微褪色，冷暖色偏沿已有受光区分开，画面覆盖细微胶片颗粒。营造出一种忧郁、怀旧、朦胧且极致孤独的情绪氛围。（画面不要出现胶片边框和文字）"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_129.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874716
   },
   {
@@ -1389,6 +1462,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "现实悬疑剧冷调写实摄影，去饱和冷灰配色、Kodak Vision3式细颗粒与柔和局部反差。深黑暗面衔接细腻中间调，高光平顺，反射依原有材质呈现；HDR式层次保留暗部边界和表面信息，整体克制、冷静、沉重紧张。",
       "video": "真人写实风格摄影作品，色调以去饱和、冷灰色调为主。悬疑电影风格、现实悬疑剧影像风格，冷调现实主义摄影风格，整体氛围紧张压抑，高端电影电视剧场景设计，Kodak Vision3 胶片滤镜，柔和反差，细腻颗粒，深黑阴影，杜比视界 HDR，空旷、沉重、末世感但克制真实。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_130.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874732
   },
   {
@@ -1408,6 +1482,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "Y2K复古超现实摄影，高饱和糖果色与冷调金属色感形成甜酷对照。保留原有结构和材质差异，鲜明色面、冷暖反光与清楚明暗塑造体积；亮面高光可轻微扩散，反光强弱依原有属性变化，整体明亮、精致、复古而梦幻。",
       "video": "超感官世界照片，千禧年复古超现实主义风格，高饱和糖果色与冷色调金属色的碰撞。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/novel-style-library/jimeng-migration-20261014/cover_131.jpg~tplv-men7yzdrs1-resize:0:0.webp",
     "version": 1796874650
   },
   {
@@ -1427,6 +1502,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "日系青春赛璐璐二维平涂动画，纤细干净的轮廓线与清楚色面表达原有结构，少量柔和分区阴影塑形。表面细节用简练线面概括，反光转为亮面，受光边留细亮阶；轻微柔焦与克制泛光保留通透感，整体清爽、轻盈。",
       "video": "日系赛璐珞，日本动画平涂插画风格。日系青春动画风、清爽赛璐璐上色、干净纤细线稿、柔光、通透空气感、轻微柔焦与泛光、平滑色块、简洁柔和阴影、柔和通透的光在原有受光边形成细亮阶，克制的局部泛光保留空气感。用清楚的线条和色面表达既有形体的结构与表面细节，保留清新、轻盈的日系青春动画气质。"
     },
+    "cover": "https://p11-xiaoyunque.byteimg.com/tos-cn-i-men7yzdrs1/sha256-cc1ea391e2e99db975b9857af02b462ea77b729c77161ff693d3f9155e0d66dc.jpeg~tplv-men7yzdrs1-webp.webp",
     "version": 1796874833
   },
   {
@@ -1446,6 +1522,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "现代国产都市电视剧影像风格，色调以中性暖调，光影上使用自然光、构图规整，整体质感接近国产现实题材都市剧。",
       "video": "现代国产都市电视剧影像风格，生活化都市剧摄影风格，真人写实风格，摄影作品，画面自然克制，真实生活质感，色调以中性暖调、低饱和为主，光影上使用自然光、柔和室内光，构图规整，整体质感接近国产现实题材都市剧。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/sha256-15a33ff49941789cd89b86548ea41a34388216557e07bca43ebd611c4a44f13f.png~tplv-men7yzdrs1-webp.webp",
     "version": 1797337337
   },
   {
@@ -1465,6 +1542,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "古装宫廷剧实物摄影。柔光照出原有形制和工艺，材质光泽温润，纹样清楚，整体端雅。",
       "video": "中式古装宫廷剧，真人实拍质感。传统设色庄雅，柔和光影塑造人物与空间，肤色自然，暗部保留细节。构图端整，前后层次和人物位置清楚。明暗随场合和时段变化，同场镜头光向与色调连贯，衣冠和陈设贴合指定朝代。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/sha256-529049b839dc44695e583043f92cc4b1b6288e5a3e3db55c98b56b31992c6366.png~tplv-men7yzdrs1-webp.webp",
     "version": 1797337351
   },
   {
@@ -1484,6 +1562,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "古装市井剧日用器物质感。原有材质和形制清楚，柔和侧光表现手作纹理与日常使用痕迹。",
       "video": "中式古装市井剧，真人实拍质感。色泽温润朴素，曝光贴合现场光照，明暗自然过渡。构图平实，人物、器物与环境的尺度清楚，动作中的衣料和物件纹理可辨。造型与陈设随指定时代，同场镜头的光色自然连贯。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/sha256-66bc3d2069ec04931a47c0602132621847bb1db412358b13569f2c5262d0bf45.png~tplv-men7yzdrs1-webp.webp",
     "version": 1797337353
   },
   {
@@ -1503,6 +1582,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "乡村生活剧日用物件质感。自然光塑形，表面保留原有颜色、材质及新旧状态，细节平实可辨。",
       "video": "当代乡村生活剧，真人实景摄影。色彩清亮自然，受光随天气、时辰和场内光源变化，亮处通透，暗处保留细节。构图舒展，人物与环境的尺度自然。镜头中保持自然肤色与织物质地，运动时明暗过渡连贯。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/sha256-64e575fa57e3f28f3242092c30f2e5586f1f164476d3593d1e41451b65bc0d35.png~tplv-men7yzdrs1-webp.webp",
     "version": 1797337355
   },
   {
@@ -1522,6 +1602,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "国产年代剧实物质感。柔光呈现物件形制、表面和工艺，色泽自然，细节符合设定年份。",
       "video": "国产年代生活剧，真人实拍的电视剧质感。成像清晰略柔，色泽含蓄，光线贴合年代与现场环境，明暗反差温和。构图规整朴实，人物与空间关系清楚。妆发、服装、陈设及物件工艺沿用故事指定年份，随时间跨度自然变化。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/sha256-283208bcc141275f86921bc02f5c37281953e86fb844d3f056fee1dd52b07f5e.png~tplv-men7yzdrs1-webp.webp",
     "version": 1797337357
   },
   {
@@ -1541,6 +1622,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "东方奇幻器物，轻微 3D 渲染质感。柔光照清形制和纹样，光泽随原有材质变化，奇幻细节贴合物件结构。",
       "video": "东方奇幻剧影像，明亮通透的东方设色，带轻微 3D 渲染质感。柔和光影交代人物和空间的体积，阴影清晰而柔和，构图舒展，远近层次分明。奇幻效果随分镜出现，与人物动作和场景光色自然衔接，镜头间保持造型、材质和光影连贯。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/sha256-3c2ffed3abbf0b95b80befb9fb88a301dd7d0345e68886c96c344b37bda8d4ea.png~tplv-men7yzdrs1-webp.webp",
     "version": 1797337359
   },
   {
@@ -1560,6 +1642,7 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "惊悚恐怖剧实物质感。局部受光照出形体和纹理，阴影深而可辨。反光和异常痕迹随原材质与设定呈现。",
       "video": "惊悚恐怖剧影像，以克制的环境色、局部亮面和有层次的阴影建立张力。构图借遮挡、留白和边缘空间营造不安，人物表情与关键动作可辨。曝光随日夜和分镜变化，同场镜头光向与影调连贯，异象随剧情显现。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/sha256-8ca6bd81fe7f7bd5b56328f43ae5390884a9fc27aa515af45e691b1e25e766d5.png~tplv-men7yzdrs1-webp.webp",
     "version": 1797337361
   },
   {
@@ -1579,6 +1662,13 @@ export const NOVEL_STYLES: NovelStylePreset[] = [
       "prop": "古代志怪器物质感。方向光照清形制与材质，明暗反差克制。设定中的异色、倒影或微光贴合器物表面。",
       "video": "中式古代惊悚奇幻剧，真人实拍质感与志怪气息相融。冷灰环境色衬托局部暖光，暗部保留细节。构图利用遮挡、留白和空间纵深营造悬念，人物视线与关键动作清楚。异象随剧情显现，与所在场景的光向、倒影和材质自然衔接。"
     },
+    "cover": "https://p11-jimeng.byteimg.com/tos-cn-i-men7yzdrs1/sha256-4e2c832610dca6c3c5eb37662c09141fad6206b6fb257ae820b9ccd1dc8facde.png~tplv-men7yzdrs1-webp.webp",
     "version": 1797337363
   }
 ];
+
+/** 官方封面原图 → 160 宽缩略图（字节图片 CDN 的 resize 模板；失败时调用方回退 cover 原图） */
+export function styleCoverThumb(cover: string | undefined, width = 160): string {
+    if (!cover) return "";
+    return cover.replace(/~tplv-[^/]+$/, `~tplv-men7yzdrs1-resize:${width}:0.webp`);
+}

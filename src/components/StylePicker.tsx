@@ -1,7 +1,9 @@
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
+import { Image } from "expo-image";
 
 import { ALL_DRAMA_STYLES, type DramaStyle } from "../lib/drama";
+import { styleCoverThumb } from "../lib/novel-styles";
 import { useHaptics } from "../lib/haptics";
 import { font, gap, makeStyles, radius, useColors } from "../lib/theme";
 import { Chip, Input } from "../lib/ui";
@@ -73,30 +75,44 @@ export default function StylePicker({
                     keyboardShouldPersistTaps="handled"
                     contentContainerStyle={{ gap: gap.sm, paddingBottom: gap.lg }}
                 >
-                    {filtered.map((s) => (
-                        <Pressable
-                            key={s.key}
-                            style={[
-                                styles.option,
-                                s.key === value.key && { borderColor: c.accent, backgroundColor: c.accentSoft },
-                            ]}
-                            onPress={() => {
-                                h.select();
-                                onSelect(s);
-                                onClose();
-                            }}
-                        >
-                            <View style={{ flex: 1, minWidth: 0 }}>
-                                <Text style={styles.optionTitle} numberOfLines={1}>
-                                    {s.label}
-                                </Text>
-                                <Text style={styles.optionMeta} numberOfLines={1}>
-                                    {s.category} · {s.officialTitle === s.label ? s.styleId : s.officialTitle}
-                                </Text>
-                            </View>
-                            {s.key === value.key ? <Text style={styles.optionCurrent}>当前</Text> : null}
-                        </Pressable>
-                    ))}
+                    <View style={styles.grid}>
+                        {filtered.map((s) => (
+                            <Pressable
+                                key={s.key}
+                                style={[
+                                    styles.option,
+                                    s.key === value.key && { borderColor: c.accent, backgroundColor: c.accentSoft },
+                                ]}
+                                onPress={() => {
+                                    h.select();
+                                    onSelect(s);
+                                    onClose();
+                                }}
+                            >
+                                {s.cover ? (
+                                    <Image
+                                        source={{ uri: styleCoverThumb(s.cover, 320) }}
+                                        style={styles.poster}
+                                        contentFit="cover"
+                                        transition={120}
+                                        cachePolicy="memory-disk"
+                                        recyclingKey={s.key}
+                                    />
+                                ) : (
+                                    <View style={styles.poster} />
+                                )}
+                                <View style={{ paddingHorizontal: 8, paddingTop: 6, gap: 2 }}>
+                                    <Text style={styles.optionTitle} numberOfLines={1}>
+                                        {s.label}
+                                    </Text>
+                                    <Text style={styles.optionMeta} numberOfLines={1}>
+                                        {s.category}
+                                        {s.key === value.key ? " · 当前" : ""}
+                                    </Text>
+                                </View>
+                            </Pressable>
+                        ))}
+                    </View>
                     {filtered.length === 0 ? <Text style={styles.emptyText}>匹配结果为空</Text> : null}
                 </ScrollView>
             </View>
@@ -136,16 +152,17 @@ const useStyles = makeStyles((c) => ({
     },
     closeText: { color: c.textDim, fontSize: font.xs },
     chips: { flexDirection: "row", alignItems: "center", gap: gap.sm, paddingRight: gap.md },
+    grid: { flexDirection: "row", flexWrap: "wrap", gap: gap.sm },
     option: {
-        flexDirection: "row",
-        alignItems: "center",
-        gap: gap.sm,
-        padding: gap.sm,
+        width: "48%",
         borderRadius: radius.md,
         backgroundColor: c.surfaceAlt,
         borderWidth: 1,
         borderColor: c.border,
+        overflow: "hidden",
+        paddingBottom: 8,
     },
+    poster: { width: "100%", aspectRatio: 3 / 4, backgroundColor: c.surfaceAlt },
     optionTitle: { color: c.text, fontSize: font.sm, fontWeight: "600" },
     optionMeta: { color: c.textDim, fontSize: font.xs },
     optionCurrent: { color: c.accent, fontSize: font.xs, fontWeight: "700" },

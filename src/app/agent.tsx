@@ -26,6 +26,7 @@ import {
     type Catalog,
     type ChatMessage,
 } from "../lib/api-extra";
+import { matchSkillsForInput } from "../lib/agent-skills";
 import { useHaptics } from "../lib/haptics";
 import { useAppStore, useCatalogEndpoints, useImageBase, useImageKey, useTextBase, useTextKey } from "../lib/store";
 import { font, gap, makeStyles, radius, useColors } from "../lib/theme";
@@ -290,9 +291,11 @@ export default function AgentScreen() {
         setInput("");
         setBusy(true);
 
-        const selected = skills.filter((s) => skillIds.includes(s.id));
+        const manual = skills.filter((s) => skillIds.includes(s.id));
+        const auto = manual.length ? [] : matchSkillsForInput(content, skills, 1);
+        const selected = [...manual, ...auto];
         const system = selected.length
-            ? `${SYSTEM_PROMPT}\n\n当前启用的 Skill：\n${selected.map((s) => `- ${s.name}：${s.content.slice(0, 400)}`).join("\n")}`
+            ? `${SYSTEM_PROMPT}\n\n当前启用的 Skill：\n${selected.map((s) => `- ${s.name}：${s.content.slice(0, 2000)}`).join("\n")}`
             : SYSTEM_PROMPT;
 
         const history: ChatMessage[] = [

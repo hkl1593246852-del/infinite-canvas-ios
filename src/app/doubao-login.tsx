@@ -7,7 +7,9 @@ import {
     dolaCancelLogin,
     dolaListAccounts,
     dolaListJobs,
+    dolaPreferAccount,
     dolaRefreshQr,
+    dolaSetAccountScheduling,
     dolaStartDoubaoQr,
     DolaAdminError,
     nextDolaAccountName,
@@ -189,6 +191,45 @@ export default function DoubaoLoginScreen() {
         };
     }, [connected, h, jobName, targetBase, token]);
 
+    /** 切换优先账号：号池派单时优先用这一只 */
+    const togglePrefer = useCallback(
+        async (row: DolaAccount) => {
+            setBusy(`prefer:${row.name}`);
+            setError("");
+            try {
+                await dolaPreferAccount(targetBase(), token, row.name, !row.preferred);
+                const list = await dolaListAccounts(targetBase(), token);
+                setAccounts(list);
+                setMessage(row.preferred ? `${row.name} 已取消优先` : `${row.name} 已设为优先账号`);
+            } catch (e) {
+                setError(e instanceof Error ? e.message : "切换优先账号失败");
+            } finally {
+                setBusy(null);
+            }
+        },
+        [targetBase, token],
+    );
+
+    /** 启用/停用账号：停用后号池不派单 */
+    const toggleScheduling = useCallback(
+        async (row: DolaAccount) => {
+            const next = row.scheduling === false;
+            setBusy(`schedule:${row.name}`);
+            setError("");
+            try {
+                await dolaSetAccountScheduling(targetBase(), token, row.name, next);
+                const list = await dolaListAccounts(targetBase(), token);
+                setAccounts(list);
+                setMessage(next ? `${row.name} 已启用` : `${row.name} 已停用`);
+            } catch (e) {
+                setError(e instanceof Error ? e.message : "切换账号启用状态失败");
+            } finally {
+                setBusy(null);
+            }
+        },
+        [targetBase, token],
+    );
+
     const startQr = useCallback(async () => {
         const target = targetBase();
         if (!connected || !target) return;
@@ -336,21 +377,44 @@ export default function DoubaoLoginScreen() {
                     <Text style={styles.hint}>号池目前是空的。点下方按钮生成二维码，用豆包 App 扫码登录。</Text>
                 ) : (
                     accounts.map((row) => (
-                        <View key={row.name} style={styles.accountRow}>
-                            <View style={{ flex: 1, gap: 2 }}>
-                                <Text style={styles.accountName}>
-                                    {row.name} · {row.site === "dola" ? "Dola" : "豆包"}
-                                </Text>
-                                <Text style={styles.accountMeta} numberOfLines={1}>
-                                    {row.email || "已保存登录态"}
-                                    {typeof row.remaining === "number" && typeof row.limit === "number"
-                                        ? ` · 今日 ${row.used_today ?? 0}/${row.limit}`
-                                        : ""}
+                        <View key={row.name} style={styles.accountCard}>
+                            <View style={styles.accountRow}>
+                                <View style={{ flex: 1, gap: 2 }}>
+                                    <Text style={styles.accountName}>
+                                        {row.name} · {row.site === "dola" ? "Dola" : "豆包"}
+                                    </Text>
+                                    <Text style={styles.accountMeta} numberOfLines={1}>
+                                        {row.email || "已保存登录态"}
+                                        {typeof row.remaining === "number" && typeof row.limit === "number"
+                                            ? ` · 今日 ${row.used_today ?? 0}/${row.limit}`
+                                            : ""}
+                                    </Text>
+                                </View>
+                                <Text style={[styles.badge, row.login_ok === false ? { color: c.danger } : null]}>
+                                    {row.login_ok === false ? "登录态过期" : STATUS_LABEL[row.status ?? ""] || row.status || "正常"}
                                 </Text>
                             </View>
-                            <Text style={[styles.badge, row.login_ok === false ? { color: c.danger } : null]}>
-                                {row.login_ok === false ? "登录态过期" : STATUS_LABEL[row.status ?? ""] || row.status || "正常"}
-                            </Text>
+                            <View style={styles.accountActions}>
+                                {row.preferred ? <Text style={styles.preferTag}>当前优先</Text> : null}
+                                <Pressable
+                                    style={styles.miniBtn}
+                                    disabled={busy !== null}
+                                    onPress={() => void togglePrefer(row)}
+                                >
+                                    <Text style={styles.miniBtnText}>
+                                        {busy === `prefer:${row.name}` ? "处理中…" : row.preferred ? "取消优先" : "设为优先"}
+                                    </Text>
+                                </Pressable>
+                                <Pressable
+                                    style={styles.miniBtn}
+                                    disabled={busy !== null}
+                                    onPress={() => void toggleScheduling(row)}
+                                >
+                                    <Text style={styles.miniBtnText}>
+                                        {busy === `schedule:${row.name}` ? "处理中…" : row.scheduling === false ? "启用" : "停用"}
+                                    </Text>
+                                </Pressable>
+                            </View>
                         </View>
                     ))
                 )}
@@ -399,8 +463,28 @@ const useStyles = makeStyles((c) => ({
     qrPlaceholder: { width: 240, height: 240, alignItems: "center", justifyContent: "center", gap: gap.sm },
     stage: { color: c.text, fontSize: font.sm, lineHeight: 20, textAlign: "center" },
     row: { flexDirection: "row", gap: gap.sm },
-    accountRow: { flexDirection: "row", alignItems: "center", gap: gap.sm, paddingVertical: 6 },
+    accountCard: {
+        gap: 6,
+        paddingVertical: 8,
+        paddingHorizontal: 10,
+        borderRadius: radius.md,
+        borderWidth: 1,
+        borderColor: c.border,
+        backgroundColor: c.surfaceAlt,
+    },
+    accountRow: { flexDirection: "row", alignItems: "center", gap: gap.sm },
     accountName: { color: c.text, fontSize: font.md, fontWeight: "600" },
     accountMeta: { color: c.textFaint, fontSize: font.xs },
     badge: { color: c.accent, fontSize: font.xs, fontWeight: "700" },
+    accountActions: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: gap.sm },
+    preferTag: { color: c.accent, fontSize: font.xs, fontWeight: "700" },
+    miniBtn: {
+        paddingHorizontal: 10,
+        paddingVertical: 5,
+        borderRadius: radius.pill,
+        borderWidth: 1,
+        borderColor: c.border,
+        backgroundColor: c.surface,
+    },
+    miniBtnText: { color: c.textDim, fontSize: font.xs, fontWeight: "600" },
 }));

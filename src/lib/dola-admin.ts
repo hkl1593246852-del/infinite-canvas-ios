@@ -11,6 +11,8 @@ export type DolaAccount = {
     remaining?: number;
     limit?: number;
     used_today?: number;
+    preferred?: boolean;
+    scheduling?: boolean;
 };
 
 /** dola-pool 登录任务（扫码时给二维码、阶段文案和结果） */
@@ -112,6 +114,24 @@ export async function dolaCancelLogin(base: string, token: string, name: string)
     return request<{ ok?: boolean }>(base, `/api/admin/jobs/${encodeURIComponent(name)}/login-cancel`, token, {
         method: "POST",
         body: {},
+    });
+}
+
+/** 设为/取消优先账号（号池派任务时优先选它） */
+export async function dolaPreferAccount(base: string, token: string, name: string, preferred: boolean) {
+    return request<{ ok?: boolean; preferred?: string | null }>(
+        base,
+        `/api/admin/accounts/${encodeURIComponent(name)}/prefer`,
+        token,
+        { method: "POST", body: { preferred } },
+    );
+}
+
+/** 启用/停用某个账号（停用后不参与号池派单） */
+export async function dolaSetAccountScheduling(base: string, token: string, name: string, scheduling: boolean) {
+    return request<{ ok?: boolean }>(base, `/api/admin/accounts/${encodeURIComponent(name)}`, token, {
+        method: "PATCH",
+        body: { scheduling },
     });
 }
 
