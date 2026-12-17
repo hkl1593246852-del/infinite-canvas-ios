@@ -4,12 +4,15 @@ import { ActivityIndicator, Image, Pressable, ScrollView, Text, TextInput, View 
 import {
     deriveDolaBase,
     dolaAdminLogin,
+    dolaAnswerLogin,
     dolaCancelLogin,
     dolaListAccounts,
     dolaListJobs,
     dolaPreferAccount,
     dolaRefreshQr,
     dolaSetAccountScheduling,
+    dolaStartDoubaoCookie,
+    dolaStartDoubaoPhone,
     dolaStartDoubaoQr,
     DolaAdminError,
     nextDolaAccountName,
@@ -20,6 +23,13 @@ import { useHaptics } from "../lib/haptics";
 import { useAppStore } from "../lib/store";
 import { font, gap, makeStyles, radius, useColors } from "../lib/theme";
 import { Button, Section } from "../lib/ui";
+
+const LOGIN_METHODS = [
+    { key: "qr", label: "扫码登录" },
+    { key: "phone", label: "手机号登录" },
+    { key: "cookie", label: "Cookie 导入" },
+] as const;
+type LoginMethod = (typeof LOGIN_METHODS)[number]["key"];
 
 const STATUS_LABEL: Record<string, string> = {
     healthy: "正常",
@@ -56,6 +66,10 @@ export default function DoubaoLoginScreen() {
     const [busy, setBusy] = useState<string | null>(null);
     const [error, setError] = useState("");
     const [message, setMessage] = useState("");
+    const [method, setMethod] = useState<LoginMethod>("qr");
+    const [phone, setPhone] = useState("");
+    const [codeInput, setCodeInput] = useState("");
+    const [cookieText, setCookieText] = useState("");
 
     /** 画布服务器地址异步就绪 / 切换网络后，自动跟随派生地址（手动改过就不再覆盖） */
     useEffect(() => {
@@ -175,8 +189,8 @@ export default function DoubaoLoginScreen() {
                 }
                 if (next.status === "failed" || next.status === "cancelled") {
                     setJobName("");
-                    if (next.status === "failed") setError(next.error || "扫码登录超时，点下方按钮重新生成二维码");
-                    else setMessage("已取消本次扫码登录");
+                    if (next.status === "failed") setError(next.error || "登录超时，重新试一次");
+                    else setMessage("已取消本次登录");
                     return;
                 }
             } catch (e) {
@@ -230,6 +244,77 @@ export default function DoubaoLoginScreen() {
         [targetBase, token],
     );
 
+    const startPhone = useCallback(async () => {
+        const target = targetBase();
+        if (!connected || !target) return;
+        const value = phone.trim();
+        if (!/^1\d{10}$/.test(value)) {
+            setError("请填写 11 位手机号");
+            return;
+        }
+        setBusy("phone");
+        setError("");
+        setMessage("");
+        try {
+            const list = await dolaListAccounts(target, token);
+            setAccounts(list);
+            const name = nextDolaAccountName(list);
+            await dolaStartDoubaoPhone(target, token, name, value);
+            setJobName(name);
+            setJob({ kind: "add", site: "doubao", method: "phone", status: "running", phase: "pending", stage: "正在打开豆包手机号登录" });
+        } catch (e) {
+            setError(e instanceof Error ? e.message : "发起手机号登录失败");
+        } finally {
+            setBusy(null);
+        }
+    }, [connected, phone, targetBase, token]);
+
+    const startCookie = useCallback(async () => {
+        const target = targetBase();
+        if (!connected || !target) return;
+        const value = cookieText.trim();
+        if (!value) {
+            setError("先粘贴豆包 Cookie JSON");
+            return;
+        }
+        setBusy("cookie");
+        setError("");
+        setMessage("");
+        try {
+            const list = await dolaListAccounts(target, token);
+            setAccounts(list);
+            const name = nextDolaAccountName(list);
+            await dolaStartDoubaoCookie(target, token, name, value);
+            setJobName(name);
+            setJob({ kind: "add", site: "doubao", method: "cookie", status: "running", phase: "pending", stage: "正在导入 Cookie" });
+            setCookieText("");
+        } catch (e) {
+            setError(e instanceof Error ? e.message : "导入 Cookie 失败");
+        } finally {
+            setBusy(null);
+        }
+    }, [connected, cookieText, targetBase, token]);
+
+    const submitCode = useCallback(async () => {
+        if (!jobName || job?.challenge?.kind !== "code") return;
+        const value = codeInput.trim();
+        if (!/^\d{6}$/.test(value)) {
+            setError("请输入 6 位短信验证码");
+            return;
+        }
+        setBusy("answer");
+        setError("");
+        try {
+            await dolaAnswerLogin(targetBase(), token, jobName, job.challenge.id, value);
+            setCodeInput("");
+            setMessage("验证码已提交，等待登录结果");
+        } catch (e) {
+            setError(e instanceof Error ? e.message : "提交验证码失败");
+        } finally {
+            setBusy(null);
+        }
+    }, [codeInput, job, jobName, targetBase, token]);
+
     const startQr = useCallback(async () => {
         const target = targetBase();
         if (!connected || !target) return;
@@ -280,7 +365,7 @@ export default function DoubaoLoginScreen() {
     return (
         <ScrollView style={styles.root} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
             <Section
-                title="豆包账号 · 扫码登录"
+                title="豆包账号 · 登录"
                 right={
                     <Pressable onPress={() => setShowSettings((v) => !v)} hitSlop={8}>
                         <Text style={styles.link}>{showSettings ? "收起" : "连接设置"}</Text>
@@ -288,7 +373,7 @@ export default function DoubaoLoginScreen() {
                 }
             >
                 <Text style={styles.hint}>
-                    手机直接扫码，无需打开电脑上的 dola-pool 面板。扫码确认后账号自动进入号池，画布和短剧 Agent 的视频生成即可使用。
+                    支持扫码登录、手机号验证码登录、Cookie 导入三种方式，登录成功即进入号池。
                 </Text>
                 {showSettings ? (
                     <View style={{ gap: gap.sm }}>
@@ -338,33 +423,128 @@ export default function DoubaoLoginScreen() {
                         />
                     </View>
                 ) : null}
+                <View style={styles.methodRow}>
+                    {LOGIN_METHODS.map((item) => (
+                        <Pressable
+                            key={item.key}
+                            onPress={() => {
+                                h.tap();
+                                setMethod(item.key);
+                            }}
+                            style={[
+                                styles.methodChip,
+                                method === item.key && { borderColor: c.accent, backgroundColor: c.accentSoft },
+                            ]}
+                        >
+                            <Text style={[styles.methodText, method === item.key && { color: c.accent }]}>{item.label}</Text>
+                        </Pressable>
+                    ))}
+                </View>
+                {method === "qr" ? (
+                    <Button
+                        title={accounts.length ? "扫码登录新账号" : "生成豆包登录二维码"}
+                        busy={busy === "start"}
+                        disabled={!connected || Boolean(jobName)}
+                        onPress={() => void startQr()}
+                    />
+                ) : null}
+                {method === "phone" ? (
+                    <View style={{ gap: gap.sm }}>
+                        <Text style={styles.hint}>填 11 位手机号，点发送；短信验证码在下方输入框填写。</Text>
+                        <TextInput
+                            style={styles.input}
+                            value={phone}
+                            onChangeText={setPhone}
+                            keyboardType="phone-pad"
+                            maxLength={11}
+                            placeholder="请输入手机号"
+                            placeholderTextColor={c.textFaint}
+                        />
+                        <Button
+                            title="发送验证码并登录"
+                            busy={busy === "phone"}
+                            disabled={!connected || Boolean(jobName) || phone.trim().length !== 11}
+                            onPress={() => void startPhone()}
+                        />
+                    </View>
+                ) : null}
+                {method === "cookie" ? (
+                    <View style={{ gap: gap.sm }}>
+                        <Text style={styles.hint}>
+                            粘贴已登录豆包网页版的 Cookie JSON（浏览器导出）。dola-pool 会导入并在线验证登录态。
+                        </Text>
+                        <TextInput
+                            style={[styles.input, styles.cookieInput]}
+                            value={cookieText}
+                            onChangeText={setCookieText}
+                            multiline
+                            autoCapitalize="none"
+                            autoCorrect={false}
+                            placeholder='[{"name":"sessionid","value":"...","domain":".doubao.com"}]'
+                            placeholderTextColor={c.textFaint}
+                        />
+                        <Button
+                            title="导入 Cookie 并登录"
+                            busy={busy === "cookie"}
+                            disabled={!connected || Boolean(jobName) || !cookieText.trim()}
+                            onPress={() => void startCookie()}
+                        />
+                    </View>
+                ) : null}
                 {error ? <Text style={styles.error}>{error}</Text> : null}
                 {message ? <Text style={styles.ok}>{message}</Text> : null}
             </Section>
 
             {jobName ? (
-                <Section title={`扫码登录 · ${jobName}`}>
-                    <View style={styles.qrBox}>
-                        {job?.qr_image ? (
-                            <Image source={{ uri: job.qr_image }} style={styles.qr} resizeMode="contain" />
-                        ) : (
-                            <View style={styles.qrPlaceholder}>
-                                <ActivityIndicator color={c.accent} />
-                                <Text style={styles.hint}>正在获取二维码</Text>
-                            </View>
-                        )}
-                    </View>
-                    <Text style={styles.stage}>{job?.stage || "用豆包 App 扫描上方二维码并确认"}</Text>
-                    <View style={styles.row}>
-                        <View style={{ flex: 1 }}>
-                            <Button
-                                title="刷新二维码"
-                                variant="ghost"
-                                busy={busy === "refresh"}
-                                disabled={!job?.qr_image}
-                                onPress={() => void refreshQr()}
-                            />
+                <Section
+                    title={
+                        job?.method === "phone"
+                            ? `手机号登录 · ${jobName}`
+                            : job?.method === "cookie"
+                              ? `Cookie 导入 · ${jobName}`
+                              : `扫码登录 · ${jobName}`
+                    }
+                >
+                    {job?.method === "qr" || !job?.method ? (
+                        <View style={styles.qrBox}>
+                            {job?.qr_image ? (
+                                <Image source={{ uri: job.qr_image }} style={styles.qr} resizeMode="contain" />
+                            ) : (
+                                <View style={styles.qrPlaceholder}>
+                                    <ActivityIndicator color={c.accent} />
+                                    <Text style={styles.hint}>正在获取二维码</Text>
+                                </View>
+                            )}
                         </View>
+                    ) : null}
+                    <Text style={styles.stage}>{job?.stage || "正在处理登录"}</Text>
+                    {job?.challenge?.kind === "code" ? (
+                        <View style={{ gap: gap.sm }}>
+                            <Text style={styles.hint}>短信验证码已发送，填 6 位验证码完成登录（有效期 5 分钟）。</Text>
+                            <TextInput
+                                style={styles.input}
+                                value={codeInput}
+                                onChangeText={setCodeInput}
+                                keyboardType="number-pad"
+                                maxLength={6}
+                                placeholder="请输入 6 位短信验证码"
+                                placeholderTextColor={c.textFaint}
+                            />
+                            <Button title="提交验证码" busy={busy === "answer"} onPress={() => void submitCode()} />
+                        </View>
+                    ) : null}
+                    <View style={styles.row}>
+                        {job?.method === "qr" ? (
+                            <View style={{ flex: 1 }}>
+                                <Button
+                                    title="刷新二维码"
+                                    variant="ghost"
+                                    busy={busy === "refresh"}
+                                    disabled={!job?.qr_image}
+                                    onPress={() => void refreshQr()}
+                                />
+                            </View>
+                        ) : null}
                         <View style={{ flex: 1 }}>
                             <Button title="取消" variant="ghost" busy={busy === "cancel"} onPress={() => void cancelQr()} />
                         </View>
@@ -374,7 +554,7 @@ export default function DoubaoLoginScreen() {
 
             <Section title={`号池账号 · ${accounts.length}`}>
                 {accounts.length === 0 ? (
-                    <Text style={styles.hint}>号池目前是空的。点下方按钮生成二维码，用豆包 App 扫码登录。</Text>
+                    <Text style={styles.hint}>号池目前是空的。在上面选择登录方式并完成登录。</Text>
                 ) : (
                     accounts.map((row) => (
                         <View key={row.name} style={styles.accountCard}>
@@ -418,13 +598,6 @@ export default function DoubaoLoginScreen() {
                         </View>
                     ))
                 )}
-                {connected && !jobName ? (
-                    <Button
-                        title={accounts.length ? "扫码登录新账号" : "生成豆包登录二维码"}
-                        busy={busy === "start"}
-                        onPress={() => void startQr()}
-                    />
-                ) : null}
                 {!connected ? (
                     <Button
                         title="连接面板"
@@ -456,6 +629,17 @@ const useStyles = makeStyles((c) => ({
         paddingVertical: 10,
     },
     link: { color: c.accent, fontSize: font.sm, fontWeight: "600" },
+    methodRow: { flexDirection: "row", flexWrap: "wrap", gap: gap.sm },
+    methodChip: {
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+        borderRadius: radius.pill,
+        borderWidth: 1,
+        borderColor: c.border,
+        backgroundColor: c.surfaceAlt,
+    },
+    methodText: { color: c.textDim, fontSize: font.sm, fontWeight: "600" },
+    cookieInput: { minHeight: 90, textAlignVertical: "top" },
     error: { color: c.danger, fontSize: font.sm, lineHeight: 19 },
     ok: { color: c.accent, fontSize: font.sm, lineHeight: 19 },
     qrBox: { alignItems: "center", justifyContent: "center", backgroundColor: "#ffffff", borderRadius: radius.lg, padding: gap.md, alignSelf: "center" },

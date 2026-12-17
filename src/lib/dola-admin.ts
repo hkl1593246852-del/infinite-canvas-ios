@@ -27,6 +27,7 @@ export type DolaJob = {
     error?: string;
     qr_image?: string | null;
     qr_updated_at?: number | null;
+    challenge?: { id: string; kind: string; expires_at?: number } | null;
 };
 
 export class DolaAdminError extends Error {
@@ -100,6 +101,30 @@ export async function dolaStartDoubaoQr(base: string, token: string, name: strin
     return request<{ ok?: boolean; job?: string }>(base, "/api/admin/accounts", token, {
         method: "POST",
         body: { site: "doubao", login_method: "qr", name, proxy_id: null },
+    });
+}
+
+/** 豆包手机号 + 短信验证码登录（dola-pool 用浏览器走官网手机号流程） */
+export async function dolaStartDoubaoPhone(base: string, token: string, name: string, phone: string) {
+    return request<{ ok?: boolean; job?: string }>(base, "/api/admin/accounts", token, {
+        method: "POST",
+        body: { site: "doubao", login_method: "phone", name, phone },
+    });
+}
+
+/** 豆包 Cookie 导入登录（官网已登录浏览器导出的 Cookie JSON） */
+export async function dolaStartDoubaoCookie(base: string, token: string, name: string, cookies: string) {
+    return request<{ ok?: boolean; job?: string }>(base, "/api/admin/accounts", token, {
+        method: "POST",
+        body: { site: "doubao", login_method: "cookie", name, cookies },
+    });
+}
+
+/** 提交登录挑战：手机号登录的 6 位短信验证码 */
+export async function dolaAnswerLogin(base: string, token: string, name: string, challengeId: string, code: string) {
+    return request<{ ok?: boolean }>(base, `/api/admin/jobs/${encodeURIComponent(name)}/login-answer`, token, {
+        method: "POST",
+        body: { challenge_id: challengeId, code },
     });
 }
 

@@ -28,8 +28,12 @@ import {
 } from "../lib/api-extra";
 import {
     ALL_DRAMA_STYLES,
+    DRAMA_GENRES,
     DRAMA_STYLES,
     buildDramaChatSystemPrompt,
+    buildDramaEpisodeMessages,
+    buildDramaOutlineMessages,
+    buildDramaSettingMessages,
     type DramaStyle,
 } from "../lib/drama";
 import {
@@ -74,7 +78,7 @@ type Msg = {
     videos?: Attachment[];
 };
 
-type ActionKey = "assets" | "images" | "storyboard" | "video" | "episodes" | "allboards" | "allvideos" | "full";
+type ActionKey = "assets" | "images" | "storyboard" | "video" | "episodes" | "allboards" | "allvideos" | "full" | "script";
 type CharacterLayout = "standing" | "closeup_three_view" | "closeup_headless_three_view";
 
 const CHARACTER_LAYOUTS: { key: CharacterLayout; label: string }[] = [
@@ -133,14 +137,15 @@ function parseCount(raw: string) {
 }
 
 const ACTION_ITEMS: { key: ActionKey; label: string; prompt: string; working: string }[] = [
-    { key: "assets", label: "拆解资产", prompt: "拆解资产", working: "正在拆解角色与场景…" },
-    { key: "images", label: "生成形象图", prompt: "生成形象图", working: "正在生成角色与场景形象图…" },
-    { key: "storyboard", label: "设计分镜", prompt: "设计分镜", working: "正在设计分镜…" },
-    { key: "video", label: "生成视频", prompt: "生成视频", working: "正在生成片段视频…" },
-    { key: "episodes", label: "写完每集", prompt: "写完全剧每集正文", working: "正在写全剧每集剧本…" },
-    { key: "allboards", label: "全剧分镜", prompt: "全剧分镜", working: "正在设计全剧分镜…" },
+    { key: "assets", label: "拆解资产", prompt: "拆解资产", working: "正在拆解角色与场景（技能 novel-asset-design-cli）…" },
+    { key: "images", label: "生成形象图", prompt: "生成形象图", working: "正在生成角色与场景形象图（技能 canvas_cli）…" },
+    { key: "storyboard", label: "设计分镜", prompt: "设计分镜", working: "正在设计分镜（技能 storyboard）…" },
+    { key: "video", label: "生成视频", prompt: "生成视频", working: "正在生成片段视频（工具 run_node → edit_canvas_node）…" },
+    { key: "episodes", label: "写完每集", prompt: "写完全剧每集正文", working: "正在写全剧每集剧本（技能 novel-script-creation）…" },
+    { key: "allboards", label: "全剧分镜", prompt: "全剧分镜", working: "正在设计全剧分镜（技能 storyboard）…" },
     { key: "allvideos", label: "全剧视频", prompt: "全剧视频", working: "正在生成全剧视频…" },
-    { key: "full", label: "全剧制作", prompt: "全剧制作", working: "正在全剧制作…" },
+    { key: "full", label: "全剧制作", prompt: "全剧制作", working: "正在全剧制作（剧本 → 资产 → 分镜 → 视频）…" },
+    { key: "script", label: "写剧本", prompt: "按剧本自由创作技能写故事设定、分集梗概和第 1 集正文", working: "正在加载剧本自由创作技能…" },
 ];
 
 const uid = (p = "m") => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -167,7 +172,20 @@ function detectAction(text: string): ActionKey | null {
     if (/(生成|出|补|画).*(形象图|角色图|场景图)/.test(t) || /补图/.test(t)) return "images";
     if (/(设计|生成|写).*(分镜|故事板)/.test(t)) return "storyboard";
     if (/(生成|出|做).*(视频|片段)/.test(t) || /试拍/.test(t)) return "video";
+    if (/(剧本创作|写剧本|写故事|开始写|开始创作|故事设定|分集梗概|分集大纲|写第.*集|第.*集正文)/.test(t)) return "script";
     return null;
+}
+
+/** 取最近一条真正描述故事的用户消息，用来给剧本技能当故事想法 */
+function pickStoryIdea(messages: Msg[], fallback: string): string {
+    const actionLike = /^(拆解资产|生成形象图|写完全剧|全剧制作|全剧分镜|全剧视频|设计分镜|生成视频|写剧本|剧本创作)/;
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+        const m = messages[i];
+        if (m.role !== "user" || m.busy) continue;
+        const t = m.text.trim();
+        if (t.length >= 6 && !actionLike.test(t)) return t;
+    }
+    return fallback.trim();
 }
 
 function findMentionedStyle(text: string): DramaStyle | undefined {
@@ -909,6 +927,98 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
             const mentionedTotal = parseTotalEpisodeMention(label);
             const totalForTurn = mentionedTotal ?? totalEpisodes;
             if (mentionedTotal) setTotalEpisodes(mentionedTotal);
+
+            if (action === "script") {
+                // 对应即梦短剧 Agent 的真实技能调用：load_skill(novel-script-creation) →
+                // novel_script_generate_story_outline → episode_synopses → episode
+                if (!textBase || !textKey) throw new Error("缺少文本接口配置，先到设置里填写文本 API 与 Key。");
+                const model = textModel || textModels[0] || "gpt-4o-mini";
+                const fromText = triggerText
+                    ? label
+                          .replace(/^(写剧本|剧本创作|写故事|写第.*集正文|写第.*集|故事设定|分集梗概|分集大纲)[：:，,\s]*/, "")
+                          .trim()
+                    : "";
+                const idea = pickStoryIdea(messages, fromText.length >= 6 ? fromText : "");
+                if (!idea) {
+                    finishWorking("先发一句故事想法，再点「写剧本」或说「写剧本」。");
+                    return;
+                }
+                const genre =
+                    DRAMA_GENRES.find((g) => label.includes(g.label) || idea.includes(g.label)) ??
+                    DRAMA_GENRES.find((g) => g.label === "现代") ??
+                    DRAMA_GENRES[0];
+                const draft = { idea, genre, style: styleForTurn, episodes: totalForTurn };
+                updateWorking(
+                    `技能调用：load_skill(SkillName="novel-script-creation")\n工具调用：novel_script_generate_story_outline(episode_count=${totalForTurn})\n正在写故事设定…`,
+                );
+                const setting = (
+                    await chatCompletion({
+                        fitBaseUrl: textBase,
+                        fitKey: textKey,
+                        model,
+                        messages: buildDramaSettingMessages(draft),
+                        temperature: 0.75,
+                    })
+                ).trim();
+                if (!setting) throw new Error("故事设定返回空内容");
+                insertBeforeWorking({
+                    id: uid("a"),
+                    role: "assistant",
+                    text: `故事设定（novel_script_generate_story_outline）\n\n${setting}`,
+                });
+                updateWorking(
+                    `技能调用：novel_script_generate_episode_synopses(episode_count=${totalForTurn})\n正在写分集梗概…`,
+                );
+                const outline = (
+                    await chatCompletion({
+                        fitBaseUrl: textBase,
+                        fitKey: textKey,
+                        model,
+                        messages: buildDramaOutlineMessages(draft, setting),
+                        temperature: 0.75,
+                    })
+                ).trim();
+                if (!outline) throw new Error("分集梗概返回空内容");
+                insertBeforeWorking({
+                    id: uid("a"),
+                    role: "assistant",
+                    text: `分集梗概（novel_script_generate_episode_synopses）\n\n${outline}`,
+                });
+                updateWorking(
+                    `技能调用：novel_script_generate_episode(episode_index=1, episode_scope="outline")\n正在写第 1 集正文…`,
+                );
+                const episodeText = (
+                    await chatCompletion({
+                        fitBaseUrl: textBase,
+                        fitKey: textKey,
+                        model,
+                        messages: buildDramaEpisodeMessages(draft, setting, outline),
+                        temperature: 0.8,
+                    })
+                ).trim();
+                if (!episodeText) throw new Error("第 1 集正文返回空内容");
+                insertBeforeWorking({
+                    id: uid("a"),
+                    role: "assistant",
+                    text: `第 1 集正文（novel_script_generate_episode）\n\n${episodeText}`,
+                });
+                setEpisodeScripts((prev) => ({ ...prev, [1]: episodeText }));
+                setStoryboards((prev) => {
+                    const next = { ...prev };
+                    delete next[1];
+                    return next;
+                });
+                setEpisode(1);
+                if (sink?.addText) {
+                    try {
+                        await sink.addText("第 1 集剧本", episodeText);
+                    } catch {
+                        /* 画布写入失败不影响对话输出 */
+                    }
+                }
+                finishWorking(`技能 novel-script-creation 已执行完：故事设定 → 分集梗概 → 第 1 集正文（${totalForTurn} 集）。`);
+                return;
+            }
 
             if (action === "episodes" || action === "allboards" || action === "allvideos" || action === "full") {
                 if (!textBase || !textKey) throw new Error("缺少文本接口配置，先到设置里填写文本 API 与 Key。");

@@ -60,7 +60,12 @@ export default function StylePicker({
                     onChangeText={setQuery}
                     placeholder="搜索 82 个官方风格名或分类"
                 />
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+                <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    style={styles.chipBar}
+                    contentContainerStyle={styles.chips}
+                >
                     {categories.map((cat) => (
                         <Chip
                             key={cat}
@@ -151,6 +156,7 @@ const useStyles = makeStyles((c) => ({
         borderColor: c.border,
     },
     closeText: { color: c.textDim, fontSize: font.xs },
+    chipBar: { flexGrow: 0, flexShrink: 0, maxHeight: 44 },
     chips: { flexDirection: "row", alignItems: "center", gap: gap.sm, paddingRight: gap.md },
     grid: { flexDirection: "row", flexWrap: "wrap", gap: gap.sm },
     option: {
