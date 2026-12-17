@@ -129,6 +129,7 @@ import { CanvasNodeToolbar, type NodeTool } from "../../components/canvas/node-t
 import { ImageToolbarSettingsModal, type ToolbarSettingTool } from "../../components/canvas/image-toolbar-settings";
 import { SmartToolsSheet } from "../../components/canvas/smart-tools-sheet";
 import { generateJimengImages } from "../../lib/jimeng";
+import { multipartFile } from "../../lib/multipart";
 import { AngleDialog, AudioTrimDialog, CropDialog, MaskEditDialog, SplitDialog, UpscaleDialog } from "../../components/canvas/image-tools-dialogs";
 import { BottomSheet, NodeTypeSheet, SheetList, type SheetItem } from "../../components/canvas/sheets";
 
@@ -3685,11 +3686,8 @@ export default function CanvasScreen() {
                     local = dl.uri;
                 }
                 const form = new FormData();
-                form.append("file", {
-                    uri: local,
-                    name: `source.${ext}`,
-                    type: node.type === CanvasNodeType.Video ? "video/mp4" : "audio/mpeg",
-                } as unknown as Blob);
+                const sourceFile = await multipartFile(local, `source.${ext}`);
+                form.append("file", sourceFile as unknown as Blob);
                 if (trim) {
                     form.append("start", String(trim.start));
                     form.append("end", String(trim.end));

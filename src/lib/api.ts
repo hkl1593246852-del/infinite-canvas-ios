@@ -1,3 +1,4 @@
+import { multipartFile } from "./multipart";
 import type { ApiEnvelope, AuthSession, AuthUser, CanvasProject } from "./types";
 
 export class ApiError extends Error {
@@ -127,27 +128,13 @@ export function storageUrl(baseUrl: string, storageKey: string) {
 /** 把内联图片/视频上传到画布服务器的 /api/v1/files，换成 storageKey，避免项目 JSON 里塞 base64 */
 export async function uploadFileToServer(baseUrl: string, token: string, uri: string, fileName?: string): Promise<string | null> {
     try {
-        const FileSystem = await import("expo-file-system/legacy");
         const form = new FormData();
         const suggested = fileName || `canvas-${Date.now()}`;
         const name = /\.[a-z0-9]{2,5}$/i.test(suggested) ? suggested : `${suggested}.png`;
-        const mime = /\.mp4$/i.test(name)
-            ? "video/mp4"
-            : /\.(mp3|m4a|wav|ogg)$/i.test(name)
-              ? "audio/mpeg"
-              : /\.webp$/i.test(name)
-                ? "image/webp"
-                : /\.jpe?g$/i.test(name)
-                  ? "image/jpeg"
-                  : "image/png";
-        if (uri.startsWith("data:")) {
-            const base64 = uri.slice(uri.indexOf(",") + 1);
-            const path = `${FileSystem.cacheDirectory}${name}`;
-            await FileSystem.writeAsStringAsync(path, base64, { encoding: FileSystem.EncodingType.Base64 });
-            form.append("file", { uri: path, name, type: mime } as unknown as Blob);
-        } else {
-            form.append("file", { uri, name, type: mime } as unknown as Blob);
-        }
+        // Expo winter fetch 要求 FormData 的 part 是真正的 Blob/File，不能是 { uri, name, type }；
+        // multipartFile 会把 data:/网络地址落盘并返回带 bytes()/name/type 的 Expo File。
+        const file = await multipartFile(uri, name);
+        form.append("file", file as unknown as Blob);
         const res = await fetch(`${normalizeBase(baseUrl)}/api/v1/files`, {
             method: "POST",
             headers: { Authorization: `Bearer ${token}` },
@@ -219,19 +206,19 @@ export async function generateImages(req: ImageGenRequest & { timeoutMs?: number
         form.append("size", req.size ?? "1024x1024");
         if (req.quality) form.append("quality", req.quality);
         if (req.format) form.append("output_format", req.format);
-        refs.forEach((uri, i) => {
+        for (let i = 0; i < refs.length; i++) {
+            const uri = refs[i];
             const extMatch = /\.(jpe?g|webp|png|gif)(?:\?|$)/i.exec(uri);
             let ext = extMatch ? extMatch[1].toLowerCase() : "png";
-            let type = ext === "jpg" || ext === "jpeg" ? "image/jpeg" : ext === "webp" ? "image/webp" : ext === "gif" ? "image/gif" : "image/png";
             const dataMime = /^data:([^;]+)/i.exec(uri);
             if (dataMime) {
-                type = dataMime[1];
-                if (type === "image/jpeg") ext = "jpg";
-                else if (type === "image/webp") ext = "webp";
-                else if (type === "image/gif") ext = "gif";
+                if (dataMime[1] === "image/jpeg") ext = "jpg";
+                else if (dataMime[1] === "image/webp") ext = "webp";
+                else if (dataMime[1] === "image/gif") ext = "gif";
             }
-            form.append("image", { uri, name: `ref-${i}.${ext}`, type } as unknown as Blob);
-        });
+            const file = await multipartFile(uri, `ref-${i}.${ext}`);
+            form.append("image", file as unknown as Blob);
+        }
         try {
         const res = await fetch(`${base}/v1/images/edits`, {
             method: "POST",

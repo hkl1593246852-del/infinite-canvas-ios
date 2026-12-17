@@ -1,3 +1,4 @@
+import { File as ExpoFile } from "expo-file-system";
 import * as FileSystem from "expo-file-system/legacy";
 
 import type { ImageGenItem } from "./api";
@@ -65,7 +66,8 @@ export async function generateJimengImages(req: JimengImageRequest): Promise<Ima
             if (typeof req.strength === "number") form.append("sample_strength", String(req.strength));
             for (let i = 0; i < images.length; i++) {
                 const local = await ensureLocalFile(images[i], i);
-                form.append("images", { uri: local.uri, name: local.name, type: local.type } as unknown as Blob);
+                // Expo SDK 57 的 fetch 不认 { uri, name, type }；必须是 Blob/带 bytes() 的 Expo File。
+                form.append("images", new ExpoFile(local.uri) as unknown as Blob);
             }
             res = await fetch(`${base}/v1/images/compositions`, {
                 method: "POST",
