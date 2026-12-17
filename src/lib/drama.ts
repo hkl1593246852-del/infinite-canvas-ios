@@ -1,4 +1,5 @@
 import type { ChatMessage } from "./api-extra";
+import { NOVEL_STYLES, type NovelStylePreset } from "./novel-styles";
 
 /** 短剧剧本的题材选项与各自的写作约束。 */
 export type DramaGenre = {
@@ -7,11 +8,7 @@ export type DramaGenre = {
     instruction: string;
 };
 
-export type DramaStyle = {
-    key: string;
-    label: string;
-    instruction: string;
-};
+export type DramaStyle = NovelStylePreset;
 
 export const DRAMA_GENRES: DramaGenre[] = [
     {
@@ -88,23 +85,15 @@ export const DRAMA_GENRES: DramaGenre[] = [
     },
 ];
 
-export const DRAMA_STYLES: DramaStyle[] = [
-    {
-        key: "cinematic",
-        label: "冷色调电影",
-        instruction: "真人电影质感，低饱和冷调光影，雨夜或冷蓝主光；场景与动作按实拍呈现。",
-    },
-    {
-        key: "anime",
-        label: "日系平涂动漫",
-        instruction: "二维日系平涂动漫质感，线条清晰、色块明快；情绪表达适合动画分镜。",
-    },
-    {
-        key: "3d",
-        label: "3D 卡通动画",
-        instruction: "3D 卡通动画电影质感，立体角色与夸张表演；光影层次丰富。",
-    },
-];
+export const ALL_DRAMA_STYLES: DramaStyle[] = NOVEL_STYLES;
+
+const FEATURED_STYLE_IDS = ["1779094923772_style", "1795094314709_style", "1790247346148_style"];
+
+/** 首次进入时优先展示的 3 个官方风格，其余 79 个从全量风格库选择。 */
+export const DRAMA_STYLES: DramaStyle[] = FEATURED_STYLE_IDS.flatMap((id) => {
+    const found = NOVEL_STYLES.find((s) => s.styleId === id);
+    return found ? [found] : [];
+});
 
 export const EPISODE_OPTIONS = [1, 3, 6, 10];
 

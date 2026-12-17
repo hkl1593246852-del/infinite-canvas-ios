@@ -4,6 +4,7 @@ import {
     ActivityIndicator,
     Alert,
     KeyboardAvoidingView,
+    Modal,
     Platform,
     Pressable,
     ScrollView,
@@ -18,6 +19,7 @@ import {
     type Catalog,
 } from "../lib/api-extra";
 import {
+    ALL_DRAMA_STYLES,
     DRAMA_GENRES,
     DRAMA_STYLES,
     EPISODE_OPTIONS,
@@ -86,6 +88,9 @@ export default function DramaStudio({ embedded = false }: { embedded?: boolean }
     const [setting, setSetting] = useState("");
     const [outline, setOutline] = useState("");
     const [episode, setEpisode] = useState("");
+    const [styleOpen, setStyleOpen] = useState(false);
+    const [styleQuery, setStyleQuery] = useState("");
+    const [styleCategory, setStyleCategory] = useState("全部");
 
     useEffect(() => {
         let alive = true;
@@ -112,6 +117,24 @@ export default function DramaStudio({ embedded = false }: { embedded?: boolean }
         const merged = [...new Set([...list, ...manual])];
         return merged.length ? merged : [textModel || "gpt-4o-mini"];
     }, [catalog, customModels, textModel]);
+
+    const styleCategories = useMemo(
+        () => ["全部", ...Array.from(new Set(ALL_DRAMA_STYLES.map((s) => s.category).filter(Boolean)))],
+        [],
+    );
+
+    const filteredStyles = useMemo(() => {
+        const query = styleQuery.trim().toLowerCase();
+        return ALL_DRAMA_STYLES.filter((s) => {
+            const inCategory = styleCategory === "全部" || s.category === styleCategory;
+            const inQuery =
+                !query ||
+                s.label.toLowerCase().includes(query) ||
+                s.officialTitle.toLowerCase().includes(query) ||
+                s.category.toLowerCase().includes(query);
+            return inCategory && inQuery;
+        });
+    }, [styleCategory, styleQuery]);
 
     const copyText = useCallback(
         async (text: string, label: string) => {
@@ -197,6 +220,7 @@ export default function DramaStudio({ embedded = false }: { embedded?: boolean }
     }, [episodes, genre, h, idea, style, textBase, textKey, textModel, textModels]);
 
     const body = (
+        <>
         <ScrollView
             style={styles.root}
                 contentContainerStyle={styles.content}
@@ -206,7 +230,7 @@ export default function DramaStudio({ embedded = false }: { embedded?: boolean }
                 <View style={styles.hero}>
                     <Text style={styles.heroTitle}>短剧 Agent · 剧本模式</Text>
                     <Text style={styles.heroText}>
-                        题材各自使用独立写作约束；先出故事设定，再出分集大纲，最后写第 1 集正文。
+                        12 种题材、82 个官方画面风格；先出故事设定，再出分集大纲，最后写第 1 集正文。
                     </Text>
                 </View>
 
@@ -221,13 +245,31 @@ export default function DramaStudio({ embedded = false }: { embedded?: boolean }
                 </View>
 
                 <View style={styles.section}>
-                    <Text style={styles.label}>画面风格</Text>
+                    <View style={styles.styleHead}>
+                        <Text style={styles.label}>画面风格</Text>
+                        <Pressable style={styles.styleAllBtn} onPress={() => setStyleOpen(true)}>
+                            <Text style={styles.styleAllText}>全部 {ALL_DRAMA_STYLES.length} 个官方风格</Text>
+                        </Pressable>
+                    </View>
+                    <Pressable style={styles.styleCurrent} onPress={() => setStyleOpen(true)}>
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                            <Text style={styles.styleCurrentTitle} numberOfLines={1}>
+                                {style.label}
+                            </Text>
+                            <Text style={styles.styleCurrentMeta} numberOfLines={1}>
+                                {style.category} · 官方风格
+                            </Text>
+                        </View>
+                        <Text style={styles.styleCurrentAction}>更换</Text>
+                    </Pressable>
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
                         {DRAMA_STYLES.map((s) => (
                             <Chip key={s.key} label={s.label} active={style.key === s.key} onPress={() => setStyle(s)} />
                         ))}
                     </ScrollView>
-                    <Text style={styles.hint}>{style.instruction}</Text>
+                    <Text style={styles.hint} numberOfLines={3}>
+                        {style.instruction}
+                    </Text>
                 </View>
 
                 <View style={styles.section}>
@@ -286,6 +328,71 @@ export default function DramaStudio({ embedded = false }: { embedded?: boolean }
                     <Text style={styles.emptyText}>生成结果会显示在这里。</Text>
                 ) : null}
         </ScrollView>
+        <Modal
+            visible={styleOpen}
+            transparent
+            animationType="slide"
+            onRequestClose={() => setStyleOpen(false)}
+        >
+            <View style={styles.styleModalRoot}>
+                <Pressable style={styles.styleModalBackdrop} onPress={() => setStyleOpen(false)} />
+                <View style={styles.styleModalSheet}>
+                    <View style={styles.styleModalHead}>
+                        <Text style={styles.styleModalTitle}>选择画面风格</Text>
+                        <Pressable style={styles.copyBtn} onPress={() => setStyleOpen(false)}>
+                            <Text style={styles.copyText}>关闭</Text>
+                        </Pressable>
+                    </View>
+                    <Input
+                        value={styleQuery}
+                        onChangeText={setStyleQuery}
+                        placeholder="搜索 82 个官方风格名或分类"
+                    />
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+                        {styleCategories.map((cat) => (
+                            <Chip
+                                key={cat}
+                                label={cat}
+                                active={styleCategory === cat}
+                                onPress={() => setStyleCategory(cat)}
+                            />
+                        ))}
+                    </ScrollView>
+                    <ScrollView
+                        style={{ flex: 1 }}
+                        keyboardShouldPersistTaps="handled"
+                        contentContainerStyle={{ gap: gap.sm, paddingBottom: gap.lg }}
+                    >
+                        {filteredStyles.map((s) => (
+                            <Pressable
+                                key={s.key}
+                                style={[
+                                    styles.styleOption,
+                                    s.key === style.key && { borderColor: c.accent, backgroundColor: c.accentSoft },
+                                ]}
+                                onPress={() => {
+                                    h.select();
+                                    setStyle(s);
+                                    setStyleOpen(false);
+                                }}
+                            >
+                                <View style={{ flex: 1, minWidth: 0 }}>
+                                    <Text style={styles.styleOptionTitle} numberOfLines={1}>
+                                        {s.label}
+                                    </Text>
+                                    <Text style={styles.styleOptionMeta} numberOfLines={1}>
+                                        {s.category} · {s.officialTitle === s.label ? s.styleId : s.officialTitle}
+                                    </Text>
+                                </View>
+                                {s.key === style.key ? <Text style={styles.styleOptionCurrent}>当前</Text> : null}
+                            </Pressable>
+                        ))}
+                        {filteredStyles.length === 0 ? <Text style={styles.emptyText}>匹配结果为空</Text> : null}
+                    </ScrollView>
+                </View>
+            </View>
+        </Modal>
+        </>
     );
     if (embedded) return <View style={styles.root}>{body}</View>;
     return (
@@ -312,6 +419,54 @@ const useStyles = makeStyles((c) => ({
     label: { color: c.text, fontSize: font.sm, fontWeight: "700" },
     hint: { color: c.textDim, fontSize: font.xs, lineHeight: 17 },
     chips: { flexDirection: "row", alignItems: "center", gap: gap.sm, paddingRight: gap.md },
+    styleHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: gap.sm },
+    styleAllBtn: {
+        paddingHorizontal: gap.sm,
+        paddingVertical: 4,
+        borderRadius: radius.pill,
+        backgroundColor: c.surfaceAlt,
+        borderWidth: 1,
+        borderColor: c.border,
+    },
+    styleAllText: { color: c.accent, fontSize: font.xs, fontWeight: "600" },
+    styleCurrent: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: gap.sm,
+        padding: gap.sm,
+        borderRadius: radius.md,
+        backgroundColor: c.surface,
+        borderWidth: 1,
+        borderColor: c.border,
+    },
+    styleCurrentTitle: { color: c.text, fontSize: font.sm, fontWeight: "700" },
+    styleCurrentMeta: { color: c.textDim, fontSize: font.xs },
+    styleCurrentAction: { color: c.accent, fontSize: font.xs, fontWeight: "600" },
+    styleModalRoot: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)", justifyContent: "flex-end" },
+    styleModalBackdrop: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
+    styleModalSheet: {
+        height: "86%",
+        backgroundColor: c.surface,
+        borderTopLeftRadius: radius.lg,
+        borderTopRightRadius: radius.lg,
+        padding: gap.lg,
+        gap: gap.sm,
+    },
+    styleModalHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: gap.sm },
+    styleModalTitle: { color: c.text, fontSize: font.lg, fontWeight: "700" },
+    styleOption: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: gap.sm,
+        padding: gap.sm,
+        borderRadius: radius.md,
+        backgroundColor: c.surfaceAlt,
+        borderWidth: 1,
+        borderColor: c.border,
+    },
+    styleOptionTitle: { color: c.text, fontSize: font.sm, fontWeight: "600" },
+    styleOptionMeta: { color: c.textDim, fontSize: font.xs },
+    styleOptionCurrent: { color: c.accent, fontSize: font.xs, fontWeight: "700" },
     idea: { minHeight: 120, maxHeight: 220, paddingTop: gap.sm, textAlignVertical: "top" },
     progress: { flexDirection: "row", alignItems: "center", gap: gap.sm, paddingHorizontal: gap.xs },
     progressText: { color: c.accent, fontSize: font.sm },
