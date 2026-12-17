@@ -1,5 +1,5 @@
-import DramaStudio from "../components/DramaStudio";
+import DramaWorkspace from "../components/DramaWorkspace";
 
 export default function DramaScreen() {
-    return <DramaStudio />;
+    return <DramaWorkspace />;
 }

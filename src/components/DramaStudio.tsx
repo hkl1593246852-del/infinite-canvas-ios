@@ -4,7 +4,6 @@ import {
     ActivityIndicator,
     Alert,
     KeyboardAvoidingView,
-    Modal,
     Platform,
     Pressable,
     ScrollView,
@@ -34,6 +33,7 @@ import { useHaptics } from "../lib/haptics";
 import { useAppStore, useCatalogEndpoints, useTextBase, useTextKey } from "../lib/store";
 import { font, gap, makeStyles, radius, useColors } from "../lib/theme";
 import { Button, Chip, Input } from "../lib/ui";
+import StylePicker from "./StylePicker";
 
 type Stage = "" | "setting" | "outline" | "episode";
 
@@ -89,8 +89,6 @@ export default function DramaStudio({ embedded = false }: { embedded?: boolean }
     const [outline, setOutline] = useState("");
     const [episode, setEpisode] = useState("");
     const [styleOpen, setStyleOpen] = useState(false);
-    const [styleQuery, setStyleQuery] = useState("");
-    const [styleCategory, setStyleCategory] = useState("全部");
 
     useEffect(() => {
         let alive = true;
@@ -117,24 +115,6 @@ export default function DramaStudio({ embedded = false }: { embedded?: boolean }
         const merged = [...new Set([...list, ...manual])];
         return merged.length ? merged : [textModel || "gpt-4o-mini"];
     }, [catalog, customModels, textModel]);
-
-    const styleCategories = useMemo(
-        () => ["全部", ...Array.from(new Set(ALL_DRAMA_STYLES.map((s) => s.category).filter(Boolean)))],
-        [],
-    );
-
-    const filteredStyles = useMemo(() => {
-        const query = styleQuery.trim().toLowerCase();
-        return ALL_DRAMA_STYLES.filter((s) => {
-            const inCategory = styleCategory === "全部" || s.category === styleCategory;
-            const inQuery =
-                !query ||
-                s.label.toLowerCase().includes(query) ||
-                s.officialTitle.toLowerCase().includes(query) ||
-                s.category.toLowerCase().includes(query);
-            return inCategory && inQuery;
-        });
-    }, [styleCategory, styleQuery]);
 
     const copyText = useCallback(
         async (text: string, label: string) => {
@@ -228,7 +208,7 @@ export default function DramaStudio({ embedded = false }: { embedded?: boolean }
                 showsVerticalScrollIndicator={false}
             >
                 <View style={styles.hero}>
-                    <Text style={styles.heroTitle}>短剧 Agent · 剧本模式</Text>
+                    <Text style={styles.heroTitle}>短剧 Agent · 表单模式</Text>
                     <Text style={styles.heroText}>
                         12 种题材、82 个官方画面风格；先出故事设定，再出分集大纲，最后写第 1 集正文。
                     </Text>
@@ -328,70 +308,12 @@ export default function DramaStudio({ embedded = false }: { embedded?: boolean }
                     <Text style={styles.emptyText}>生成结果会显示在这里。</Text>
                 ) : null}
         </ScrollView>
-        <Modal
+        <StylePicker
             visible={styleOpen}
-            transparent
-            animationType="slide"
-            onRequestClose={() => setStyleOpen(false)}
-        >
-            <View style={styles.styleModalRoot}>
-                <Pressable style={styles.styleModalBackdrop} onPress={() => setStyleOpen(false)} />
-                <View style={styles.styleModalSheet}>
-                    <View style={styles.styleModalHead}>
-                        <Text style={styles.styleModalTitle}>选择画面风格</Text>
-                        <Pressable style={styles.copyBtn} onPress={() => setStyleOpen(false)}>
-                            <Text style={styles.copyText}>关闭</Text>
-                        </Pressable>
-                    </View>
-                    <Input
-                        value={styleQuery}
-                        onChangeText={setStyleQuery}
-                        placeholder="搜索 82 个官方风格名或分类"
-                    />
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-                        {styleCategories.map((cat) => (
-                            <Chip
-                                key={cat}
-                                label={cat}
-                                active={styleCategory === cat}
-                                onPress={() => setStyleCategory(cat)}
-                            />
-                        ))}
-                    </ScrollView>
-                    <ScrollView
-                        style={{ flex: 1 }}
-                        keyboardShouldPersistTaps="handled"
-                        contentContainerStyle={{ gap: gap.sm, paddingBottom: gap.lg }}
-                    >
-                        {filteredStyles.map((s) => (
-                            <Pressable
-                                key={s.key}
-                                style={[
-                                    styles.styleOption,
-                                    s.key === style.key && { borderColor: c.accent, backgroundColor: c.accentSoft },
-                                ]}
-                                onPress={() => {
-                                    h.select();
-                                    setStyle(s);
-                                    setStyleOpen(false);
-                                }}
-                            >
-                                <View style={{ flex: 1, minWidth: 0 }}>
-                                    <Text style={styles.styleOptionTitle} numberOfLines={1}>
-                                        {s.label}
-                                    </Text>
-                                    <Text style={styles.styleOptionMeta} numberOfLines={1}>
-                                        {s.category} · {s.officialTitle === s.label ? s.styleId : s.officialTitle}
-                                    </Text>
-                                </View>
-                                {s.key === style.key ? <Text style={styles.styleOptionCurrent}>当前</Text> : null}
-                            </Pressable>
-                        ))}
-                        {filteredStyles.length === 0 ? <Text style={styles.emptyText}>匹配结果为空</Text> : null}
-                    </ScrollView>
-                </View>
-            </View>
-        </Modal>
+            value={style}
+            onClose={() => setStyleOpen(false)}
+            onSelect={setStyle}
+        />
         </>
     );
     if (embedded) return <View style={styles.root}>{body}</View>;

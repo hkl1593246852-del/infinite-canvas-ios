@@ -26,7 +26,7 @@ import { readAsStringAsync } from "expo-file-system/legacy";
 import { ActivityIndicator, Alert, Animated, Keyboard, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import DramaStudio from "../DramaStudio";
+import DramaWorkspace from "../DramaWorkspace";
 import { chatCompletion, fetchAgentSkills, fetchUserAgentSkills, pickImageModels, pickTextModels, saveUserAgentSkill, type AgentSkill, type Catalog, type ChatMessage } from "../../lib/api-extra";
 import { imageQualityLabel, imageSizeLabel } from "../../lib/image-settings";
 import { VideoSettingsContent, ImageSettingsContent } from "./gen-settings";
@@ -1013,7 +1013,7 @@ export function CanvasAgentPanel({
                             <X size={18} color={c.text} strokeWidth={2} />
                         </Pressable>
                     </View>
-                    <DramaStudio embedded />
+                    <DramaWorkspace />
                 </View>
             </Modal>
         </Animated.View>
