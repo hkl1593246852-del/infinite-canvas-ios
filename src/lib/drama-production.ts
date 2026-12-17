@@ -75,21 +75,25 @@ export function normalizeDramaAssets(raw: unknown): DramaAssets {
     };
 }
 
-export function normalizeStoryboard(raw: unknown, clipSeconds?: number): DramaStoryboard {
+export function normalizeStoryboard(raw: unknown, maxSegmentSeconds?: number): DramaStoryboard {
     const data = (raw ?? {}) as Record<string, unknown>;
     const shots = Array.isArray(data.shots) ? data.shots.slice(0, 10) : [];
-    const fixed = clipSeconds === 5 || clipSeconds === 10 || clipSeconds === 15 ? clipSeconds : undefined;
+    const max = maxSegmentSeconds === 30 || maxSegmentSeconds === 45 ? maxSegmentSeconds : 15;
     const normalized: DramaShot[] = shots
         .map((rawShot, i) => {
             const shot = (rawShot ?? {}) as Record<string, unknown>;
-            const duration = Number(shot.durationSeconds);
+            const parsedDuration = Number(shot.durationSeconds);
+            const duration =
+                Number.isFinite(parsedDuration) && parsedDuration > 0
+                    ? Math.max(4, Math.min(max, Math.round(parsedDuration)))
+                    : Math.min(5, max);
             const refs = Array.isArray(shot.references)
                 ? shot.references.map((x) => cleanText(x, 40)).filter(Boolean)
                 : [];
             return {
                 index: i + 1,
                 title: cleanText(shot.title, 80) || `镜头 ${i + 1}`,
-                durationSeconds: fixed ?? (duration === 10 || duration === 15 ? duration : 5),
+                durationSeconds: duration,
                 summary: cleanText(shot.summary, 400),
                 videoPrompt: cleanText(shot.videoPrompt, 1200),
                 references: refs,
@@ -132,12 +136,67 @@ ${transcript}`,
     ];
 }
 
+function episodePreview(script: string, max = 1600) {
+    const text = script.trim();
+    if (text.length <= max) return text;
+    const head = text.slice(0, 260);
+    const tail = text.slice(-(max - 280));
+    return `${head}\n…\n${tail}`;
+}
+
+export function buildSeriesEpisodeMessages(
+    style: DramaStyle,
+    transcript: string,
+    totalEpisodes: number,
+    episodeIndex: number,
+    written: string[],
+): ChatMessage[] {
+    const previous = written.length
+        ? written
+              .map((script, i) => `第 ${i + 1} 集（已写完）：\n${episodePreview(script)}`)
+              .join("\n\n")
+        : "前集尚未写出。";
+    return [
+        {
+            role: "system",
+            content: `你是短剧全季编剧。按对话中的故事设定、分集大纲和已写剧情，写完一部共 ${totalEpisodes} 集的短剧。本次只写第 ${episodeIndex} 集完整正文，并保证与前后集接得上。
+只输出第 ${episodeIndex} 集正文，格式：
+第 ${episodeIndex} 集 集标题
+
+第 1 场 日 内 场景名
+出场人物：角色名、角色名
+△动作与画面描写
+角色名：台词
+...
+要求：
+- 每集 4～6 场，写出完整场次、动作和台词，覆盖本集主要事件。
+- 沿用对话中的人物姓名、关系、世界观、时间线与伏笔；对话里有第 ${episodeIndex} 集大纲时按大纲写，大纲缺失时按前后剧情补全并保证衔接。
+- 每集结尾留钩；最后一集收束全剧。
+- 只输出剧本正文，去掉解释、说明和 Markdown 围栏。`,
+        },
+        {
+            role: "user",
+            content: `画面风格：${style.label}
+${style.instruction}
+
+当前进度：共 ${totalEpisodes} 集，本次写第 ${episodeIndex} 集。
+
+已写前情：
+${previous}
+
+对话记录：
+${transcript}`,
+        },
+    ];
+}
+
 export function buildStoryboardMessages(
     style: DramaStyle,
     transcript: string,
     assets: DramaAssets | null,
     episodeIndex = 1,
-    clipSeconds = 5,
+    maxSegmentSeconds = 15,
+    episodeScript?: string,
 ): ChatMessage[] {
     const assetSummary = assets
         ? `已拆解资产：
@@ -156,7 +215,7 @@ export function buildStoryboardMessages(
   "shots": [{
     "index": 1,
     "title": "镜头标题",
-    "durationSeconds": ${clipSeconds},
+    "durationSeconds": 8,
     "summary": "画面和动作摘要",
     "videoPrompt": "主体、场景、动作、构图、镜头运动、光线与声音的完整描述",
     "references": ["角色名或场景名"]
@@ -164,7 +223,7 @@ export function buildStoryboardMessages(
 }
 约束：
 - 最多 10 个镜头，覆盖第 ${episodeIndex} 集的主要情节。
-- durationSeconds 固定为 ${clipSeconds}。
+- durationSeconds 取 4 到 ${maxSegmentSeconds} 秒之间的整数，单个镜头上限 ${maxSegmentSeconds} 秒；按内容决定长度，优先 5–15 秒短镜头。
 - references 填角色和场景名，便于后续引用已生成的形象图。
 - 只输出 JSON 对象本身，去掉 Markdown 代码围栏。`,
         },
@@ -174,7 +233,8 @@ export function buildStoryboardMessages(
 ${style.instruction}
 ${assetSummary}
 
-当前设计：第 ${episodeIndex} 集；单段时长 ${clipSeconds} 秒。
+当前设计：第 ${episodeIndex} 集；单个镜头时长上限 ${maxSegmentSeconds} 秒。
+${episodeScript ? `第 ${episodeIndex} 集正文：\n${episodeScript}` : ""}
 
 对话记录：
 ${transcript}`,
