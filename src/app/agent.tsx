@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useRouter } from "expo-router";
 import * as MediaLibrary from "expo-media-library";
 import {
     ActivityIndicator,
@@ -85,6 +86,7 @@ export default function AgentScreen() {
     const styles = useStyles();
     const c = useColors();
     const h = useHaptics();
+    const router = useRouter();
     const serverUrl = useAppStore((s) => s.serverUrl);
     const token = useAppStore((s) => s.token);
     const fitBaseUrl = useTextBase();
@@ -386,6 +388,9 @@ export default function AgentScreen() {
         <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === "ios" ? "padding" : undefined}>
             <View style={styles.topRow}>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: gap.sm }}>
+                    <Pressable style={[styles.sessionChip, { borderColor: c.accent }]} onPress={() => router.push("/drama")}>
+                        <Text style={[styles.sessionText, styles.sessionTextActive]}>短剧剧本</Text>
+                    </Pressable>
                     {sessions.map((s) => (
                         <Pressable
                             key={s.id}

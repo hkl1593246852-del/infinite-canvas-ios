@@ -4,6 +4,7 @@ import {
     ArrowUp,
     Bot,
     Brain,
+    Clapperboard,
     Clock,
     Image as ImageIcon,
     Menu,
@@ -25,6 +26,7 @@ import { readAsStringAsync } from "expo-file-system/legacy";
 import { ActivityIndicator, Alert, Animated, Keyboard, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import DramaStudio from "../DramaStudio";
 import { chatCompletion, fetchAgentSkills, fetchUserAgentSkills, pickImageModels, pickTextModels, saveUserAgentSkill, type AgentSkill, type Catalog, type ChatMessage } from "../../lib/api-extra";
 import { imageQualityLabel, imageSizeLabel } from "../../lib/image-settings";
 import { VideoSettingsContent, ImageSettingsContent } from "./gen-settings";
@@ -228,6 +230,7 @@ export function CanvasAgentPanel({
     const [kbHeight, setKbHeight] = useState(0);
     const [picker, setPicker] = useState<null | "image" | "video" | "model">(null);
     const [settingsOpen, setSettingsOpen] = useState(false);
+    const [dramaOpen, setDramaOpen] = useState(false);
     // 官方 CanvasAgentConfig 的三项：文本接口 / 流式响应 / 自动生成媒体
     const [cfg, setCfg] = useState<AgentSettings>({ textApiMode: "chat", textStreaming: false, autoGenerateMedia: false });
     const patchCfg = useCallback((patch: Partial<AgentSettings>) => {
@@ -493,6 +496,21 @@ export function CanvasAgentPanel({
                         {compact ? null : (
                             <Text style={styles.swapText} numberOfLines={1}>
                                 {codex ? "创作 Agent" : "Codex"}
+                            </Text>
+                        )}
+                    </Pressable>
+                    <Pressable
+                        style={styles.swapBtn}
+                        disabled={busy}
+                        onPress={() => {
+                            h.tap();
+                            setDramaOpen(true);
+                        }}
+                    >
+                        <Clapperboard size={13} color={c.text} strokeWidth={2} />
+                        {compact ? null : (
+                            <Text style={styles.swapText} numberOfLines={1}>
+                                短剧
                             </Text>
                         )}
                     </Pressable>
@@ -981,6 +999,23 @@ export function CanvasAgentPanel({
                     </Pressable>
                 </View>
             ) : null}
+
+            <Modal
+                visible={dramaOpen}
+                animationType="slide"
+                presentationStyle="fullScreen"
+                onRequestClose={() => setDramaOpen(false)}
+            >
+                <View style={[styles.dramaModal, { paddingTop: insets.top }]}>
+                    <View style={styles.dramaHead}>
+                        <Text style={styles.dramaTitle}>短剧剧本</Text>
+                        <Pressable style={styles.iconBtn} hitSlop={8} onPress={() => setDramaOpen(false)}>
+                            <X size={18} color={c.text} strokeWidth={2} />
+                        </Pressable>
+                    </View>
+                    <DramaStudio embedded />
+                </View>
+            </Modal>
         </Animated.View>
     );
 }
@@ -1027,6 +1062,17 @@ const useStyles = makeStyles((c) => ({
         borderColor: c.border,
     },
     swapText: { color: c.text, fontSize: font.xs },
+    dramaModal: { flex: 1, backgroundColor: c.bg },
+    dramaHead: {
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        paddingHorizontal: gap.lg,
+        paddingVertical: gap.md,
+        borderBottomWidth: 1,
+        borderBottomColor: c.borderSoft,
+    },
+    dramaTitle: { color: c.text, fontSize: font.lg, fontWeight: "700" },
     headRight: { flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0 },
     iconBtn: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", flexShrink: 0 },
     body: { flexGrow: 1, paddingHorizontal: 16, paddingVertical: 16, gap: gap.sm },
