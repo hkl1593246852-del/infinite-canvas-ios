@@ -47,7 +47,8 @@ export async function generateJimengImages(req: JimengImageRequest): Promise<Ima
     const base = req.baseUrl.trim().replace(/\/+$/, "");
     const token = req.token.trim();
     if (!base) throw new Error("还没填即梦通道地址（jimeng-api 的 base URL）");
-    if (!token) throw new Error("还没填即梦 sessionid");
+    // 画布服务器中转模式下 sessionid 可由服务端注入（登录态保存在本机）；直连模式由调用处保证已填。
+    const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
     const images = (req.images ?? []).filter(Boolean).slice(0, 10);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 15 * 60 * 1000);
@@ -68,7 +69,7 @@ export async function generateJimengImages(req: JimengImageRequest): Promise<Ima
             }
             res = await fetch(`${base}/v1/images/compositions`, {
                 method: "POST",
-                headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+                headers: { ...authHeaders, Accept: "application/json" },
                 body: form,
                 signal: controller.signal,
             });
@@ -76,7 +77,7 @@ export async function generateJimengImages(req: JimengImageRequest): Promise<Ima
             res = await fetch(`${base}/v1/images/generations`, {
                 method: "POST",
                 headers: {
-                    Authorization: `Bearer ${token}`,
+                    ...authHeaders,
                     Accept: "application/json",
                     "Content-Type": "application/json",
                 },

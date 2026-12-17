@@ -1,9 +1,11 @@
 export type SmartImagePreset = {
     id: string;
+    /** 即梦客户端 image_presets 的官方 id；用于对应官方预设工作流 */
+    officialId?: string;
     title: string;
     desc?: string;
     prompt: string;
-    ratio: string;
+    ratio?: string;
     resolution?: "1k" | "2k" | "4k";
 };
 
@@ -22,33 +24,35 @@ export const SMART_ACTION_PROMPTS = {
 export const SMART_PRESETS: SmartImagePreset[] = [
     {
         id: "scene-top",
+        officialId: "scene_multi_view",
         title: "场景俯视图",
         desc: "鸟瞰视角，看清空间布局",
-        ratio: "16:9",
         resolution: "2k",
         prompt:
             "基于参考图重建同一场景的俯视图：接近 90 度的鸟瞰视角，保持建筑布局、家具、材质、光线和配色一致，只改变观察机位；输出干净的俯视构图，完整展示空间关系。",
     },
     {
         id: "storyboard",
+        officialId: "multi_camera_grid",
         title: "连续分镜图",
         desc: "四格连续画面",
-        ratio: "16:9",
         resolution: "2k",
         prompt:
             "基于参考图生成四格连续分镜图：从左到右、从上到下展示同一场景或人物的连续动作过程；角色外观、服装、场景和光线保持一致，每格用留白分隔，无文字水印。",
     },
     {
         id: "multi-angle-nine",
+        officialId: "multi_camera_nine_grid",
         title: "多机位九宫格",
         desc: "三乘三机位总览",
-        ratio: "1:1",
+        ratio: "16:9",
         resolution: "2k",
         prompt:
             "基于参考图生成同一主体的多机位九宫格：3×3 九宫格，分别展示正面、左侧45度、右侧45度、背面、俯视、仰视、近景、中景、远景；主体、服装、颜色、材质、光线和风格一致，格子均匀分隔，无文字。",
     },
     {
         id: "person-three-view",
+        officialId: "character_three_view",
         title: "人物三视图",
         desc: "正面、侧前、背面",
         ratio: "16:9",
@@ -58,6 +62,7 @@ export const SMART_PRESETS: SmartImagePreset[] = [
     },
     {
         id: "face-three-view",
+        officialId: "face_three_view",
         title: "面部三视图",
         desc: "同一张脸的多角度",
         ratio: "16:9",
@@ -67,6 +72,7 @@ export const SMART_PRESETS: SmartImagePreset[] = [
     },
     {
         id: "product-three-view",
+        officialId: "product_three_view",
         title: "产品三视图",
         desc: "正面、侧面、背面",
         ratio: "16:9",

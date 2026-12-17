@@ -501,7 +501,7 @@ export default function SettingsScreen() {
                         autoCapitalize="none"
                         autoCorrect={false}
                         secureTextEntry
-                        placeholder="即梦 sessionid（Bearer）"
+                        placeholder="即梦 sessionid（中转模式可留空）"
                         placeholderTextColor={c.textFaint}
                     />
                     <TextInput
@@ -526,7 +526,9 @@ export default function SettingsScreen() {
                     </View>
                     <Text style={styles.hint}>
                         配合开源的 jimeng-api 服务使用。填好地址、sessionid、模型后，图片节点的「智能工具 / 预设」优先走即梦；留空则用上面的生图通道。
-                        {jimengProxyDraft ? " 中转地址自动使用当前画布服务器 + /api/jimeng，本机 5100 端口的 jimeng-api 已启动即可。" : ""}
+                        {jimengProxyDraft
+                            ? " 中转地址自动使用当前画布服务器 + /api/jimeng；sessionid 留空时使用服务器已保存的本机即梦客户端登录态，填写后按填写的 sessionid 请求。"
+                            : ""}
                     </Text>
                 </View>
 
