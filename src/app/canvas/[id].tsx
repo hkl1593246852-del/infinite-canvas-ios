@@ -757,8 +757,8 @@ function snapPosition(
 
 export default function CanvasRoute() {
     const { id } = useLocalSearchParams<{ id: string }>();
-    // 按画布 id 重新挂载：切换画布时清掉上一张画布的 busy、选区、面板和任务状态，
-    // 避免旧画布的生成任务把新画布卡在 loading 或把底部面板带到新画布。
+    // 按画布 id 重新挂载：切换画布时隔离上一张画布的生成任务、选区、面板和任务状态，
+    // 避免旧画布的状态串到新画布。
     return <CanvasScreen key={String(id ?? "")} />;
 }
 
@@ -938,7 +938,26 @@ function CanvasScreen() {
     const [disconnectBox, setDisconnectBox] = useState({ w: 1, h: 1 });
     /** 双击节点后的全屏查看器 */
     const [viewerId, setViewerId] = useState<string | null>(null);
-    const [busy, setBusy] = useState(false);
+
+    /** 每个节点独立的运行态：一个节点生成时，其他节点和新画布节点仍可提交 */
+    const [runningNodeIds, setRunningNodeIds] = useState<Set<string>>(() => new Set());
+    const runningNodeIdsRef = useRef<Set<string>>(new Set());
+    const setNodesRunning = useCallback((nodeIds: string[], running: boolean) => {
+        if (!nodeIds.length) return;
+        let changed = false;
+        for (const nodeId of nodeIds) {
+            if (running) {
+                if (!runningNodeIdsRef.current.has(nodeId)) {
+                    runningNodeIdsRef.current.add(nodeId);
+                    changed = true;
+                }
+            } else if (runningNodeIdsRef.current.delete(nodeId)) {
+                changed = true;
+            }
+        }
+        if (changed) setRunningNodeIds(new Set(runningNodeIdsRef.current));
+    }, []);
+
     const [polishing, setPolishing] = useState(false);
 
     const undoStack = useRef<Snapshot[]>([]);
@@ -2448,7 +2467,11 @@ function CanvasScreen() {
                 cfg.title;
             const count = Math.max(1, Math.min(8, Number(meta.count ?? 1) || 1));
             const size = String(meta.size ?? (cfg.type === CanvasNodeType.Panorama ? "2048x1024" : "1024x1024"));
-            setBusy(true);
+            if (runningNodeIds.has(cfg.id)) {
+                h.warn();
+                return;
+            }
+            setNodesRunning([cfg.id], true);
             try {
                 const items = await generateImages({
                     fitBaseUrl,
@@ -2514,10 +2537,10 @@ function CanvasScreen() {
                 h.error();
                 Alert.alert("生成失败", e instanceof Error ? e.message : "未知错误");
             } finally {
-                setBusy(false);
+                setNodesRunning([cfg.id], false);
             }
         },
-        [cameraHint, connections, fitBaseUrl, fitKey, h, imageModel, nodes, patch, serverUrl],
+        [cameraHint, connections, fitBaseUrl, fitKey, h, imageModel, nodes, patch, runningNodeIds, serverUrl, setNodesRunning],
     );
     const minimap = useMemo(() => {
         if (!nodes.length || !stageSize.w) return null;
@@ -2806,8 +2829,12 @@ function CanvasScreen() {
                 Alert.alert("还没填令牌", "去设置里填 GouGouAPI 令牌。");
                 return;
             }
+            if (runningNodeIdsRef.current.has(nodeId)) {
+                h.warn();
+                return;
+            }
             cancelledTasks.current.delete(nodeId);
-            setBusy(true);
+            setNodesRunning([nodeId], true);
             const startedAt = Date.now();
             patchNodeMeta(nodeId, {
                 status: "loading",
@@ -2944,10 +2971,10 @@ function CanvasScreen() {
                 Alert.alert("生成失败", msg);
             } finally {
                 stopTicker();
-                setBusy(false);
+                setNodesRunning([nodeId], false);
             }
         },
-        [fitBaseUrl, fitKey, h, incomingRefs, nodeRefsFor, patchNodeMeta, resizeNodeToAspect],
+        [fitBaseUrl, fitKey, h, incomingRefs, nodeRefsFor, patchNodeMeta, resizeNodeToAspect, setNodesRunning],
     );
 
     const generate = useCallback(
@@ -3027,13 +3054,13 @@ function CanvasScreen() {
             () => {
                 setMentionOpen(false);
                 setMentionQuery("");
-                if (busy) {
+                if (runningNodeIds.has(nodeId)) {
                     stopNode(nodeId);
                     return;
                 }
                 void generateIntoNode(nodeId);
             },
-        [busy, generateIntoNode, stopNode],
+        [generateIntoNode, runningNodeIds, stopNode],
     );
     /** ---------- 节点快捷工具：对齐网页端 canvas-node-hover-toolbar / canvas-image-toolbar-tools ---------- */
     const toggleFreeResize = useCallback(
@@ -3390,10 +3417,6 @@ function CanvasScreen() {
                 Alert.alert("图片节点为空", "先给这个节点放一张图片。");
                 return;
             }
-            if (busy) {
-                Alert.alert("正在生成", "当前任务还在进行，先等它结束或点停止。");
-                return;
-            }
             const jimengBase = jimengProxy ? (serverUrl ? `${serverUrl.replace(/\/+$/, "")}/api/jimeng` : "") : jimengBaseUrl;
             const canJimeng = Boolean(jimengBase.trim() && (jimengProxy || jimengToken.trim()));
             // 参考图编辑优先走现有生图通道（出图张数可选 1-4）；没有生图令牌时才落到即梦通道。
@@ -3446,9 +3469,12 @@ function CanvasScreen() {
                 progress: 0,
                 elapsedSec: undefined,
             };
-            // 蒙版、多角度和重试等确认动作会直接发起请求；把 busy 置上，面板按钮切换成停止，避免重复提交。
+            if (childIds.some((childId) => runningNodeIdsRef.current.has(childId))) {
+                Alert.alert("正在生成", "目标节点还在生成，等它结束或先停止。");
+                return;
+            }
             cancelledTasks.current.delete(childIds[0]);
-            setBusy(true);
+            setNodesRunning(childIds, true);
             if (targetId) {
                 patch((prev) => ({
                     ...prev,
@@ -3628,11 +3654,10 @@ function CanvasScreen() {
                     h.error();
                 }
             } finally {
-                setBusy(false);
+                setNodesRunning(childIds, false);
             }
         },
         [
-            busy,
             ensureLocalImageUri,
             fitBaseUrl,
             fitKey,
@@ -3645,6 +3670,7 @@ function CanvasScreen() {
             jimengToken,
             patch,
             serverUrl,
+            setNodesRunning,
             token,
         ],
     );
@@ -4860,6 +4886,7 @@ function CanvasScreen() {
                         });
                     }
                     if (isConfig) {
+                        // eslint-disable-next-line react-hooks/refs -- 菜单 onPress 只在点按时执行
                         addTool({
                             key: "batch",
                             label: "批量生成",
@@ -5076,6 +5103,8 @@ function CanvasScreen() {
                       const n = nodes.find((x) => x.id === panelNodeId);
                       if (!n) return null;
                       if (n.type === CanvasNodeType.Director || n.type === CanvasNodeType.Group) return null;
+                      // 只跟随当前面板节点的任务状态，其他节点在生成时这个按钮仍可提交
+                      const panelBusy = runningNodeIds.has(n.id);
                       const isText = n.type === CanvasNodeType.Text;
                       const isVideo = n.type === CanvasNodeType.Video;
                       const isAudio = n.type === CanvasNodeType.Audio;
@@ -5460,10 +5489,10 @@ function CanvasScreen() {
                                       </Pressable>
                                   </ScrollView>
                                   <Pressable
-                                      style={[styles.promptSend, busy && { backgroundColor: c.danger }]}
+                                      style={[styles.promptSend, panelBusy && { backgroundColor: c.danger }]}
                                       onPress={onSendPressFor(n.id)}
                                   >
-                                      {busy ? (
+                                      {panelBusy ? (
                                           <Square size={14} color={c.accentText} strokeWidth={2.4} fill={c.accentText} />
                                       ) : (
                                           <ArrowUp size={17} color={c.accentText} strokeWidth={2.4} />
@@ -6015,7 +6044,6 @@ function CanvasScreen() {
                 visible={promptOpen}
                 onClose={() => setPromptOpen(false)}
                 onSubmit={(opts) => void generate(opts)}
-                busy={busy}
                 credits={credits}
                 references={references}
                 mode={genMode}

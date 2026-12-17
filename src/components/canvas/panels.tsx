@@ -139,7 +139,6 @@ export function PromptSheet({
     visible,
     onClose,
     onSubmit,
-    busy,
     credits,
     references,
     mode,
@@ -156,7 +155,6 @@ export function PromptSheet({
     visible: boolean;
     onClose: () => void;
     onSubmit: (opts: { ratio: string; duration: string; count: number; quality: string; size: string; format: string }) => void;
-    busy: boolean;
     credits: number;
     references: { id: string; uri: string | null; label: string }[];
     mode: "image" | "video" | "audio" | "text" | "panorama";
@@ -387,11 +385,10 @@ export function PromptSheet({
                     <View style={styles.footerRight}>
                         <Text style={styles.creditsText}>⚡{Math.round(credits)}</Text>
                         <Pressable
-                            style={[styles.sendBtn, busy && { opacity: 0.6 }]}
+                            style={styles.sendBtn}
                             onPress={() => onSubmit({ ratio: "自动", duration, count, quality, size, format })}
-                            disabled={busy}
                         >
-                            <Text style={styles.sendText}>{busy ? "…" : "↑"}</Text>
+                            <Text style={styles.sendText}>↑</Text>
                         </Pressable>
                     </View>
                 </View>
