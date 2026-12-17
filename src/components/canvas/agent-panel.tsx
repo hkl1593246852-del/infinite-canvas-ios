@@ -67,7 +67,7 @@ function readableError(error: unknown): string {
     return raw.slice(0, 400);
 }
 
-export type AgentTool = { tool: string; title?: string; content?: string; prompt?: string };
+export type AgentTool = { tool: string; title?: string; content?: string; prompt?: string; uri?: string };
 
 function extractTools(text: string): AgentTool[] {
     const out: AgentTool[] = [];
@@ -1013,7 +1013,13 @@ export function CanvasAgentPanel({
                             <X size={18} color={c.text} strokeWidth={2} />
                         </Pressable>
                     </View>
-                    <DramaWorkspace />
+                    <DramaWorkspace
+                        sink={{
+                            addText: (title, content) => onApply({ tool: "insert_text", title, content }),
+                            addImage: (title, uri, prompt) => onApply({ tool: "attach_image", title, uri, prompt }),
+                            addVideo: (title, uri, prompt) => onApply({ tool: "attach_video", title, uri, prompt }),
+                        }}
+                    />
                 </View>
             </Modal>
         </Animated.View>

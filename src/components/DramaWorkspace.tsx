@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 
+import type { DramaNodeSink } from "../lib/drama-production";
 import { useHaptics } from "../lib/haptics";
 import { font, gap, makeStyles, radius } from "../lib/theme";
 import DramaChat from "./DramaChat";
@@ -8,7 +9,7 @@ import DramaStudio from "./DramaStudio";
 
 type Mode = "chat" | "form";
 
-export default function DramaWorkspace() {
+export default function DramaWorkspace({ sink }: { sink?: DramaNodeSink }) {
     const styles = useStyles();
     const h = useHaptics();
     const [mode, setMode] = useState<Mode>("chat");
@@ -32,7 +33,7 @@ export default function DramaWorkspace() {
                 ))}
             </View>
             <View style={[styles.pane, mode === "chat" ? null : styles.hidden]}>
-                <DramaChat />
+                <DramaChat sink={sink} />
             </View>
             <View style={[styles.pane, mode === "form" ? null : styles.hidden]}>
                 <DramaStudio embedded />

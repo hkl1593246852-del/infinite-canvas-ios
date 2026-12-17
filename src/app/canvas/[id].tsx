@@ -4102,6 +4102,65 @@ function CanvasScreen() {
                 centerOn(spot, { w: 220, h: 110 });
                 return;
             }
+            if (tool.tool === "attach_image" && tool.uri) {
+                let storedUri = tool.uri;
+                let storageKey: string | undefined;
+                if (token && tool.uri.startsWith("data:")) {
+                    const key = await uploadFileToServer(serverUrl, token, tool.uri, `drama-${Date.now()}`);
+                    if (key) {
+                        storageKey = key;
+                        storedUri = storageUrl(serverUrl, key) || tool.uri;
+                    }
+                }
+                patch((prev) => ({
+                    ...prev,
+                    nodes: [
+                        ...prev.nodes,
+                        {
+                            id: uid("image"),
+                            type: CanvasNodeType.Image,
+                            title: (tool.title ?? "短剧图片").slice(0, 24),
+                            position: spot,
+                            width: 150,
+                            height: 168,
+                            metadata: {
+                                status: "success",
+                                prompt: tool.prompt,
+                                references: [storedUri],
+                                storageKey,
+                                model: "drama",
+                            },
+                        },
+                    ],
+                }));
+                centerOn(spot);
+                return;
+            }
+            if (tool.tool === "attach_video" && tool.uri) {
+                const videoUri = tool.uri;
+                patch((prev) => ({
+                    ...prev,
+                    nodes: [
+                        ...prev.nodes,
+                        {
+                            id: uid("video"),
+                            type: CanvasNodeType.Video,
+                            title: (tool.title ?? "短剧视频").slice(0, 24),
+                            position: spot,
+                            width: 220,
+                            height: 390,
+                            metadata: {
+                                status: "success",
+                                prompt: tool.prompt,
+                                content: videoUri,
+                                references: [videoUri],
+                            },
+                        },
+                    ],
+                }));
+                centerOn(spot);
+                return;
+            }
             if (tool.tool === "insert_image") {
                 if (!fitKey) throw new Error("没填 GouGouAPI 令牌");
                 const items = await generateImages({
@@ -4133,7 +4192,7 @@ function CanvasScreen() {
                 centerOn(spot);
             }
         },
-        [centerOn, fitBaseUrl, fitKey, imageModel, patch, project?.nodes],
+        [centerOn, fitBaseUrl, fitKey, imageModel, patch, project?.nodes, serverUrl, token],
     );
     const polish = useCallback(async () => {
         if (!promptText.trim()) {
