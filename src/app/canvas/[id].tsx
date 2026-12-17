@@ -3058,7 +3058,14 @@ function CanvasScreen() {
                 const msg = e instanceof Error ? e.message : "未知错误";
                 patchNodeMeta(nodeId, { status: "error", errorDetails: msg });
                 h.error();
-                Alert.alert("生成失败", msg);
+                if (msg.includes("号池为空")) {
+                    Alert.alert("生成失败", msg, [
+                        { text: "关闭", style: "cancel" },
+                        { text: "豆包扫码登录", onPress: () => router.push("/doubao-login") },
+                    ]);
+                } else {
+                    Alert.alert("生成失败", msg);
+                }
             } finally {
                 stopTicker();
                 setNodesRunning([nodeId], false);

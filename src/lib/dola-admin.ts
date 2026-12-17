@@ -1,0 +1,126 @@
+import type { VideoChannel } from "./store";
+
+/** dola-pool 面板里展示的账号字段（只取扫码页需要的） */
+export type DolaAccount = {
+    name: string;
+    site?: string;
+    email?: string;
+    status?: string;
+    group?: string;
+    login_ok?: boolean | null;
+    remaining?: number;
+    limit?: number;
+    used_today?: number;
+};
+
+/** dola-pool 登录任务（扫码时给二维码、阶段文案和结果） */
+export type DolaJob = {
+    kind?: string;
+    site?: string;
+    method?: string;
+    status?: "running" | "success" | "failed" | "cancelled" | string;
+    phase?: string;
+    stage?: string;
+    email?: string;
+    error?: string;
+    qr_image?: string | null;
+    qr_updated_at?: number | null;
+};
+
+export class DolaAdminError extends Error {
+    status: number;
+    constructor(message: string, status: number) {
+        super(message);
+        this.status = status;
+    }
+}
+
+const norm = (base: string) => base.trim().replace(/\/+$/, "");
+
+/**
+ * 面板入口：优先画布服务器代理（/api/dola，服务端已注入管理会话，手机端免登录直接扫码）；
+ * 没填画布服务器时，退回到视频通道里那条 dola-pool / 8002 地址。
+ */
+export function deriveDolaBase(serverUrl: string, channels: VideoChannel[]): string {
+    if (serverUrl.trim()) return `${norm(serverUrl)}/api/dola`;
+    const own = (channels ?? []).find(
+        (channel) =>
+            /豆包|doubao|dola/i.test(`${channel.name} ${channel.baseUrl}`) ||
+            /\/api\/dola\b/i.test(channel.baseUrl) ||
+            /:8002\b/.test(channel.baseUrl),
+    );
+    return own ? norm(own.baseUrl) : "";
+}
+
+async function request<T>(base: string, path: string, token: string, init?: { method?: string; body?: unknown }): Promise<T> {
+    const response = await fetch(`${norm(base)}${path}`, {
+        method: init?.method ?? "GET",
+        headers: {
+            "Content-Type": "application/json",
+            ...(token ? { "X-Admin-Key": token } : null),
+        },
+        body: init?.body === undefined ? undefined : JSON.stringify(init.body),
+    });
+    const text = await response.text();
+    if (!response.ok) {
+        let message = text.slice(0, 200);
+        try {
+            const parsed = JSON.parse(text) as { detail?: string; message?: string };
+            message = String(parsed.detail ?? parsed.message ?? message);
+        } catch {
+            /* 保持原始文本 */
+        }
+        throw new DolaAdminError(message || `HTTP ${response.status}`, response.status);
+    }
+    return (text ? JSON.parse(text) : {}) as T;
+}
+
+export async function dolaAdminLogin(base: string, username: string, password: string) {
+    const res = await request<{ token?: string; role?: string; username?: string }>(base, "/api/admin/login", "", {
+        method: "POST",
+        body: { username, password },
+    });
+    if (!res.token) throw new DolaAdminError("管理员登录返回缺少 token", 0);
+    return { token: res.token, role: res.role ?? "admin", username: res.username ?? username };
+}
+
+export async function dolaListAccounts(base: string, token: string) {
+    const res = await request<{ accounts?: DolaAccount[] }>(base, "/api/admin/accounts", token);
+    return res.accounts ?? [];
+}
+
+export async function dolaListJobs(base: string, token: string) {
+    const res = await request<{ jobs?: Record<string, DolaJob> }>(base, "/api/admin/jobs", token);
+    return res.jobs ?? {};
+}
+
+export async function dolaStartDoubaoQr(base: string, token: string, name: string) {
+    return request<{ ok?: boolean; job?: string }>(base, "/api/admin/accounts", token, {
+        method: "POST",
+        body: { site: "doubao", login_method: "qr", name, proxy_id: null },
+    });
+}
+
+export async function dolaRefreshQr(base: string, token: string, name: string) {
+    return request<{ ok?: boolean }>(base, `/api/admin/jobs/${encodeURIComponent(name)}/login-refresh`, token, {
+        method: "POST",
+        body: {},
+    });
+}
+
+export async function dolaCancelLogin(base: string, token: string, name: string) {
+    return request<{ ok?: boolean }>(base, `/api/admin/jobs/${encodeURIComponent(name)}/login-cancel`, token, {
+        method: "POST",
+        body: {},
+    });
+}
+
+/** 下一个账号名：acc1、acc2……跳过已有账号名 */
+export function nextDolaAccountName(accounts: DolaAccount[]): string {
+    const used = new Set(accounts.map((row) => row.name));
+    for (let i = 1; i < 100; i += 1) {
+        const name = `acc${i}`;
+        if (!used.has(name)) return name;
+    }
+    return `doubao${Date.now().toString(36)}`;
+}

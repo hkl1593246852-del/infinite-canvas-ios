@@ -310,7 +310,7 @@ export type VideoTaskResult = {
 
 function videoApiError(text: string, status: number) {
     if (/no account in pool/i.test(text)) {
-        return "豆包视频号池为空：在 dola-pool 面板添加豆包账号并扫码登录。";
+        return "豆包视频号池为空：打开 设置 → 豆包扫码登录，用豆包 App 扫码后即加入号池。";
     }
     return text.slice(0, 240) || `HTTP ${status}`;
 }

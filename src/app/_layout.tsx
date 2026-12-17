@@ -39,6 +39,7 @@ export default function RootLayout() {
                     <Stack.Screen name="library" options={{ title: "提示词与素材" }} />
                     <Stack.Screen name="studio" options={{ title: "批量生图" }} />
                     <Stack.Screen name="video" options={{ title: "视频创作台" }} />
+                    <Stack.Screen name="doubao-login" options={{ title: "豆包扫码登录" }} />
                     <Stack.Screen name="drama" options={{ title: "短剧 Agent" }} />
                     <Stack.Screen name="agent" options={{ title: "Agent" }} />
                     <Stack.Screen name="scene" options={{ title: "全景与机位" }} />

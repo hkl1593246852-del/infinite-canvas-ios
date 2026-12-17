@@ -4,6 +4,7 @@ import * as DocumentPicker from "expo-document-picker";
 import * as FileSystem from "expo-file-system/legacy";
 import * as ImagePicker from "expo-image-picker";
 import * as MediaLibrary from "expo-media-library";
+import { useRouter } from "expo-router";
 import { Alert, Image, Pressable, ScrollView, Text, View } from "react-native";
 import { VideoView, useVideoPlayer } from "expo-video";
 
@@ -49,6 +50,7 @@ export default function VideoScreen() {
     const styles = useStyles();
     const c = useColors();
     const h = useHaptics();
+    const router = useRouter();
     const videoProviders = useVideoProviders();
     const videoOptions = useVideoModelOptions();
     const prefVideoModel = useAppStore((s) => s.modelVideo);
@@ -220,9 +222,16 @@ export default function VideoScreen() {
             const msg = e instanceof Error ? e.message : "未知错误";
             append(`提交失败：${msg}`);
             h.error();
-            Alert.alert("提交失败", msg);
+            if (msg.includes("号池为空")) {
+                Alert.alert("提交失败", msg, [
+                    { text: "关闭", style: "cancel" },
+                    { text: "豆包扫码登录", onPress: () => router.push("/doubao-login") },
+                ]);
+            } else {
+                Alert.alert("提交失败", msg);
+            }
         }
-    }, [append, audios.length, duration, h, image, modelOption, poll, prompt, ratio, size, videos.length]);
+    }, [append, audios.length, duration, h, image, modelOption, poll, prompt, ratio, router, size, videos.length]);
 
     const cancel = useCallback(async () => {
         stopped.current = true;

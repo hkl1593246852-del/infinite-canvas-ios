@@ -49,6 +49,10 @@ type AppState = {
     jimengModel: string;
     /** 即梦请求经画布服务器 /api/jimeng 中转（自动跟随局域网/外网地址） */
     jimengProxy: boolean;
+    /** 豆包扫码登录面板：留空时自动用 画布服务器 + /api/dola */
+    dolaPanelBase: string;
+    dolaPanelUser: string;
+    dolaPanelPass: string;
 
     setServerUrl: (url: string) => void;
     setServerUrls: (lan: string, wan: string, mode?: "auto" | "lan" | "wan") => void;
@@ -67,6 +71,7 @@ type AppState = {
     setModelVideo: (v: string) => void;
     setModelText: (v: string) => void;
     setJimeng: (baseUrl: string, token: string, model: string, proxy: boolean) => void;
+    setDolaPanel: (panel: { base?: string; user?: string; pass?: string }) => void;
     logout: () => void;
 };
 
@@ -98,6 +103,9 @@ export const useAppStore = create<AppState>()(
             jimengToken: "",
             jimengModel: "jimeng-4.5",
             jimengProxy: true,
+            dolaPanelBase: "",
+            dolaPanelUser: "admin",
+            dolaPanelPass: "",
             customModels: "",
             modelImage: "",
             modelVideo: "",
@@ -141,6 +149,12 @@ export const useAppStore = create<AppState>()(
                     jimengModel: model.trim() || "jimeng-4.5",
                     jimengProxy: proxy,
                 }),
+            setDolaPanel: (panel) =>
+                set((state) => ({
+                    dolaPanelBase: (panel.base ?? state.dolaPanelBase).trim().replace(/\/+$/, ""),
+                    dolaPanelUser: (panel.user ?? state.dolaPanelUser).trim() || "admin",
+                    dolaPanelPass: panel.pass ?? state.dolaPanelPass,
+                })),
             logout: () => set({ token: null, user: null }),
         }),
         {
@@ -172,6 +186,9 @@ export const useAppStore = create<AppState>()(
                 jimengToken: state.jimengToken,
                 jimengModel: state.jimengModel,
                 jimengProxy: state.jimengProxy,
+                dolaPanelBase: state.dolaPanelBase,
+                dolaPanelUser: state.dolaPanelUser,
+                dolaPanelPass: state.dolaPanelPass,
             }),
         },
     ),

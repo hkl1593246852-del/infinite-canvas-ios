@@ -490,7 +490,7 @@ export default function SettingsScreen() {
                         这里分开填，模型列表会自动用三把 key 各探一次再合并；没填的落到上面的默认令牌。
                     </Text>
                     <Text style={styles.hint}>
-                        豆包免费视频走 dola-pool 桥接：在下方「额外视频通道」加一条，名称填 豆包，地址填 dola-pool 地址（本机可用 http://电脑IP:8002，或画布服务器地址 + /api/dola），key 填 dola-pool 的 API Key。主视频地址继续留给 GouGouAPI 等原有模型；豆包账号在 dola-pool 管理面板扫码登录。
+                        豆包免费视频走 dola-pool 桥接：在下方「额外视频通道」加一条，名称填 豆包，地址填画布服务器地址 + /api/dola（也可直连 http://电脑IP:8002），key 填 dola-pool 的 API Key。主视频地址继续留给 GouGouAPI 等原有模型；豆包账号点下方「豆包账号扫码登录」，在手机上直接扫码。
                     </Text>
                     <Pressable
                         style={[styles.ghostBtn, { marginTop: 10, alignSelf: "flex-start" }]}
@@ -584,6 +584,15 @@ export default function SettingsScreen() {
                     </Pressable>
                     <Text style={[styles.hint, { marginTop: 10 }]}>
                         点「保存设置」后生效。通道的模型列表来自它自己的 /v1/models；同名模型会分别列出，用通道名区分。
+                    </Text>
+                    <Pressable
+                        style={[styles.ghostBtn, { marginTop: 12, alignSelf: "flex-start" }]}
+                        onPress={() => router.push("/doubao-login")}
+                    >
+                        <Text style={styles.ghostBtnText}>豆包账号扫码登录</Text>
+                    </Pressable>
+                    <Text style={[styles.hint, { marginTop: 8 }]}>
+                        直接打开 App 内的扫码页，二维码在手机上显示；扫描后账号自动进入 dola-pool 号池。
                     </Text>
                 </View>
 

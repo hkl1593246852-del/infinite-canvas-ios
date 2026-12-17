@@ -13,6 +13,7 @@ import {
 } from "react-native";
 import { VideoView, useVideoPlayer } from "expo-video";
 import * as ImagePicker from "expo-image-picker";
+import { useRouter } from "expo-router";
 
 import { generateImages } from "../lib/api";
 import {
@@ -329,6 +330,7 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
     const styles = useStyles();
     const c = useColors();
     const h = useHaptics();
+    const router = useRouter();
     const textBase = useTextBase();
     const textKey = useTextKey();
     const imageBase = useImageBase();
@@ -1511,6 +1513,13 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
                                 </ScrollView>
                             </SettingRow>
 
+                            <SettingRow label="豆包账号（dola-pool 号池）">
+                                <View style={styles.settingsChips}>
+                                    <Chip label="扫码登录" onPress={() => router.push("/doubao-login")} />
+                                </View>
+                                <Text style={styles.settingHint}>号池为空时在这里直接扫二维码，登录成功即可用于视频生成。</Text>
+                            </SettingRow>
+
                             <SettingRow label="角色版式">
                                 <View style={styles.settingsChips}>
                                     {CHARACTER_LAYOUTS.map((opt) => (
@@ -1778,6 +1787,7 @@ const useStyles = makeStyles((c) => ({
     settingsContent: { padding: gap.lg, gap: gap.md, paddingBottom: gap.xl * 2 },
     settingSection: { gap: gap.xs },
     settingLabel: { color: c.text, fontSize: font.sm, fontWeight: "700" },
+    settingHint: { color: c.textFaint, fontSize: font.xs, lineHeight: 17 },
     settingsChips: { flexDirection: "row", flexWrap: "wrap", gap: gap.sm },
     countRow: { flexDirection: "row", alignItems: "center", gap: gap.sm, marginTop: gap.xs },
     countLabel: { color: c.textDim, fontSize: font.xs },
