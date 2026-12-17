@@ -47,12 +47,13 @@ export function SmartToolsSheet({
     onCrop: () => void;
     onSplit: () => void;
     onToolbarSettings: () => void;
-    onGenerate: (preset: SmartImagePreset) => void;
+    onGenerate: (preset: SmartImagePreset, count: number) => void;
 }) {
     const styles = useStyles();
     const c = useColors();
     const insets = useSafeAreaInsets();
     const [sub, setSub] = useState<null | "presets" | "marketing" | "more">(null);
+    const [count, setCount] = useState(1);
 
     const close = () => {
         setSub(null);
@@ -79,7 +80,7 @@ export function SmartToolsSheet({
                     prompt: SMART_ACTION_PROMPTS.panorama,
                     ratio: "21:9",
                     resolution: "2k",
-                }),
+                }, count),
         },
         {
             id: "expand",
@@ -93,7 +94,7 @@ export function SmartToolsSheet({
                     prompt: SMART_ACTION_PROMPTS.expand,
                     ratio: "16:9",
                     resolution: "2k",
-                }),
+                }, count),
         },
         {
             id: "upscale",
@@ -114,7 +115,7 @@ export function SmartToolsSheet({
                     prompt: SMART_ACTION_PROMPTS.cutout,
                     ratio: "1:1",
                     resolution: "2k",
-                }),
+                }, count),
         },
         {
             id: "presets",
@@ -142,7 +143,7 @@ export function SmartToolsSheet({
                     prompt: SMART_ACTION_PROMPTS.layer,
                     ratio: "16:9",
                     resolution: "2k",
-                }),
+                }, count),
         },
         {
             id: "marketing",
@@ -205,7 +206,7 @@ export function SmartToolsSheet({
                   title: preset.title,
                   desc: preset.desc,
                   icon: <Sparkles size={19} color={c.textDim} strokeWidth={2} />,
-                  onPress: () => onGenerate(preset),
+                  onPress: () => onGenerate(preset, count),
               }))
             : sub === "marketing"
               ? SMART_MARKETING.map((preset) => ({
@@ -213,7 +214,7 @@ export function SmartToolsSheet({
                     title: preset.title,
                     desc: preset.desc,
                     icon: <Bot size={19} color={c.textDim} strokeWidth={2} />,
-                    onPress: () => onGenerate(preset),
+                    onPress: () => onGenerate(preset, count),
                 }))
               : sub === "more"
                 ? moreRows
@@ -243,6 +244,20 @@ export function SmartToolsSheet({
                             <X size={18} color={c.textDim} strokeWidth={2} />
                         </Pressable>
                     </View>
+                    {sub !== "more" ? (
+                        <View style={styles.countRow}>
+                            <Text style={styles.countLabel}>生成张数</Text>
+                            {[1, 2, 3, 4].map((n) => (
+                                <Pressable
+                                    key={n}
+                                    style={[styles.countChip, count === n && styles.countChipOn]}
+                                    onPress={() => setCount(n)}
+                                >
+                                    <Text style={[styles.countChipText, count === n && styles.countChipTextOn]}>{n} 张</Text>
+                                </Pressable>
+                            ))}
+                        </View>
+                    ) : null}
                     <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.list}>
                         {list.map((row) => (
                             <Pressable key={row.id} style={styles.row} onPress={row.onPress}>
@@ -298,6 +313,19 @@ const useStyles = makeStyles((c) => ({
     },
     headBtn: { width: 28, height: 28, alignItems: "center", justifyContent: "center" },
     title: { color: c.text, fontSize: font.lg, fontWeight: "700", flex: 1 },
+    countRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 8, marginBottom: 2 },
+    countLabel: { color: c.textDim, fontSize: font.sm, fontWeight: "600", marginRight: 2 },
+    countChip: {
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+        borderRadius: 999,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: c.border,
+        backgroundColor: c.surfaceAlt,
+    },
+    countChipOn: { backgroundColor: c.accent, borderColor: c.accent },
+    countChipText: { color: c.textDim, fontSize: font.sm, fontWeight: "600" },
+    countChipTextOn: { color: c.accentText },
     list: { paddingBottom: gap.md },
     row: {
         flexDirection: "row",

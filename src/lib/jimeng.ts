@@ -36,6 +36,8 @@ export type JimengImageRequest = {
     resolution?: "1k" | "2k" | "4k";
     negativePrompt?: string;
     strength?: number;
+    /** 出图张数（1-4）；是否生效取决于桥接后端 */
+    n?: number;
 };
 
 /**
@@ -62,6 +64,7 @@ export async function generateJimengImages(req: JimengImageRequest): Promise<Ima
             form.append("ratio", req.ratio || "1:1");
             form.append("resolution", req.resolution || "2k");
             form.append("response_format", "b64_json");
+            if (req.n) form.append("n", String(Math.max(1, Math.min(4, Math.round(req.n)))));
             if (req.negativePrompt) form.append("negative_prompt", req.negativePrompt);
             if (typeof req.strength === "number") form.append("sample_strength", String(req.strength));
             for (let i = 0; i < images.length; i++) {
@@ -89,6 +92,7 @@ export async function generateJimengImages(req: JimengImageRequest): Promise<Ima
                     ratio: req.ratio || "1:1",
                     resolution: req.resolution || "2k",
                     response_format: "b64_json",
+                    ...(req.n ? { n: Math.max(1, Math.min(4, Math.round(req.n))) } : {}),
                     ...(req.negativePrompt ? { negative_prompt: req.negativePrompt } : {}),
                     ...(typeof req.strength === "number" ? { sample_strength: req.strength } : {}),
                 }),

@@ -3307,15 +3307,24 @@ export default function CanvasScreen() {
             source: CanvasNodeData,
             prompt: string,
             title: string,
-            options?: { overrideUri?: string; ratio?: string; resolution?: "1k" | "2k" | "4k" },
+            options?: {
+                overrideUri?: string;
+                ratio?: string;
+                resolution?: "1k" | "2k" | "4k";
+                n?: number;
+                targetNodeId?: string;
+            },
         ) => {
-            const uri = options?.overrideUri || imageUriOf(source, serverUrl);
+            const sourceUri = imageUriOf(source, serverUrl);
+            const uri = options?.overrideUri || sourceUri;
             if (!uri) {
                 Alert.alert("图片节点为空", "先给这个节点放一张图片。");
                 return;
             }
             const jimengBase = jimengProxy ? (serverUrl ? `${serverUrl.replace(/\/+$/, "")}/api/jimeng` : "") : jimengBaseUrl;
-            const useJimeng = Boolean(jimengBase.trim() && (jimengProxy || jimengToken.trim()));
+            const canJimeng = Boolean(jimengBase.trim() && (jimengProxy || jimengToken.trim()));
+            // 参考图编辑优先走现有生图通道（出图张数可选 1-4）；没有生图令牌时才落到即梦通道。
+            const useJimeng = !fitKey && canJimeng;
             if (!useJimeng && !fitKey) {
                 Alert.alert("还没填令牌", "去设置里填 GouGouAPI 令牌，或填好即梦通道。");
                 return;
@@ -3329,12 +3338,18 @@ export default function CanvasScreen() {
             }
             const rawSize = typeof source.metadata?.size === "string" && source.metadata.size !== "auto" ? source.metadata.size : "1024x1024";
             const size = resolveRequestSize(options?.ratio || rawSize);
-            const model = useJimeng ? jimengModel || "jimeng-4.5" : String(source.metadata?.model || genModel || imageModel);
+            const preferredModel = String(genModel || imageModel || "gpt-image-2");
+            const sourceModel = String(source.metadata?.model || "");
+            const fitModel = sourceModel && !/^jimeng/i.test(sourceModel) ? sourceModel : preferredModel;
+            const model = useJimeng ? jimengModel || "jimeng-4.5" : fitModel;
             const targetRatio = options?.ratio || jimengRatioOf(source.width, source.height);
             const targetResolution = options?.resolution || "2k";
+            const requested = Math.max(1, Math.min(4, Math.floor(Number(options?.n ?? 1)) || 1));
+            const targetId = typeof options?.targetNodeId === "string" ? options.targetNodeId : undefined;
+            const requestCount = targetId ? 1 : requested;
             let childWidth = source.width;
             let childHeight = source.height;
-            if (options?.ratio) {
+            if (!targetId && options?.ratio) {
                 const aspect = aspectFromSetting(options.ratio);
                 if (aspect) {
                     const dims = mediaNodeSizeForAspect(aspect);
@@ -3342,31 +3357,92 @@ export default function CanvasScreen() {
                     childHeight = dims.height;
                 }
             }
-            const childId = uid("image");
-            patch((prev) => ({
-                ...prev,
-                nodes: [
-                    ...prev.nodes,
-                    {
-                        id: childId,
-                        type: CanvasNodeType.Image,
-                        title,
-                        position: { x: source.position.x + source.width + 64, y: source.position.y },
-                        width: childWidth,
-                        height: childHeight,
-                        metadata: {
-                            status: "loading",
-                            prompt,
-                            model,
-                            size: options?.ratio || size,
-                            progress: 0,
-                            elapsedSec: undefined,
-                        },
-                    },
-                ],
-                connections: [...prev.connections, { id: uid("conn"), fromNodeId: source.id, toNodeId: childId }],
-            }));
-            setSelectedIds([childId]);
+            const inputRef = sourceUri || uri;
+            const childIds: string[] = targetId ? [targetId] : Array.from({ length: requestCount }, () => uid("image"));
+            const sharedMeta: CanvasNodeMetadata = {
+                status: "loading",
+                prompt,
+                model,
+                size: options?.ratio || size,
+                references: inputRef ? [inputRef] : undefined,
+                sourceNodeId: source.id,
+                channel: useJimeng ? "jimeng" : "fit",
+                requestRatio: options?.ratio,
+                requestResolution: options?.resolution,
+                count: requestCount,
+                progress: 0,
+                elapsedSec: undefined,
+            };
+            if (targetId) {
+                patch((prev) => ({
+                    ...prev,
+                    nodes: prev.nodes.map((n) =>
+                        n.id === targetId
+                            ? {
+                                  ...n,
+                                  metadata: {
+                                      ...n.metadata,
+                                      ...sharedMeta,
+                                      content: undefined,
+                                      storageKey: undefined,
+                                      errorDetails: undefined,
+                                  },
+                              }
+                            : n,
+                    ),
+                }));
+            } else {
+                patch((prev) => ({
+                    ...prev,
+                    nodes: [
+                        ...prev.nodes,
+                        ...childIds.map((id, i) => ({
+                            id,
+                            type: CanvasNodeType.Image,
+                            title: requestCount > 1 ? `${title} ${i + 1}` : title,
+                            position: {
+                                x: source.position.x + source.width + 64,
+                                y: source.position.y + i * (childHeight + 24),
+                            },
+                            width: childWidth,
+                            height: childHeight,
+                            metadata: { ...sharedMeta },
+                        })),
+                    ],
+                    connections: [
+                        ...prev.connections,
+                        ...childIds.map((id) => ({ id: uid("conn"), fromNodeId: source.id, toNodeId: id })),
+                    ],
+                }));
+            }
+            setSelectedIds([childIds[0]]);
+            /** 把接口结果转成能持久保存的地址（data URL 上传到画布服务器；即梦远程 URL 也先转存） */
+            const persistResult = async (item: { b64_json?: string; url?: string }) => {
+                const resultUri = item?.b64_json ? `data:image/png;base64,${item.b64_json}` : item?.url || "";
+                if (!resultUri) throw new Error("接口没返回图片");
+                let stored = resultUri;
+                let storageKey: string | undefined;
+                if (resultUri.startsWith("data:") && token) {
+                    const key = await uploadFileToServer(serverUrl, token, resultUri, `edit-${Date.now()}`);
+                    if (key) {
+                        stored = storageUrl(serverUrl, key) || resultUri;
+                        storageKey = key;
+                    }
+                } else if (/^https?:/i.test(resultUri) && token && useJimeng) {
+                    try {
+                        const dest = `${FileSystem.cacheDirectory ?? ""}${uid("jimeng-result")}.png`;
+                        const dl = await FileSystem.downloadAsync(resultUri, dest);
+                        const key = await uploadFileToServer(serverUrl, token, dl.uri, `jimeng-${Date.now()}.png`);
+                        if (key) {
+                            stored = storageUrl(serverUrl, key) || resultUri;
+                            storageKey = key;
+                        }
+                    } catch {
+                        stored = resultUri;
+                    }
+                }
+                return { stored, storageKey };
+            };
             try {
                 const items: { b64_json?: string; url?: string }[] = useJimeng
                     ? await generateJimengImages({
@@ -3377,6 +3453,7 @@ export default function CanvasScreen() {
                           images: [localUri],
                           ratio: targetRatio,
                           resolution: targetResolution,
+                          n: requestCount,
                       })
                     : await generateImages({
                           fitBaseUrl,
@@ -3386,62 +3463,59 @@ export default function CanvasScreen() {
                           size,
                           quality: typeof source.metadata?.quality === "string" ? source.metadata.quality : undefined,
                           format: typeof source.metadata?.format === "string" ? source.metadata.format : undefined,
-                          n: 1,
+                          n: requestCount,
                           imageUris: [localUri],
                       });
-                const item = items[0];
-                let resultUri = item?.b64_json ? `data:image/png;base64,${item.b64_json}` : item?.url || "";
-                if (!resultUri) throw new Error("接口没返回图片");
-                let stored = resultUri;
-                let storageKey: string | undefined;
-                if (resultUri.startsWith("data:") && token) {
-                    const key = await uploadFileToServer(serverUrl, token, resultUri, `edit-${Date.now()}`);
-                    if (key) {
-                        stored = storageUrl(serverUrl, key) || resultUri;
-                        storageKey = key;
+                const updates = new Map<string, CanvasNodeMetadata>();
+                let successCount = 0;
+                let firstError = "";
+                for (let i = 0; i < childIds.length; i++) {
+                    const id = childIds[i];
+                    const item = items[i];
+                    if (!item) {
+                        const msg = `请求 ${childIds.length} 张，接口只返回 ${items.length} 张`;
+                        if (!firstError) firstError = msg;
+                        updates.set(id, { status: "error", errorDetails: msg, progress: 0 });
+                        continue;
                     }
-                } else if (/^https?:/i.test(resultUri) && token) {
                     try {
-                        const dest = `${FileSystem.cacheDirectory ?? ""}${uid("jimeng-result")}.png`;
-                        const dl = await FileSystem.downloadAsync(resultUri, dest);
-                        const key = await uploadFileToServer(serverUrl, token, dl.uri, `jimeng-${Date.now()}.png`);
-                        if (key) {
-                            stored = storageUrl(serverUrl, key) || resultUri;
-                            storageKey = key;
-                        } else {
-                            stored = resultUri;
-                        }
-                    } catch {
-                        stored = resultUri;
+                        const { stored, storageKey } = await persistResult(item);
+                        updates.set(id, {
+                            status: "success",
+                            content: stored,
+                            storageKey,
+                            size: options?.ratio || size,
+                            progress: 100,
+                            elapsedSec: undefined,
+                            errorDetails: undefined,
+                        });
+                        successCount += 1;
+                    } catch (itemError) {
+                        const msg = itemError instanceof Error ? itemError.message : "生成失败";
+                        if (!firstError) firstError = msg;
+                        updates.set(id, { status: "error", errorDetails: msg, progress: 0 });
                     }
                 }
                 patch((prev) => ({
                     ...prev,
-                    nodes: prev.nodes.map((n) =>
-                        n.id === childId
-                            ? {
-                                  ...n,
-                                  metadata: {
-                                      ...n.metadata,
-                                      status: "success" as const,
-                                      content: stored,
-                                      references: [stored],
-                                      storageKey,
-                                      size: options?.ratio || size,
-                                      progress: 100,
-                                      elapsedSec: undefined,
-                                  },
-                              }
-                            : n,
-                    ),
+                    nodes: prev.nodes.map((n) => (updates.has(n.id) ? { ...n, metadata: { ...n.metadata, ...updates.get(n.id) } } : n)),
                 }));
-                h.success();
+                if (successCount > 0) h.success();
+                else {
+                    Alert.alert("生成失败", firstError || "接口没返回图片");
+                    h.error();
+                }
+                if (successCount > 0 && successCount < childIds.length) {
+                    Alert.alert("部分图片未返回", `请求 ${childIds.length} 张，实际返回 ${items.length} 张。`);
+                }
             } catch (e) {
                 const msg = e instanceof Error ? e.message : "生成失败";
                 patch((prev) => ({
                     ...prev,
                     nodes: prev.nodes.map((n) =>
-                        n.id === childId ? { ...n, metadata: { ...n.metadata, status: "error" as const, errorDetails: msg } } : n,
+                        childIds.includes(n.id)
+                            ? { ...n, metadata: { ...n.metadata, status: "error" as const, errorDetails: msg, progress: 0 } }
+                            : n,
                     ),
                 }));
                 Alert.alert("生成失败", msg);
@@ -3756,17 +3830,55 @@ export default function CanvasScreen() {
                 Alert.alert("重试", "这个节点没有可用的提示词。");
                 return;
             }
+            // 智能工具/预设产生的参考图子节点：用原图 + 同一提示词重跑，并直接回填原节点。
+            const smartLike = Boolean(meta.channel || meta.sourceNodeId || /^jimeng/i.test(String(meta.model || "")));
+            if ((node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Panorama) && smartLike) {
+                const explicitSource =
+                    typeof meta.sourceNodeId === "string" ? nodes.find((n) => n.id === meta.sourceNodeId) : undefined;
+                const incomingSource = connections
+                    .filter((c) => c.toNodeId === node.id)
+                    .map((c) => nodes.find((n) => n.id === c.fromNodeId))
+                    .find(
+                        (src): src is CanvasNodeData =>
+                            Boolean(src) &&
+                            (src!.type === CanvasNodeType.Image || src!.type === CanvasNodeType.Panorama) &&
+                            Boolean(imageUriOf(src!, serverUrl)),
+                    );
+                const source = explicitSource ?? incomingSource;
+                if (source) {
+                    const ratioValue =
+                        typeof meta.requestRatio === "string"
+                            ? meta.requestRatio
+                            : typeof meta.size === "string" && meta.size !== "auto"
+                              ? meta.size
+                              : undefined;
+                    const resolutionValue =
+                        meta.requestResolution === "1k" || meta.requestResolution === "2k" || meta.requestResolution === "4k"
+                            ? meta.requestResolution
+                            : undefined;
+                    void generateImageFromSource(source, text, node.title, {
+                        ratio: ratioValue,
+                        resolution: resolutionValue,
+                        targetNodeId: node.id,
+                        n: 1,
+                    });
+                    return;
+                }
+            }
+            const requestedModel = String(meta.model || genModel || imageModel);
+            const fallbackModel =
+                /^jimeng/i.test(requestedModel) && fitKey ? String(genModel || imageModel || requestedModel) : requestedModel;
             void runTask(node.id, kind, text, {
                 ratio: "自动",
                 duration: typeof meta.seconds === "string" ? meta.seconds : "5s",
                 count: Math.max(1, Number(meta.count ?? 1) || 1),
-                model: String(meta.model || genModel || imageModel),
+                model: fallbackModel,
                 quality: typeof meta.quality === "string" ? meta.quality : undefined,
                 size: typeof meta.size === "string" ? meta.size : undefined,
                 format: typeof meta.format === "string" ? meta.format : undefined,
             });
         },
-        [genModel, imageModel, runTask],
+        [connections, fitKey, generateImageFromSource, genModel, imageModel, nodes, runTask, serverUrl],
     );
     const applyAgentTool = useCallback(
         async (tool: AgentTool) => {
@@ -5418,11 +5530,12 @@ export default function CanvasScreen() {
                                   setSmartToolsFor(null);
                                   setToolbarSettingsOpen(true);
                               }}
-                              onGenerate={(preset) => {
+                              onGenerate={(preset, count) => {
                                   setSmartToolsFor(null);
                                   void generateImageFromSource(node, preset.prompt, preset.title, {
                                       ratio: preset.ratio,
                                       resolution: preset.resolution,
+                                      n: count,
                                   });
                               }}
                           />

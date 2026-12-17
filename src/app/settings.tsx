@@ -525,7 +525,7 @@ export default function SettingsScreen() {
                         />
                     </View>
                     <Text style={styles.hint}>
-                        配合开源的 jimeng-api 服务使用。填好地址、sessionid、模型后，图片节点的「智能工具 / 预设」优先走即梦；留空则用上面的生图通道。
+                        配合开源的 jimeng-api 服务使用。图片节点的「智能工具 / 预设」默认使用上方生图通道（出图张数可选 1-4）；上方生图令牌留空时自动改用即梦通道。即梦官方图生图接口每次固定返回 4 张，选张数时请使用生图通道。
                         {jimengProxyDraft
                             ? " 中转地址自动使用当前画布服务器 + /api/jimeng；sessionid 留空时使用服务器已保存的本机即梦客户端登录态，填写后按填写的 sessionid 请求。"
                             : ""}
