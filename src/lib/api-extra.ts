@@ -249,7 +249,7 @@ export async function fetchCatalog(endpoints: CatalogEndpoint[] | string, apiKey
         pricing: ids
             .map((id) => ({
                 model_name: id,
-                tags: /video|veo|kling|sora|runway|pika|hailuo|wan/i.test(id)
+                tags: /video|veo|kling|sora|runway|pika|hailuo|wan|seedance/i.test(id)
                     ? "视频"
                     : /tts|speech|audio|voice/i.test(id)
                       ? "音频"
@@ -266,7 +266,7 @@ export async function fetchCatalog(endpoints: CatalogEndpoint[] | string, apiKey
 export function pickVideoModels(catalog: Catalog | null): string[] {
     if (!catalog?.pricing) return [];
     return catalog.pricing
-        .filter((m) => (m.tags ?? "").includes("视频") || /video|veo|kling|sora|runway|pika|hailuo|wan/i.test(m.model_name))
+        .filter((m) => (m.tags ?? "").includes("视频") || /video|veo|kling|sora|runway|pika|hailuo|wan|seedance/i.test(m.model_name))
         .map((m) => m.model_name)
         .slice(0, 60);
 }
@@ -316,6 +316,8 @@ export async function submitVideo(params: {
     size?: string;
     duration?: string;
     image?: string;
+    ratio?: string;
+    resolution?: string;
 }): Promise<VideoTaskResult> {
     const body: Record<string, unknown> = {
         model: params.model,
@@ -324,6 +326,10 @@ export async function submitVideo(params: {
     if (params.size) body.size = params.size;
     if (params.duration) body.duration = params.duration;
     if (params.image) body.image = params.image;
+    if (/seedance/i.test(params.model)) {
+        if (params.ratio) body.ratio = params.ratio;
+        if (params.resolution) body.resolution = params.resolution;
+    }
 
     const res = await fetch(`${norm(params.fitBaseUrl)}/v1/videos`, {
         method: "POST",

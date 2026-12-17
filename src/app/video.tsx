@@ -17,7 +17,7 @@ const SIZES = ["480p", "720p", "1080p"] as const;
 const DURATIONS = ["5", "10", "15"] as const;
 const RATIOS = ["16:9", "9:16", "1:1"] as const;
 const POLL_MS = 4000;
-const MAX_POLLS = 120;
+const MAX_POLLS = 240;
 const PENDING_KEY = "infinite-canvas-ios-video-pending";
 
 type Pending = { id: string; model: string; prompt: string; createdAt: string };
@@ -39,9 +39,10 @@ export default function VideoScreen() {
     const fitKey = useVideoKey();
     const catalogEndpoints = useCatalogEndpoints();
     const customModels = useAppStore((s) => s.customModels);
+    const prefVideoModel = useAppStore((s) => s.modelVideo);
 
     const [catalog, setCatalog] = useState<Catalog | null>(null);
-    const [model, setModel] = useState("");
+    const [model, setModel] = useState(prefVideoModel);
     const [prompt, setPrompt] = useState("");
     const [size, setSize] = useState<(typeof SIZES)[number]>("720p");
     const [duration, setDuration] = useState<(typeof DURATIONS)[number]>("5");
@@ -120,7 +121,7 @@ export default function VideoScreen() {
             .then((res) => {
                 setCatalog(res);
                 const models = pickVideoModels(res);
-                if (models.length) setModel(models[0]);
+                setModel((prev) => prev || prefVideoModel || models[0] || "");
             })
             .catch(() => undefined);
 
@@ -142,12 +143,12 @@ export default function VideoScreen() {
             stopped.current = true;
             if (timer.current) clearTimeout(timer.current);
         };
-    }, [append, fitBaseUrl, fitKey]);
+    }, [append, fitBaseUrl, fitKey, prefVideoModel]);
 
     const models = useMemo(() => {
         const manual = customModels.split(/[,，\s]+/).map((x) => x.trim()).filter(Boolean);
-        return [...new Set([...pickVideoModels(catalog), ...manual])];
-    }, [catalog, customModels]);
+        return [...new Set([...pickVideoModels(catalog), prefVideoModel, ...manual].filter(Boolean))];
+    }, [catalog, customModels, prefVideoModel]);
 
     const submit = useCallback(async () => {
         if (!prompt.trim()) {
@@ -175,6 +176,8 @@ export default function VideoScreen() {
                 size,
                 duration,
                 image: image[0],
+                ratio,
+                resolution: size,
             });
             const id = String(res.id ?? res.task_id ?? "");
             if (!id) throw new Error(`没拿到任务 id：${JSON.stringify(res).slice(0, 120)}`);

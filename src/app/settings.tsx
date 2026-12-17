@@ -468,6 +468,9 @@ export default function SettingsScreen() {
                         很多中转站用不同的 key 分组：生图 key 只看得到图片模型、文本 key 只看得到对话模型。
                         这里分开填，模型列表会自动用三把 key 各探一次再合并；没填的落到上面的默认令牌。
                     </Text>
+                    <Text style={styles.hint}>
+                        豆包免费视频走 dola-pool 桥接：视频地址填 dola-pool 地址（本机可用 http://电脑IP:8002，或画布服务器地址 + /api/dola），视频 key 填 dola-pool 的 API Key，视频模型填 doubao-seedance-2.0-fast 或 doubao-seedance-2.0-mini；豆包账号在 dola-pool 管理面板扫码登录。
+                    </Text>
                     <Pressable
                         style={[styles.ghostBtn, { marginTop: 10, alignSelf: "flex-start" }]}
                         onPress={() => void scanModels()}

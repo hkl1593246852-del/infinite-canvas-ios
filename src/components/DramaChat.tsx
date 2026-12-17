@@ -647,12 +647,14 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
                         size: videoQuality,
                         duration: String(shot.durationSeconds),
                         image: reference,
+                        ratio: aspect === "自动" ? undefined : aspect,
+                        resolution: videoQuality,
                     });
                     const id = String(submitted.id ?? submitted.task_id ?? "");
                     if (!id) throw new Error("视频接口未返回任务编号");
                     let url = "";
                     let failure = "";
-                    for (let n = 0; n < 150; n += 1) {
+                    for (let n = 0; n < 240; n += 1) {
                         await new Promise((resolve) => setTimeout(resolve, 4000));
                         const task = await pollVideo({ fitBaseUrl: videoBase, fitKey: videoKey, id, model });
                         const status = String(task.status ?? "").toLowerCase();
@@ -1215,12 +1217,14 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
                         size: videoQuality,
                         duration: String(shot.durationSeconds),
                         image: reference,
+                        ratio: aspect === "自动" ? undefined : aspect,
+                        resolution: videoQuality,
                     });
                     const id = String(submitted.id ?? submitted.task_id ?? "");
                     if (!id) throw new Error("视频接口未返回任务编号");
                     let url = "";
                     let failure = "";
-                    for (let n = 0; n < 150; n += 1) {
+                    for (let n = 0; n < 240; n += 1) {
                         await new Promise((resolve) => setTimeout(resolve, 4000));
                         const task = await pollVideo({ fitBaseUrl: videoBase, fitKey: videoKey, id, model });
                         const status = String(task.status ?? "").toLowerCase();
