@@ -17,7 +17,6 @@ import {
     dolaStartDoubaoApple,
     dolaStartDoubaoDouyin,
     dolaStartDoubaoFeishu,
-    dolaStartDoubaoPhone,
     dolaStartDoubaoQr,
     DolaAdminError,
     nextDolaAccountName,
@@ -26,6 +25,7 @@ import {
 } from "../lib/dola-admin";
 import { useHaptics } from "../lib/haptics";
 import { DOUBAO_DEVICE_PENDING_KEY, type DoubaoDevicePending } from "../lib/doubao-device";
+import { sendNativePhoneCode, verifyNativePhoneCode } from "../lib/doubao-native-phone";
 import {
     createDouyinOAuthState,
     DOUYIN_PENDING_KEY,
@@ -84,6 +84,13 @@ export default function DoubaoLoginScreen() {
     const [appleEmail, setAppleEmail] = useState("");
     const [applePassword, setApplePassword] = useState("");
     const [phone, setPhone] = useState("");
+    const [phoneCode, setPhoneCode] = useState("");
+    const [phoneName, setPhoneName] = useState("");
+    const [phoneCsrf, setPhoneCsrf] = useState("");
+    const [phoneSent, setPhoneSent] = useState(false);
+    const [phoneBusy, setPhoneBusy] = useState<string | null>(null);
+    const [phoneMessage, setPhoneMessage] = useState("");
+    const [phoneError, setPhoneError] = useState("");
     const [codeInput, setCodeInput] = useState("");
     const [cookieText, setCookieText] = useState("");
 
@@ -380,30 +387,77 @@ export default function DoubaoLoginScreen() {
         }
     }, [appleEmail, applePassword, connected, targetBase, token]);
 
-    const startPhone = useCallback(async () => {
+    const sendNativePhone = useCallback(async () => {
         const target = targetBase();
         if (!connected || !target) return;
         const value = phone.trim();
         if (!/^1\d{10}$/.test(value)) {
-            setError("请填写 11 位手机号");
+            setPhoneError("请填写 11 位手机号");
             return;
         }
-        setBusy("phone");
-        setError("");
-        setMessage("");
+        setPhoneBusy("send");
+        setPhoneError("");
+        setPhoneMessage("");
+        setPhoneSent(false);
+        setPhoneCode("");
         try {
             const list = await dolaListAccounts(target, token);
             setAccounts(list);
             const name = nextDolaAccountName(list);
-            await dolaStartDoubaoPhone(target, token, name, value);
-            setJobName(name);
-            setJob({ kind: "add", site: "doubao", method: "phone", status: "running", phase: "pending", stage: "正在打开豆包手机号登录" });
+            const result = await sendNativePhoneCode(value);
+            if (!result.ok) throw new Error(result.error || "豆包原生短信验证码发送失败");
+            setPhoneName(name);
+            setPhoneCsrf(result.csrf || "");
+            setPhoneSent(true);
+            setPhoneMessage("验证码已发送，请在上方填写 6 位短信验证码");
         } catch (e) {
-            setError(e instanceof Error ? e.message : "发起手机号登录失败");
+            setPhoneError(e instanceof Error ? e.message : "豆包原生短信发送失败");
         } finally {
-            setBusy(null);
+            setPhoneBusy(null);
         }
     }, [connected, phone, targetBase, token]);
+
+    const verifyNativePhone = useCallback(async () => {
+        const target = targetBase();
+        if (!connected || !target || !phoneName) return;
+        if (!/^\d{6}$/.test(phoneCode.trim())) {
+            setPhoneError("短信验证码应为 6 位数字");
+            return;
+        }
+        setPhoneBusy("verify");
+        setPhoneError("");
+        setPhoneMessage("正在校验短信验证码");
+        try {
+            const result = await verifyNativePhoneCode(phone.trim(), phoneCode.trim(), phoneCsrf);
+            if (!result.ok || !result.cookies?.length) {
+                throw new Error(result.error || "豆包原生登录未返回会话 Cookie");
+            }
+            setPhoneBusy("import");
+            setPhoneMessage("验证码通过，正在将豆包登录态写入号池");
+            await dolaStartDoubaoCookie(target, token, phoneName, JSON.stringify(result.cookies));
+            for (let i = 0; i < 45; i += 1) {
+                await new Promise((resolve) => setTimeout(resolve, 1600));
+                const jobs = await dolaListJobs(target, token);
+                const current = jobs[phoneName];
+                if (current?.status === "success") {
+                    const list = await dolaListAccounts(target, token);
+                    setAccounts(list);
+                    setPhoneSent(false);
+                    setPhoneCode("");
+                    setPhoneMessage(`登录成功，已加入号池：${phoneName}`);
+                    return;
+                }
+                if (current?.status === "failed" || current?.status === "cancelled") {
+                    throw new Error(current.error || "豆包登录态写入号池失败");
+                }
+            }
+            throw new Error("登录态写入号池超时，请稍后查看号池列表");
+        } catch (e) {
+            setPhoneError(e instanceof Error ? e.message : "豆包原生登录失败");
+        } finally {
+            setPhoneBusy(null);
+        }
+    }, [connected, phone, phoneCode, phoneCsrf, phoneName, targetBase, token]);
 
     const startCookie = useCallback(async () => {
         const target = targetBase();
@@ -651,14 +705,54 @@ export default function DoubaoLoginScreen() {
                 {method === "phone" ? (
                     <View style={{ gap: gap.sm }}>
                         <Text style={styles.hint}>
-                            打开豆包官方登录页，在页面里用手机号接收并填写验证码。登录成功后会把设备端真实登录态写入号池。
+                            通过豆包 App 原生短信接口（aid 482431）在本机直连发送验证码，验证码在下方输入；登录成功后把设备端会话写入号池。
                         </Text>
-                        <Button
-                            title="打开豆包手机号登录"
-                            busy={busy === "doubao-device"}
-                            disabled={!connected || Boolean(jobName)}
-                            onPress={() => void startDoubaoDeviceLogin()}
+                        <TextInput
+                            style={styles.input}
+                            value={phone}
+                            onChangeText={setPhone}
+                            keyboardType="phone-pad"
+                            maxLength={11}
+                            editable={phoneBusy === null && !phoneSent}
+                            placeholder="请输入 11 位手机号"
+                            placeholderTextColor={c.textFaint}
                         />
+                        {!phoneSent ? (
+                            <Button
+                                title="发送豆包原生短信验证码"
+                                busy={phoneBusy === "send"}
+                                disabled={!connected || phoneBusy !== null || phone.length !== 11}
+                                onPress={() => void sendNativePhone()}
+                            />
+                        ) : (
+                            <>
+                                <TextInput
+                                    style={styles.input}
+                                    value={phoneCode}
+                                    onChangeText={setPhoneCode}
+                                    keyboardType="number-pad"
+                                    maxLength={6}
+                                    editable={phoneBusy === null}
+                                    placeholder="请输入 6 位短信验证码"
+                                    placeholderTextColor={c.textFaint}
+                                />
+                                <Button
+                                    title="验证并加入号池"
+                                    busy={phoneBusy === "verify" || phoneBusy === "import"}
+                                    disabled={!connected || phoneBusy !== null || phoneCode.length !== 6}
+                                    onPress={() => void verifyNativePhone()}
+                                />
+                                <Button
+                                    title="重新发送验证码"
+                                    variant="ghost"
+                                    busy={phoneBusy === "send"}
+                                    disabled={!connected || phoneBusy !== null}
+                                    onPress={() => void sendNativePhone()}
+                                />
+                            </>
+                        )}
+                        {phoneMessage ? <Text style={styles.ok}>{phoneMessage}</Text> : null}
+                        {phoneError ? <Text style={styles.error}>{phoneError}</Text> : null}
                     </View>
                 ) : null}
                 {method === "cookie" ? (
@@ -721,7 +815,7 @@ export default function DoubaoLoginScreen() {
                     <Text style={styles.stage}>{job?.stage || "正在处理登录"}</Text>
                     {job?.challenge?.kind === "code" ? (
                         <View style={{ gap: gap.sm }}>
-                            <Text style={styles.hint}>短信验证码已发送，填 6 位验证码完成登录（有效期 5 分钟；60 秒未收到会自动重发）。</Text>
+                            <Text style={styles.hint}>短信验证码已发送，填 6 位验证码完成登录。</Text>
                             <TextInput
                                 style={styles.input}
                                 value={codeInput}

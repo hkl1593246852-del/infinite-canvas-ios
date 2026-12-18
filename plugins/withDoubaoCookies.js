@@ -66,6 +66,65 @@ class DoubaoCookies: NSObject {
     @objc static func requiresMainQueueSetup() -> Bool {
         return false
     }
+
+    static func collectDoubaoCookies() -> [[String: Any]] {
+        var rows: [[String: Any]] = []
+        if let shared = HTTPCookieStorage.shared.cookies {
+            for cookie in shared {
+                let domain = cookie.domain.lowercased()
+                if !domain.contains("doubao.com") { continue }
+                var row: [String: Any] = [
+                    "name": cookie.name,
+                    "value": cookie.value,
+                    "domain": cookie.domain,
+                    "path": cookie.path,
+                    "isHttpOnly": cookie.isHTTPOnly,
+                    "isSecure": cookie.isSecure
+                ]
+                if let expires = cookie.expiresDate {
+                    row["isSession"] = false
+                    row["expires"] = expires.timeIntervalSince1970
+                } else {
+                    row["isSession"] = true
+                }
+                rows.append(row)
+            }
+        }
+        return rows
+    }
+
+    @objc(postForm:body:csrf:resolver:rejecter:)
+    func postForm(_ urlString: String, body: String, csrf: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+        guard let url = URL(string: urlString) else {
+            reject("bad_url", "URL invalid", nil)
+            return
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.httpBody = body.data(using: .utf8)
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.setValue("com.bot.doubao/16020041 CFNetwork/1490.0.4 Darwin/23.0.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
+        request.setValue("*/*", forHTTPHeaderField: "Accept")
+        if !csrf.isEmpty {
+            request.setValue(csrf, forHTTPHeaderField: "x-tt-passport-csrf-token")
+        }
+        let config = URLSessionConfiguration.default
+        config.httpCookieStorage = HTTPCookieStorage.shared
+        config.httpShouldSetCookies = true
+        config.httpCookieAcceptPolicy = .always
+        let session = URLSession(configuration: config)
+        session.dataTask(with: request) { data, response, error in
+            if let error = error {
+                reject("network", error.localizedDescription, error)
+                return
+            }
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let text = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            let cookies = DoubaoCookies.collectDoubaoCookies()
+            resolve(["status": status, "body": text, "cookies": cookies])
+        }.resume()
+    }
 }
 `;
 
@@ -73,6 +132,7 @@ const BRIDGE = `#import <React/RCTBridgeModule.h>
 
 @interface RCT_EXTERN_MODULE(DoubaoCookies, NSObject)
 RCT_EXTERN_METHOD(getCookies:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(postForm:(NSString *)url body:(NSString *)body csrf:(NSString *)csrf resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 @end
 `;
 

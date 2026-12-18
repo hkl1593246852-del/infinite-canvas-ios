@@ -26,7 +26,7 @@ import { readAsStringAsync } from "expo-file-system/legacy";
 import { ActivityIndicator, Alert, Animated, Keyboard, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import DramaWorkspace from "../DramaWorkspace";
+import DramaAgentPanel from "../DramaAgentPanel";
 import { chatCompletion, fetchAgentSkills, fetchUserAgentSkills, pickImageModels, pickTextModels, saveUserAgentSkill, type AgentSkill, type Catalog, type ChatMessage } from "../../lib/api-extra";
 import { imageQualityLabel, imageSizeLabel } from "../../lib/image-settings";
 import { matchSkillsForInput } from "../../lib/agent-skills";
@@ -1077,12 +1077,12 @@ export function CanvasAgentPanel({
             >
                 <View style={[styles.dramaModal, { paddingTop: insets.top }]}>
                     <View style={styles.dramaHead}>
-                        <Text style={styles.dramaTitle}>短剧剧本</Text>
+                        <Text style={styles.dramaTitle}>短剧 Agent</Text>
                         <Pressable style={styles.iconBtn} hitSlop={8} onPress={() => setDramaOpen(false)}>
                             <X size={18} color={c.text} strokeWidth={2} />
                         </Pressable>
                     </View>
-                    <DramaWorkspace
+                    <DramaAgentPanel
                         sink={{
                             addText: (title, content) => onApply({ tool: "insert_text", title, content }),
                             addImage: (title, uri, prompt, assetKey) =>
