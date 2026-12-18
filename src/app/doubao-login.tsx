@@ -1,5 +1,6 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Image, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Image, Linking, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 
 import {
     deriveDolaBase,
@@ -23,6 +24,12 @@ import {
     type DolaJob,
 } from "../lib/dola-admin";
 import { useHaptics } from "../lib/haptics";
+import {
+    createDouyinOAuthState,
+    createDouyinOAuthUrl,
+    DOUYIN_PENDING_KEY,
+    type DouyinOAuthPending,
+} from "../lib/douyin-oauth";
 import { useAppStore } from "../lib/store";
 import { font, gap, makeStyles, radius, useColors } from "../lib/theme";
 import { Button, Section } from "../lib/ui";
@@ -265,6 +272,34 @@ export default function DoubaoLoginScreen() {
             await dolaStartDoubaoDouyin(target, token, name);
             setJobName(name);
             setJob({ kind: "add", site: "doubao", method: "douyin", status: "running", phase: "pending", stage: "正在打开抖音一键登录" });
+        } catch (e) {
+            setError(e instanceof Error ? e.message : "发起抖音登录失败");
+        } finally {
+            setBusy(null);
+        }
+    }, [connected, targetBase, token]);
+
+    const startDouyinJump = useCallback(async () => {
+        const target = targetBase();
+        if (!connected || !target) return;
+        setBusy("douyin-jump");
+        setError("");
+        setMessage("");
+        try {
+            const list = await dolaListAccounts(target, token);
+            setAccounts(list);
+            const name = nextDolaAccountName(list);
+            const state = createDouyinOAuthState();
+            const pending: DouyinOAuthPending = {
+                name,
+                state,
+                base: target,
+                token,
+                createdAt: Date.now(),
+            };
+            await AsyncStorage.setItem(DOUYIN_PENDING_KEY, JSON.stringify(pending));
+            await Linking.openURL(createDouyinOAuthUrl(state));
+            setMessage("已打开抖音官方授权页，完成授权后会自动回到 App 并加入号池。");
         } catch (e) {
             setError(e instanceof Error ? e.message : "发起抖音登录失败");
         } finally {
@@ -524,9 +559,18 @@ export default function DoubaoLoginScreen() {
                 ) : null}
                 {method === "douyin" ? (
                     <View style={{ gap: gap.sm }}>
-                        <Text style={styles.hint}>走豆包官网的「抖音一键登录」：打开 open.douyin.com 授权页，用抖音 App 扫码授权。</Text>
+                        <Text style={styles.hint}>
+                            「抖音一键登录」会打开抖音官方授权页，手机确认后自动回到 App 完成登录；手机装了抖音 App 时会直接跳到抖音 App。
+                        </Text>
                         <Button
-                            title="抖音扫码登录"
+                            title="抖音一键登录"
+                            busy={busy === "douyin-jump"}
+                            disabled={!connected || Boolean(jobName)}
+                            onPress={() => void startDouyinJump()}
+                        />
+                        <Button
+                            title="扫码授权（备用）"
+                            variant="ghost"
                             busy={busy === "douyin"}
                             disabled={!connected || Boolean(jobName)}
                             onPress={() => void startDouyin()}
@@ -633,7 +677,9 @@ export default function DoubaoLoginScreen() {
                               ? `Cookie 导入 · ${jobName}`
                               : job?.method === "douyin"
                                 ? `抖音扫码授权 · ${jobName}`
-                                : job?.method === "feishu"
+                                : job?.method === "douyin_code"
+                                  ? `抖音授权登录 · ${jobName}`
+                                  : job?.method === "feishu"
                                   ? `飞书扫码授权 · ${jobName}`
                                   : job?.method === "apple"
                                     ? `Apple 登录 · ${jobName}`

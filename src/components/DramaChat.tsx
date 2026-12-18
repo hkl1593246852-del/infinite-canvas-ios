@@ -65,6 +65,7 @@ import {
     resolveVideoOption,
     useVideoModelOptions,
     useVideoProviders,
+    videoKeyRequired,
 } from "../lib/video-channels";
 import StylePicker from "./StylePicker";
 
@@ -441,7 +442,11 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
     }, [selectedVideo, videoOptions]);
 
     function currentVideoRoute() {
-        if (!selectedVideo || !selectedVideo.baseUrl || !selectedVideo.key) {
+        if (
+            !selectedVideo ||
+            !selectedVideo.baseUrl ||
+            (videoKeyRequired(selectedVideo.baseUrl) && !selectedVideo.key)
+        ) {
             throw new Error("缺少视频接口配置，先到设置里填写视频通道地址与 Key。");
         }
         return selectedVideo;

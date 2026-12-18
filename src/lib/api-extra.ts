@@ -1,6 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import { ApiError, apiRequest } from "./api";
+import { ensureDolaVideoKey } from "./dola-video";
 
 const norm = (base: string) => base.trim().replace(/\/+$/, "");
 
@@ -310,7 +311,7 @@ export type VideoTaskResult = {
 
 function videoApiError(text: string, status: number) {
     if (/no account in pool/i.test(text)) {
-        return "豆包视频号池为空：打开 设置 → 豆包扫码登录，用豆包 App 扫码后即加入号池。";
+        return "豆包视频号池为空：打开 设置 → 豆包账号登录，完成登录后即加入号池。";
     }
     return text.slice(0, 240) || `HTTP ${status}`;
 }
@@ -338,9 +339,13 @@ export async function submitVideo(params: {
         if (params.resolution) body.resolution = params.resolution;
     }
 
+    const key = (params.fitKey ?? "").trim() || (await ensureDolaVideoKey(params.fitBaseUrl));
     const res = await fetch(`${norm(params.fitBaseUrl)}/v1/videos`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${params.fitKey}` },
+        headers: {
+            "Content-Type": "application/json",
+            ...(key ? { Authorization: `Bearer ${key}` } : {}),
+        },
         body: JSON.stringify(body),
     });
     const text = await res.text();
@@ -355,7 +360,8 @@ export async function pollVideo(params: {
     model?: string;
 }): Promise<VideoTaskResult> {
     const url = `${norm(params.fitBaseUrl)}/v1/videos/${encodeURIComponent(params.id)}${params.model ? `?model=${encodeURIComponent(params.model)}` : ""}`;
-    const res = await fetch(url, { headers: { Authorization: `Bearer ${params.fitKey}` } });
+    const key = (params.fitKey ?? "").trim() || (await ensureDolaVideoKey(params.fitBaseUrl));
+    const res = await fetch(url, { headers: key ? { Authorization: `Bearer ${key}` } : undefined });
     const text = await res.text();
     if (!res.ok) throw new ApiError(videoApiError(text, res.status), res.status);
     return JSON.parse(text) as VideoTaskResult;

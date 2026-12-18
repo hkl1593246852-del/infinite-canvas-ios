@@ -18,6 +18,7 @@ import {
     resolveVideoOption,
     useVideoModelOptions,
     useVideoProviders,
+    videoKeyRequired,
 } from "../lib/video-channels";
 
 const SIZES = ["480p", "720p", "1080p"] as const;
@@ -176,7 +177,7 @@ export default function VideoScreen() {
             return;
         }
         const option = modelOption;
-        if (!option || !option.baseUrl || !option.key) {
+        if (!option || !option.baseUrl || (videoKeyRequired(option.baseUrl) && !option.key)) {
             h.warn();
             Alert.alert("视频通道还没配全", "去设置里填视频通道地址和 Key，或选中一条已有模型的通道。");
             return;
@@ -225,7 +226,7 @@ export default function VideoScreen() {
             if (msg.includes("号池为空")) {
                 Alert.alert("提交失败", msg, [
                     { text: "关闭", style: "cancel" },
-                    { text: "豆包扫码登录", onPress: () => router.push("/doubao-login") },
+                    { text: "豆包账号登录", onPress: () => router.push("/doubao-login") },
                 ]);
             } else {
                 Alert.alert("提交失败", msg);

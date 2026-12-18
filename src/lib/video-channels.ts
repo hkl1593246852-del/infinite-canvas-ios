@@ -24,6 +24,19 @@ export type VideoModelOption = {
 
 const VALUE_PREFIX = "video-channel:";
 
+/** 画布服务器 /api/dola 自带的豆包视频通道，登录豆包后自动出现 */
+export const DOLA_PROVIDER_ID = "dola-builtin";
+export const DOLA_PROVIDER_NAME = "豆包视频";
+
+export function isDolaBase(baseUrl: string) {
+    return /\/api\/dola(?:\/|$)/i.test((baseUrl ?? "").trim());
+}
+
+/** 只有非 dola 的普通通道才要求用户手动填 Key；豆包通道由 dola-pool 号池自动发放 */
+export function videoKeyRequired(baseUrl: string) {
+    return !isDolaBase(baseUrl);
+}
+
 export function encodeVideoModelValue(providerId: string, model: string) {
     return `${VALUE_PREFIX}${encodeURIComponent(providerId)}:${encodeURIComponent(model)}`;
 }
@@ -51,8 +64,9 @@ function optionValue(providerId: string, model: string) {
     return encodeVideoModelValue(providerId, model);
 }
 
-/** 当前视频通道：主视频通道（现有视频地址/Key）+ 设置里添加的额外视频通道 */
+/** 当前视频通道：主视频通道 + 画布服务器自带的「豆包视频」+ 设置里添加的额外视频通道 */
 export function useVideoProviders(): VideoProvider[] {
+    const serverUrl = useAppStore((s) => s.serverUrl);
     const fitBaseUrl = useAppStore((s) => s.fitBaseUrl);
     const fitBaseVideo = useAppStore((s) => s.fitBaseVideo);
     const fitKey = useAppStore((s) => s.fitKey);
@@ -70,11 +84,22 @@ export function useVideoProviders(): VideoProvider[] {
                 primary: true,
             },
         ];
+        const serverBase = (serverUrl ?? "").trim().replace(/\/+$/, "");
+        const dolaBase = serverBase ? `${serverBase}/api/dola` : "";
+        if (dolaBase && !rows.some((row) => row.baseUrl === dolaBase)) {
+            rows.push({
+                id: DOLA_PROVIDER_ID,
+                name: DOLA_PROVIDER_NAME,
+                baseUrl: dolaBase,
+                key: "",
+                primary: false,
+            });
+        }
         const seen = new Set<string>();
         for (const [index, channel] of (channels ?? []).entries()) {
             const id = (channel.id ?? "").trim() || `video-channel-${index + 1}`;
             const baseUrl = (channel.baseUrl ?? "").trim().replace(/\/+$/, "");
-            if (!baseUrl || seen.has(id)) continue;
+            if (!baseUrl || seen.has(id) || (dolaBase && baseUrl === dolaBase)) continue;
             seen.add(id);
             rows.push({
                 id,
@@ -85,7 +110,7 @@ export function useVideoProviders(): VideoProvider[] {
             });
         }
         return rows;
-    }, [fitBaseUrl, fitBaseVideo, fitKey, fitKeyVideo, channels]);
+    }, [serverUrl, fitBaseUrl, fitBaseVideo, fitKey, fitKeyVideo, channels]);
 }
 
 /** 拉取所有视频通道的 /v1/models；返回的每一项带通道名，选中即确定走哪条通道 */
@@ -101,7 +126,9 @@ export function useVideoModelOptions(): VideoModelOption[] {
             providers.map(async (provider) => {
                 try {
                     const catalog = await fetchCatalog([{ base: provider.baseUrl, key: provider.key }]);
-                    return [provider.id, pickVideoModels(catalog)] as const;
+                    const models = pickVideoModels(catalog);
+                    // 内置豆包通道只放豆包账号池能跑的模型；Dola 账号的 seedance-* 归 Dola 通道
+                    return [provider.id, provider.id === DOLA_PROVIDER_ID ? models.filter((m) => /^doubao-/i.test(m)) : models] as const;
                 } catch {
                     return [provider.id, [] as string[]] as const;
                 }

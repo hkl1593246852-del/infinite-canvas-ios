@@ -120,6 +120,14 @@ export async function dolaStartDoubaoFeishu(base: string, token: string, name: s
     });
 }
 
+/** 豆包「抖音一键登录」：把 App 里拿到的抖音 OAuth 授权码交给 dola-pool 换豆包登录态 */
+export async function dolaStartDoubaoDouyinCode(base: string, token: string, name: string, code: string) {
+    return request<{ ok?: boolean; job?: string }>(base, "/api/admin/accounts", token, {
+        method: "POST",
+        body: { site: "doubao", login_method: "douyin_code", name, code },
+    });
+}
+
 /** 豆包「通过 Apple 登录」：dola-pool 加载 Apple 官方组件，用 Apple 账号密码授权 */
 export async function dolaStartDoubaoApple(base: string, token: string, name: string, email: string, password: string) {
     return request<{ ok?: boolean; job?: string }>(base, "/api/admin/accounts", token, {

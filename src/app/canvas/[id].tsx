@@ -135,6 +135,7 @@ import {
     resolveVideoOption,
     useVideoModelOptions,
     useVideoProviders,
+    videoKeyRequired,
 } from "../../lib/video-channels";
 import { AngleDialog, AudioTrimDialog, CropDialog, MaskEditDialog, SplitDialog, UpscaleDialog } from "../../components/canvas/image-tools-dialogs";
 import { BottomSheet, NodeTypeSheet, SheetList, type SheetItem } from "../../components/canvas/sheets";
@@ -3032,7 +3033,7 @@ function CanvasScreen() {
                     // 视频有真实 progress，停掉预估 ticker 避免两边打架
                     stopTicker();
                     const route = resolveVideoOption(opts.model, videoOptions, videoProviders);
-                    if (!route || !route.baseUrl || !route.key) {
+                    if (!route || !route.baseUrl || (videoKeyRequired(route.baseUrl) && !route.key)) {
                         throw new Error("视频通道还没配全，先在设置里补视频通道地址与 Key。");
                     }
                     const seconds = opts.duration.replace(/[^\d]/g, "") || "5";

@@ -490,7 +490,7 @@ export default function SettingsScreen() {
                         这里分开填，模型列表会自动用三把 key 各探一次再合并；没填的落到上面的默认令牌。
                     </Text>
                     <Text style={styles.hint}>
-                        豆包免费视频走 dola-pool 桥接：在下方「额外视频通道」加一条，名称填 豆包，地址填画布服务器地址 + /api/dola（也可直连 http://电脑IP:8002），key 填 dola-pool 的 API Key。主视频地址继续留给 GouGouAPI 等原有模型；豆包账号点下方「豆包账号扫码登录」，在手机上直接扫码。
+                        豆包视频已内置：登录豆包账号后，模型列表会自动出现「豆包视频」通道及其账号池可用模型，视频地址和 Key 自动处理，直接选中即可生成。
                     </Text>
                     <Pressable
                         style={[styles.ghostBtn, { marginTop: 10, alignSelf: "flex-start" }]}
@@ -589,10 +589,10 @@ export default function SettingsScreen() {
                         style={[styles.ghostBtn, { marginTop: 12, alignSelf: "flex-start" }]}
                         onPress={() => router.push("/doubao-login")}
                     >
-                        <Text style={styles.ghostBtnText}>豆包账号扫码登录</Text>
+                        <Text style={styles.ghostBtnText}>豆包账号登录</Text>
                     </Pressable>
                     <Text style={[styles.hint, { marginTop: 8 }]}>
-                        直接打开 App 内的扫码页，二维码在手机上显示；扫描后账号自动进入 dola-pool 号池。
+                        打开 App 内的登录页：支持抖音一键登录、飞书、Apple、手机号验证码和扫码；登录后账号自动进入 dola-pool 号池。
                     </Text>
                 </View>
 
