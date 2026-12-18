@@ -42,6 +42,7 @@ from dola_pool.identity.cookie_export import CookieExportError, build_export
 from dola_pool.identity.cookie_login import import_cookie_account, import_cookie_accounts_from_text
 from dola_pool.identity.doubao_login import doubao_apple_login_flow, doubao_douyin_code_login_flow, doubao_douyin_login_flow, doubao_feishu_login_flow, doubao_login_flow, doubao_phone_login_flow, use_headless as doubao_qr_use_headless
 from dola_pool.identity.doubao_native_login import doubao_native_phone_login_flow
+from dola_pool.identity import doubao_open_oauth as DOUBAO_OPEN_OAUTH
 from dola_pool.novel_agent import novel_agent as NOVEL_AGENT
 from dola_pool.identity.credential_import import allocate_credentials, parse_account_text
 from dola_pool.identity.user_store import create_user as user_create
@@ -3931,6 +3932,67 @@ async def novel_agent_get_thread(
         raise HTTPException(400, "缺少 threadId")
     thread = NOVEL_AGENT.get_thread(tid)
     return {"ok": True, "thread": thread}
+
+
+# ---------------------------------------------------------------------------
+# 豆包开放平台 Applink OAuth（移动端原生授权）
+# ---------------------------------------------------------------------------
+@app.post("/api/admin/doubao-open/oauth/start")
+async def doubao_open_oauth_start(x_admin_key: str | None = Header(default=None)):
+    _admin_auth(x_admin_key)
+    result = await asyncio.to_thread(DOUBAO_OPEN_OAUTH.start_oauth)
+    return Response(
+        content=json.dumps(result, ensure_ascii=False),
+        media_type="application/json",
+        headers={"Cache-Control": "no-store, private"},
+    )
+
+
+@app.post("/api/admin/doubao-open/oauth/exchange")
+async def doubao_open_oauth_exchange(request: Request, x_admin_key: str | None = Header(default=None)):
+    _admin_auth(x_admin_key)
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(400, "invalid json body")
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "payload must be an object")
+    code = str(payload.get("code") or "")
+    state = str(payload.get("state") or "")
+    try:
+        result = await asyncio.to_thread(DOUBAO_OPEN_OAUTH.exchange_code, code, state)
+    except DOUBAO_OPEN_OAUTH.DoubaoOpenOAuthError as exc:
+        raise HTTPException(409, str(exc)) from None
+    return Response(
+        content=json.dumps(result, ensure_ascii=False),
+        media_type="application/json",
+        headers={"Cache-Control": "no-store, private"},
+    )
+
+
+@app.get("/api/admin/doubao-open/oauth/status")
+async def doubao_open_oauth_status(x_admin_key: str | None = Header(default=None)):
+    _admin_auth(x_admin_key)
+    result = await asyncio.to_thread(DOUBAO_OPEN_OAUTH.public_status)
+    return Response(
+        content=json.dumps(result, ensure_ascii=False),
+        media_type="application/json",
+        headers={"Cache-Control": "no-store, private"},
+    )
+
+
+@app.post("/api/admin/doubao-open/oauth/refresh")
+async def doubao_open_oauth_refresh(x_admin_key: str | None = Header(default=None)):
+    _admin_auth(x_admin_key)
+    try:
+        result = await asyncio.to_thread(DOUBAO_OPEN_OAUTH.refresh_session)
+    except DOUBAO_OPEN_OAUTH.DoubaoOpenOAuthError as exc:
+        raise HTTPException(409, str(exc)) from None
+    return Response(
+        content=json.dumps(result, ensure_ascii=False),
+        media_type="application/json",
+        headers={"Cache-Control": "no-store, private"},
+    )
 
 
 @app.post("/api/admin/novel-agent/stop_run")
