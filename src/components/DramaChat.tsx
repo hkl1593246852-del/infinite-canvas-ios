@@ -172,7 +172,14 @@ function detectAction(text: string): ActionKey | null {
     if (/(生成|出|补|画).*(形象图|角色图|场景图)/.test(t) || /补图/.test(t)) return "images";
     if (/(设计|生成|写).*(分镜|故事板)/.test(t)) return "storyboard";
     if (/(生成|出|做).*(视频|片段)/.test(t) || /试拍/.test(t)) return "video";
-    if (/(剧本创作|写剧本|写故事|开始写|开始创作|故事设定|分集梗概|分集大纲|写第.*集|第.*集正文)/.test(t)) return "script";
+    if (
+        /(剧本创作|写剧本|写故事|开始写|开始创作|故事设定|分集梗概|分集大纲|写第.*集|第.*集正文)/.test(t) ||
+        /(小说|原著|长文|文章).*(改编|改成|转成|转|写成).*(剧本|短剧)/.test(t) ||
+        /(改编|改写).*(小说|原著|剧本)/.test(t) ||
+        /(把|将).*(小说|原著).*(改|写).*(剧本|短剧)/.test(t)
+    ) {
+        return "script";
+    }
     return null;
 }
 
@@ -940,14 +947,38 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
                     : "";
                 const idea = pickStoryIdea(messages, fromText.length >= 6 ? fromText : "");
                 if (!idea) {
-                    finishWorking("先发一句故事想法，再点「写剧本」或说「写剧本」。");
+                    finishWorking("先发一句故事想法（或整段小说），再点「写剧本」或说「写剧本」。");
                     return;
+                }
+                let storyIdea = idea;
+                if (storyIdea.length > 3000) {
+                    // 小说 / 长文：先提炼改编要点，再走故事设定 → 分集梗概 → 第 1 集正文
+                    updateWorking(
+                        `小说/长文改编预处理：正在提炼人物、主线与可拍摄场次（原文字数 ${storyIdea.length}）…`,
+                    );
+                    const brief = (
+                        await chatCompletion({
+                            fitBaseUrl: textBase,
+                            fitKey: textKey,
+                            model,
+                            messages: [
+                                {
+                                    role: "system",
+                                    content:
+                                        "你是短剧改编编辑。把用户给出的小说/长文提炼成可直接写剧本的改编要点：人物小传、主线冲突、按顺序排列的关键场次、结局与钩子。保留原作核心设定与名场面，压缩次要支线；输出中文。",
+                                },
+                                { role: "user", content: storyIdea.slice(0, 24000) },
+                            ],
+                            temperature: 0.4,
+                        })
+                    ).trim();
+                    if (brief) storyIdea = brief;
                 }
                 const genre =
                     DRAMA_GENRES.find((g) => label.includes(g.label) || idea.includes(g.label)) ??
                     DRAMA_GENRES.find((g) => g.label === "现代") ??
                     DRAMA_GENRES[0];
-                const draft = { idea, genre, style: styleForTurn, episodes: totalForTurn };
+                const draft = { idea: storyIdea, genre, style: styleForTurn, episodes: totalForTurn };
                 updateWorking(
                     `技能调用：load_skill(SkillName="novel-script-creation")\n工具调用：novel_script_generate_story_outline(episode_count=${totalForTurn})\n正在写故事设定…`,
                 );

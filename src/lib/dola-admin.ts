@@ -104,6 +104,14 @@ export async function dolaStartDoubaoQr(base: string, token: string, name: strin
     });
 }
 
+/** 豆包「抖音一键登录」：服务端打开 open.douyin.com 授权页并把二维码推给 App */
+export async function dolaStartDoubaoDouyin(base: string, token: string, name: string) {
+    return request<{ ok?: boolean; job?: string }>(base, "/api/admin/accounts", token, {
+        method: "POST",
+        body: { site: "doubao", login_method: "douyin", name, proxy_id: null },
+    });
+}
+
 /** 豆包手机号 + 短信验证码登录（dola-pool 用浏览器走官网手机号流程） */
 export async function dolaStartDoubaoPhone(base: string, token: string, name: string, phone: string) {
     return request<{ ok?: boolean; job?: string }>(base, "/api/admin/accounts", token, {

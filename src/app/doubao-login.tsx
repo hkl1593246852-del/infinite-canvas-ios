@@ -12,6 +12,7 @@ import {
     dolaRefreshQr,
     dolaSetAccountScheduling,
     dolaStartDoubaoCookie,
+    dolaStartDoubaoDouyin,
     dolaStartDoubaoPhone,
     dolaStartDoubaoQr,
     DolaAdminError,
@@ -26,6 +27,7 @@ import { Button, Section } from "../lib/ui";
 
 const LOGIN_METHODS = [
     { key: "qr", label: "扫码登录" },
+    { key: "douyin", label: "抖音登录" },
     { key: "phone", label: "手机号登录" },
     { key: "cookie", label: "Cookie 导入" },
 ] as const;
@@ -244,6 +246,26 @@ export default function DoubaoLoginScreen() {
         [targetBase, token],
     );
 
+    const startDouyin = useCallback(async () => {
+        const target = targetBase();
+        if (!connected || !target) return;
+        setBusy("douyin");
+        setError("");
+        setMessage("");
+        try {
+            const list = await dolaListAccounts(target, token);
+            setAccounts(list);
+            const name = nextDolaAccountName(list);
+            await dolaStartDoubaoDouyin(target, token, name);
+            setJobName(name);
+            setJob({ kind: "add", site: "doubao", method: "douyin", status: "running", phase: "pending", stage: "正在打开抖音一键登录" });
+        } catch (e) {
+            setError(e instanceof Error ? e.message : "发起抖音登录失败");
+        } finally {
+            setBusy(null);
+        }
+    }, [connected, targetBase, token]);
+
     const startPhone = useCallback(async () => {
         const target = targetBase();
         if (!connected || !target) return;
@@ -373,7 +395,7 @@ export default function DoubaoLoginScreen() {
                 }
             >
                 <Text style={styles.hint}>
-                    支持扫码登录、手机号验证码登录、Cookie 导入三种方式，登录成功即进入号池。
+                    支持豆包/飞书扫码登录、抖音扫码授权、手机号验证码登录、Cookie 导入，登录成功即进入号池。
                 </Text>
                 {showSettings ? (
                     <View style={{ gap: gap.sm }}>
@@ -448,6 +470,17 @@ export default function DoubaoLoginScreen() {
                         onPress={() => void startQr()}
                     />
                 ) : null}
+                {method === "douyin" ? (
+                    <View style={{ gap: gap.sm }}>
+                        <Text style={styles.hint}>走豆包官网的「抖音一键登录」：打开 open.douyin.com 授权页，用抖音 App 扫码授权。</Text>
+                        <Button
+                            title="抖音扫码登录"
+                            busy={busy === "douyin"}
+                            disabled={!connected || Boolean(jobName)}
+                            onPress={() => void startDouyin()}
+                        />
+                    </View>
+                ) : null}
                 {method === "phone" ? (
                     <View style={{ gap: gap.sm }}>
                         <Text style={styles.hint}>填 11 位手机号，点发送；短信验证码在下方输入框填写。</Text>
@@ -502,10 +535,12 @@ export default function DoubaoLoginScreen() {
                             ? `手机号登录 · ${jobName}`
                             : job?.method === "cookie"
                               ? `Cookie 导入 · ${jobName}`
-                              : `扫码登录 · ${jobName}`
+                              : job?.method === "douyin"
+                                ? `抖音扫码授权 · ${jobName}`
+                                : `扫码登录 · ${jobName}`
                     }
                 >
-                    {job?.method === "qr" || !job?.method ? (
+                    {job?.method === "qr" || job?.method === "douyin" || !job?.method ? (
                         <View style={styles.qrBox}>
                             {job?.qr_image ? (
                                 <Image source={{ uri: job.qr_image }} style={styles.qr} resizeMode="contain" />
@@ -534,7 +569,7 @@ export default function DoubaoLoginScreen() {
                         </View>
                     ) : null}
                     <View style={styles.row}>
-                        {job?.method === "qr" ? (
+                        {job?.method === "qr" || job?.method === "douyin" ? (
                             <View style={{ flex: 1 }}>
                                 <Button
                                     title="刷新二维码"
