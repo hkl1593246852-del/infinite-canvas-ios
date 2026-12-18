@@ -4,6 +4,7 @@ const { IOSConfig, withXcodeProject } = require("@expo/config-plugins");
 
 const SWIFT = `import Foundation
 import WebKit
+import CryptoKit
 import React
 
 @objc(DoubaoCookies)
@@ -93,8 +94,98 @@ class DoubaoCookies: NSObject {
         return rows
     }
 
-    @objc(postForm:body:csrf:resolver:rejecter:)
-    func postForm(_ urlString: String, body: String, csrf: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    private static func hexString(_ data: Data) -> String {
+        return data.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func bytesFromHex(_ hex: String) -> Data {
+        var result = Data()
+        var index = hex.startIndex
+        while index < hex.endIndex {
+            let next = hex.index(index, offsetBy: 2)
+            if let byte = UInt8(hex[index..<next], radix: 16) {
+                result.append(byte)
+            }
+            index = next
+        }
+        return result
+    }
+
+    private static func hmacHex(key: Data, message: Data) -> String {
+        let mac = HMAC<SHA256>.authenticationCode(for: message, using: SymmetricKey(data: key))
+        return hexString(Data(mac))
+    }
+
+    @objc(aidSign:path:ts:resolver:rejecter:)
+    func aidSign(_ aid: String, path: String, ts: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+        let appKey = "2094abfcccefaeaffd24c622475fba10"
+        let first = DoubaoCookies.hmacHex(key: Data(ts.utf8), message: Data(appKey.utf8))
+        let keyData = DoubaoCookies.bytesFromHex(first)
+        var seed = Data()
+        var previous = ""
+        var counter: UInt8 = 0
+        while seed.count < 32 {
+            counter = counter &+ 1
+            var message = DoubaoCookies.bytesFromHex(previous)
+            message.append(counter)
+            previous = DoubaoCookies.hmacHex(key: keyData, message: message)
+            seed.append(DoubaoCookies.bytesFromHex(previous))
+        }
+        let final = DoubaoCookies.hmacHex(key: Data(seed.prefix(32)), message: Data("aid=\(aid)&path=\(path)&ts=\(ts)".utf8))
+        resolve(final)
+    }
+
+    @objc(getCsrf:deviceId:resolver:rejecter:)
+    func getCsrf(_ aid: String, deviceId: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+        var components = URLComponents(string: "https://accounts.doubao.com/passport/safe/csrf_token/")
+        components?.queryItems = [
+            URLQueryItem(name: "version_code", value: "20800"),
+            URLQueryItem(name: "language", value: "zh"),
+            URLQueryItem(name: "device_platform", value: "desktop"),
+            URLQueryItem(name: "aid", value: aid),
+            URLQueryItem(name: "pkg_type", value: "release_version"),
+            URLQueryItem(name: "region", value: ""),
+            URLQueryItem(name: "device_id", value: deviceId),
+            URLQueryItem(name: "use-olympus-account", value: "1")
+        ]
+        guard let url = components?.url else {
+            reject("bad_url", "URL invalid", nil)
+            return
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36 SamanthaDoubao/2.40.8", forHTTPHeaderField: "User-Agent")
+        request.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
+        request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
+        request.setValue("https://www.doubao.com", forHTTPHeaderField: "Origin")
+        request.setValue("https://www.doubao.com/", forHTTPHeaderField: "Referer")
+        let config = URLSessionConfiguration.default
+        config.httpCookieStorage = HTTPCookieStorage.shared
+        config.httpShouldSetCookies = true
+        config.httpCookieAcceptPolicy = .always
+        let session = URLSession(configuration: config)
+        session.dataTask(with: request) { data, _, error in
+            if let error = error {
+                reject("network", error.localizedDescription, error)
+                return
+            }
+            var csrf = ""
+            if let data = data, let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let payload = obj["data"] as? [String: Any], let value = payload["passport_csrf_token"] as? String {
+                csrf = value
+            }
+            if csrf.isEmpty {
+                csrf = HTTPCookieStorage.shared.cookies?.first(where: { $0.name == "passport_csrf_token" && $0.domain.contains("doubao.com") })?.value ?? ""
+            }
+            if csrf.isEmpty {
+                reject("csrf", "CSRF token missing", nil)
+            } else {
+                resolve(csrf)
+            }
+        }.resume()
+    }
+
+    @objc(postForm:body:csrf:aidSign:resolver:rejecter:)
+    func postForm(_ urlString: String, body: String, csrf: String, aidSign: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
         guard let url = URL(string: urlString) else {
             reject("bad_url", "URL invalid", nil)
             return
@@ -103,11 +194,17 @@ class DoubaoCookies: NSObject {
         request.httpMethod = "POST"
         request.httpBody = body.data(using: .utf8)
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        request.setValue("com.bot.doubao/16020041 CFNetwork/1490.0.4 Darwin/23.0.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36 SamanthaDoubao/2.40.8", forHTTPHeaderField: "User-Agent")
         request.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
         request.setValue("*/*", forHTTPHeaderField: "Accept")
+        request.setValue("https://www.doubao.com", forHTTPHeaderField: "Origin")
+        request.setValue("https://www.doubao.com/", forHTTPHeaderField: "Referer")
+        request.setValue(String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)), forHTTPHeaderField: "x-tt-passport-trace-id")
         if !csrf.isEmpty {
             request.setValue(csrf, forHTTPHeaderField: "x-tt-passport-csrf-token")
+        }
+        if !aidSign.isEmpty {
+            request.setValue(aidSign, forHTTPHeaderField: "x-tt-passport-aid-sign")
         }
         let config = URLSessionConfiguration.default
         config.httpCookieStorage = HTTPCookieStorage.shared
@@ -132,7 +229,9 @@ const BRIDGE = `#import <React/RCTBridgeModule.h>
 
 @interface RCT_EXTERN_MODULE(DoubaoCookies, NSObject)
 RCT_EXTERN_METHOD(getCookies:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
-RCT_EXTERN_METHOD(postForm:(NSString *)url body:(NSString *)body csrf:(NSString *)csrf resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(getCsrf:(NSString *)aid deviceId:(NSString *)deviceId resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(aidSign:(NSString *)aid path:(NSString *)path ts:(NSString *)ts resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(postForm:(NSString *)url body:(NSString *)body csrf:(NSString *)csrf aidSign:(NSString *)aidSign resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 @end
 `;
 

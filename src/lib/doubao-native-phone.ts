@@ -1,4 +1,6 @@
 import {
+    getDoubaoAidSign,
+    getDoubaoCsrf,
     hasDoubaoSession,
     postDoubaoNativeForm,
     readDoubaoDeviceCookies,
@@ -6,21 +8,11 @@ import {
 } from "./doubao-cookies";
 
 const NATIVE_HOST = "https://accounts.doubao.com";
-const SEND_PATH = "/passport/mobile/send_code/v1/";
-const LOGIN_PATH = "/passport/mobile/sms_login/";
-
-const COMMON_PARAMS: Record<string, string> = {
-    aid: "482431",
-    app_name: "doubao",
-    version_code: "16020041",
-    version_name: "16.2.0",
-    device_platform: "iphone",
-    language: "zh",
-    os_version: "17.0",
-    channel: "App Store",
-    passport_jssdk_version: "4.4.6",
-    passport_jssdk_type: "normal",
-};
+const FLOW_AID = "582478";
+const FLOW_DEVICE_ID = "2380865206488144";
+const FLOW_FP = "verify_2380865206488144";
+const SEND_PATH = "/passport/web/send_code/";
+const LOGIN_PATH = "/passport/web/sms_login/";
 
 function encodeForm(values: Record<string, string>) {
     return Object.entries(values)
@@ -28,8 +20,32 @@ function encodeForm(values: Record<string, string>) {
         .join("&");
 }
 
-function endpoint(path: string) {
-    return `${NATIVE_HOST}${path}?${encodeForm(COMMON_PARAMS)}`;
+function currentTs() {
+    const now = new Date();
+    return String(Math.floor(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 12, 0, 0) / 1000));
+}
+
+function endpoint(path: string, ts: string) {
+    return `${NATIVE_HOST}${path}?${encodeForm({
+        passport_jssdk_version: "4.4.6",
+        passport_jssdk_type: "normal",
+        is_from_ttaccountsdk: "1",
+        aid: FLOW_AID,
+        language: "zh",
+        account_app_language: "zh-CN",
+        ts,
+        multi_login: "1",
+        account_sdk_source: "web",
+        device_platform: "desktop",
+        device_id: FLOW_DEVICE_ID,
+        os_type: "1",
+        terminal_type: "1",
+        version_code: "2.40.8",
+        p_ca: "4.0.26",
+        p_ca_real: "1.0.0.1105",
+        fp: FLOW_FP,
+        verifyFp: FLOW_FP,
+    })}`;
 }
 
 function mixString(value: string) {
@@ -59,8 +75,9 @@ function errorText(data: Record<string, any> | null, status: number) {
     const inner = data.data && typeof data.data === "object" ? data.data : {};
     const code = inner.error_code ?? data.error_code;
     const description = String(inner.description || data.message || "").trim();
-    if (code === 7) return "豆包原生短信通道当前访问频繁，请稍后再试";
-    if (code === 16) return "豆包原生通道未放行当前应用标识";
+    if (code === 7) return "豆包短信通道当前访问频繁，请稍后再试";
+    if (code === 16) return "豆包通道未放行当前应用标识";
+    if (code === 3052) return "验证码错误或已过期，请重新获取";
     if (description) return description;
     return `豆包原生短信接口错误（${code ?? status}）`;
 }
@@ -110,6 +127,10 @@ export async function sendNativePhoneCode(phone: string): Promise<NativeSmsSendR
     const digits = phone.replace(/\D/g, "");
     if (!/^1\d{10}$/.test(digits)) return { ok: false, error: "请填写 11 位手机号" };
     try {
+        const csrfToken = await getDoubaoCsrf(FLOW_AID, FLOW_DEVICE_ID);
+        if (!csrfToken) return { ok: false, error: "豆包登录通道未返回 CSRF token" };
+        const ts = currentTs();
+        const sign = await getDoubaoAidSign(FLOW_AID, SEND_PATH, ts);
         const body = encodeForm({
             mobile: mixString(wirePhone(digits)),
             mix_mode: "1",
@@ -118,11 +139,11 @@ export async function sendNativePhoneCode(phone: string): Promise<NativeSmsSendR
             isAssistMobile: "0",
             fixed_mix_mode: "1",
         });
-        const response = await postDoubaoNativeForm(endpoint(SEND_PATH), body);
+        const response = await postDoubaoNativeForm(endpoint(SEND_PATH, ts), body, csrfToken, sign);
         if (response.status >= 400) return { ok: false, error: errorText(null, response.status) };
         const data = parseJson(response.body);
         if (!isSuccess(data)) return { ok: false, error: errorText(data, response.status) };
-        let csrf = response.cookies.find((cookie) => cookie.name === "passport_csrf_token")?.value || "";
+        let csrf = response.cookies.find((cookie) => cookie.name === "passport_csrf_token")?.value || csrfToken;
         if (!csrf) {
             try {
                 const cookies = await readDoubaoDeviceCookies();
@@ -134,7 +155,7 @@ export async function sendNativePhoneCode(phone: string): Promise<NativeSmsSendR
         const inner = data?.data && typeof data.data === "object" ? data.data : {};
         return { ok: true, csrf, mobileTicket: inner.mobile_ticket ? String(inner.mobile_ticket) : undefined };
     } catch (error) {
-        return { ok: false, error: error instanceof Error ? error.message : "豆包原生短信发送请求失败" };
+        return { ok: false, error: error instanceof Error ? error.message : "豆包短信发送请求失败" };
     }
 }
 
@@ -149,12 +170,22 @@ export async function verifyNativePhoneCode(phone: string, code: string, csrf = 
         let csrfToken = csrf;
         if (!csrfToken) {
             try {
+                csrfToken = await getDoubaoCsrf(FLOW_AID, FLOW_DEVICE_ID);
+            } catch {
+                csrfToken = "";
+            }
+        }
+        if (!csrfToken) {
+            try {
                 const cookies = await readDoubaoDeviceCookies();
                 csrfToken = cookies.find((cookie) => cookie.name === "passport_csrf_token")?.value || "";
             } catch {
                 csrfToken = "";
             }
         }
+        if (!csrfToken) return { ok: false, error: "豆包登录通道未返回 CSRF token" };
+        const ts = currentTs();
+        const sign = await getDoubaoAidSign(FLOW_AID, LOGIN_PATH, ts);
         const body = encodeForm({
             mobile: mixString(wirePhone(digits)),
             code: mixString(smsCode),
@@ -164,7 +195,7 @@ export async function verifyNativePhoneCode(phone: string, code: string, csrf = 
             isAssistMobile: "0",
             fixed_mix_mode: "1",
         });
-        const response = await postDoubaoNativeForm(endpoint(LOGIN_PATH), body, csrfToken);
+        const response = await postDoubaoNativeForm(endpoint(LOGIN_PATH, ts), body, csrfToken, sign);
         if (response.status >= 400) return { ok: false, error: errorText(null, response.status) };
         const data = parseJson(response.body);
         if (!isSuccess(data)) return { ok: false, error: errorText(data, response.status) };
@@ -183,10 +214,10 @@ export async function verifyNativePhoneCode(phone: string, code: string, csrf = 
             }
         }
         if (!hasDoubaoSession(cookies)) {
-            return { ok: false, error: "豆包原生登录未返回 sessionid，请重试" };
+            return { ok: false, error: "豆包登录未返回 sessionid，请重试" };
         }
         return { ok: true, cookies };
     } catch (error) {
-        return { ok: false, error: error instanceof Error ? error.message : "豆包原生验证码验证请求失败" };
+        return { ok: false, error: error instanceof Error ? error.message : "豆包验证码验证请求失败" };
     }
 }

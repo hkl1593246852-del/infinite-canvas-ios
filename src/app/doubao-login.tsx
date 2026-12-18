@@ -1,5 +1,4 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { openURL } from "expo-linking";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Image, Pressable, ScrollView, Text, TextInput, View } from "react-native";
@@ -27,12 +26,6 @@ import {
 import { useHaptics } from "../lib/haptics";
 import { DOUBAO_DEVICE_PENDING_KEY, type DoubaoDevicePending } from "../lib/doubao-device";
 import { sendNativePhoneCode, verifyNativePhoneCode } from "../lib/doubao-native-phone";
-import {
-    DOUBAO_NATIVE_CONTEXT_KEY,
-    DOUBAO_NATIVE_PENDING_KEY,
-    type DoubaoNativeContext,
-    type DoubaoNativePending,
-} from "../lib/doubao-native-bridge";
 import {
     createDouyinOAuthState,
     DOUYIN_PENDING_KEY,
@@ -98,9 +91,6 @@ export default function DoubaoLoginScreen() {
     const [phoneBusy, setPhoneBusy] = useState<string | null>(null);
     const [phoneMessage, setPhoneMessage] = useState("");
     const [phoneError, setPhoneError] = useState("");
-    const [nativeBusy, setNativeBusy] = useState<string | null>(null);
-    const [nativeMessage, setNativeMessage] = useState("");
-    const [nativeError, setNativeError] = useState("");
     const [codeInput, setCodeInput] = useState("");
     const [cookieText, setCookieText] = useState("");
 
@@ -114,15 +104,6 @@ export default function DoubaoLoginScreen() {
     }, [baseEdited, derived]);
 
     const targetBase = useCallback(() => (base.trim() || derived).trim().replace(/\/+$/, ""), [base, derived]);
-
-    /** 豆包原生桥回跳时，凭这个上下文直接入池；用户从豆包登录页发起也可用 */
-    useEffect(() => {
-        if (!connected || !token) return;
-        const target = targetBase();
-        if (!target) return;
-        const context: DoubaoNativeContext = { base: target, token };
-        void AsyncStorage.setItem(DOUBAO_NATIVE_CONTEXT_KEY, JSON.stringify(context)).catch(() => {});
-    }, [connected, targetBase, token]);
 
     const resumeOrStart = useCallback(async (target: string, adminToken: string, list: DolaAccount[]) => {
         const jobs = await dolaListJobs(target, adminToken);
@@ -586,30 +567,6 @@ export default function DoubaoLoginScreen() {
         }, [refreshAccounts]),
     );
 
-    const startNativeAppLogin = useCallback(async () => {
-        const target = targetBase();
-        if (!connected || !target) return;
-        setNativeBusy("start");
-        setNativeError("");
-        setNativeMessage("");
-        try {
-            const name = nextDolaAccountName(accounts);
-            const pending: DoubaoNativePending = {
-                base: target,
-                token,
-                name,
-                createdAt: Date.now(),
-            };
-            await AsyncStorage.setItem(DOUBAO_NATIVE_PENDING_KEY, JSON.stringify(pending));
-            await openURL("doubao://");
-            setNativeMessage("已打开豆包原生登录；登录成功后会自动回到无限画布并入池。");
-        } catch (e) {
-            setNativeError(e instanceof Error ? e.message : "打开豆包失败，确认已安装豆包原生登录桥接版");
-        } finally {
-            setNativeBusy(null);
-        }
-    }, [accounts, connected, targetBase, token]);
-
     return (
         <ScrollView style={styles.root} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
             <Section
@@ -763,7 +720,7 @@ export default function DoubaoLoginScreen() {
                 {method === "phone" ? (
                     <View style={{ gap: gap.sm }}>
                         <Text style={styles.hint}>
-                            通过豆包 App 原生短信接口（aid 482431）在本机直连发送验证码，验证码在下方输入；登录成功后把设备端会话写入号池。
+                            通过豆包 FlowAccount 登录通道（aid 582478）在本机直连发送验证码，验证码在下方输入；登录成功后把设备端会话写入号池。手机号登录使用 582478；482431 在该通道返回“该应用无权限”。
                         </Text>
                         <TextInput
                             style={styles.input}
@@ -838,20 +795,6 @@ export default function DoubaoLoginScreen() {
                 ) : null}
                 {error ? <Text style={styles.error}>{error}</Text> : null}
                 {message ? <Text style={styles.ok}>{message}</Text> : null}
-            </Section>
-
-            <Section title="豆包 App 原生登录">
-                <Text style={styles.hint}>
-                    点击后拉起豆包原生登录界面；抖音一键登录、手机号登录、Apple 登录都在豆包客户端内完成。登录成功后，豆包会话会自动回到无限画布并加入号池。此入口需要使用注入会话桥的豆包 IPA。
-                </Text>
-                <Button
-                    title="打开豆包原生登录"
-                    busy={nativeBusy === "start"}
-                    disabled={!connected || nativeBusy !== null}
-                    onPress={() => void startNativeAppLogin()}
-                />
-                {nativeMessage ? <Text style={styles.ok}>{nativeMessage}</Text> : null}
-                {nativeError ? <Text style={styles.error}>{nativeError}</Text> : null}
             </Section>
 
             {jobName ? (

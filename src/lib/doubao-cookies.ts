@@ -15,10 +15,13 @@ export type DoubaoDeviceCookie = {
 
 type CookieModule = {
     getCookies?: () => Promise<DoubaoDeviceCookie[]>;
+    getCsrf?: (aid: string, deviceId: string) => Promise<string>;
+    aidSign?: (aid: string, path: string, ts: string) => Promise<string>;
     postForm?: (
         url: string,
         body: string,
         csrf: string,
+        aidSign: string,
     ) => Promise<{ status?: number; body?: string; cookies?: DoubaoDeviceCookie[] }>;
 };
 
@@ -28,14 +31,14 @@ export type DoubaoNativeFormResponse = {
     cookies: DoubaoDeviceCookie[];
 };
 
-/** 用原生 URLSession 发豆包 App 接口的 x-www-form-urlencoded POST，并保留 HTTPCookieStorage 会话 */
-export async function postDoubaoNativeForm(url: string, body: string, csrf = ""): Promise<DoubaoNativeFormResponse> {
+/** 用原生 URLSession 发豆包 FlowAccount 接口的 x-www-form-urlencoded POST，并保留 HTTPCookieStorage 会话 */
+export async function postDoubaoNativeForm(url: string, body: string, csrf = "", aidSign = ""): Promise<DoubaoNativeFormResponse> {
     if (Platform.OS !== "ios") throw new Error("豆包原生登录只在 iOS 上提供");
     const native = (NativeModules as Record<string, CookieModule | undefined>).DoubaoCookies;
     if (typeof native?.postForm !== "function") {
         throw new Error("当前安装包缺少豆包原生登录桥，请安装新的原生构建包");
     }
-    const result = await native.postForm(url, body, csrf);
+    const result = await native.postForm(url, body, csrf, aidSign);
     const cookies = (Array.isArray(result?.cookies) ? result.cookies : []).filter(
         (cookie) => cookie && cookie.name && cookie.value && String(cookie.domain || "").toLowerCase().includes("doubao.com"),
     );
@@ -44,6 +47,24 @@ export async function postDoubaoNativeForm(url: string, body: string, csrf = "")
         body: String(result?.body ?? ""),
         cookies,
     };
+}
+
+export async function getDoubaoCsrf(aid: string, deviceId: string): Promise<string> {
+    if (Platform.OS !== "ios") throw new Error("豆包原生登录只在 iOS 上提供");
+    const native = (NativeModules as Record<string, CookieModule | undefined>).DoubaoCookies;
+    if (typeof native?.getCsrf !== "function") {
+        throw new Error("当前安装包缺少豆包 CSRF 桥，请安装新的原生构建包");
+    }
+    return String((await native.getCsrf(aid, deviceId)) || "");
+}
+
+export async function getDoubaoAidSign(aid: string, path: string, ts: string): Promise<string> {
+    if (Platform.OS !== "ios") throw new Error("豆包原生登录只在 iOS 上提供");
+    const native = (NativeModules as Record<string, CookieModule | undefined>).DoubaoCookies;
+    if (typeof native?.aidSign !== "function") {
+        throw new Error("当前安装包缺少豆包签名桥，请安装新的原生构建包");
+    }
+    return String((await native.aidSign(aid, path, ts)) || "");
 }
 
 export function hasDoubaoCookieModule() {
