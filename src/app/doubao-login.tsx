@@ -9,8 +9,6 @@ import {
     dolaAdminLogin,
     dolaAnswerLogin,
     dolaCancelLogin,
-    dolaDoubaoOpenStart,
-    dolaDoubaoOpenStatus,
     dolaListAccounts,
     dolaListJobs,
     dolaPreferAccount,
@@ -25,12 +23,16 @@ import {
     nextDolaAccountName,
     type DolaAccount,
     type DolaJob,
-    type DoubaoOpenStatus,
 } from "../lib/dola-admin";
 import { useHaptics } from "../lib/haptics";
 import { DOUBAO_DEVICE_PENDING_KEY, type DoubaoDevicePending } from "../lib/doubao-device";
 import { sendNativePhoneCode, verifyNativePhoneCode } from "../lib/doubao-native-phone";
-import { DOUBAO_OPEN_PENDING_KEY, type DoubaoOpenPending } from "../lib/doubao-open-oauth";
+import {
+    DOUBAO_NATIVE_CONTEXT_KEY,
+    DOUBAO_NATIVE_PENDING_KEY,
+    type DoubaoNativeContext,
+    type DoubaoNativePending,
+} from "../lib/doubao-native-bridge";
 import {
     createDouyinOAuthState,
     DOUYIN_PENDING_KEY,
@@ -96,10 +98,9 @@ export default function DoubaoLoginScreen() {
     const [phoneBusy, setPhoneBusy] = useState<string | null>(null);
     const [phoneMessage, setPhoneMessage] = useState("");
     const [phoneError, setPhoneError] = useState("");
-    const [openAuth, setOpenAuth] = useState<DoubaoOpenStatus | null>(null);
-    const [openBusy, setOpenBusy] = useState<string | null>(null);
-    const [openMessage, setOpenMessage] = useState("");
-    const [openError, setOpenError] = useState("");
+    const [nativeBusy, setNativeBusy] = useState<string | null>(null);
+    const [nativeMessage, setNativeMessage] = useState("");
+    const [nativeError, setNativeError] = useState("");
     const [codeInput, setCodeInput] = useState("");
     const [cookieText, setCookieText] = useState("");
 
@@ -113,6 +114,15 @@ export default function DoubaoLoginScreen() {
     }, [baseEdited, derived]);
 
     const targetBase = useCallback(() => (base.trim() || derived).trim().replace(/\/+$/, ""), [base, derived]);
+
+    /** 豆包原生桥回跳时，凭这个上下文直接入池；用户从豆包登录页发起也可用 */
+    useEffect(() => {
+        if (!connected || !token) return;
+        const target = targetBase();
+        if (!target) return;
+        const context: DoubaoNativeContext = { base: target, token };
+        void AsyncStorage.setItem(DOUBAO_NATIVE_CONTEXT_KEY, JSON.stringify(context)).catch(() => {});
+    }, [connected, targetBase, token]);
 
     const resumeOrStart = useCallback(async (target: string, adminToken: string, list: DolaAccount[]) => {
         const jobs = await dolaListJobs(target, adminToken);
@@ -561,53 +571,44 @@ export default function DoubaoLoginScreen() {
         }
     }, [jobName, targetBase, token]);
 
-    const refreshOpenAuth = useCallback(async () => {
-        if (!connected) {
-            setOpenAuth(null);
-            return;
-        }
+    const refreshAccounts = useCallback(async () => {
+        if (!connected) return;
         try {
-            const status = await dolaDoubaoOpenStatus(targetBase(), token);
-            setOpenAuth(status);
-        } catch (e) {
-            setOpenError(e instanceof Error ? e.message : "读取豆包 App 授权状态失败");
+            setAccounts(await dolaListAccounts(targetBase(), token));
+        } catch {
+            // account list refresh is best effort
         }
     }, [connected, targetBase, token]);
 
     useFocusEffect(
         useCallback(() => {
-            void refreshOpenAuth();
-        }, [refreshOpenAuth]),
+            void refreshAccounts();
+        }, [refreshAccounts]),
     );
 
-    const startOpenAppAuth = useCallback(async () => {
+    const startNativeAppLogin = useCallback(async () => {
         const target = targetBase();
         if (!connected || !target) return;
-        setOpenBusy("start");
-        setOpenError("");
-        setOpenMessage("");
+        setNativeBusy("start");
+        setNativeError("");
+        setNativeMessage("");
         try {
-            const result = await dolaDoubaoOpenStart(target, token);
-            if (!result.ok || !result.applink || !result.state) {
-                setOpenAuth({ ok: false, missing: result.missing });
-                throw new Error(result.message || "豆包 App 原生授权启动失败");
-            }
-            const pending: DoubaoOpenPending = {
+            const name = nextDolaAccountName(accounts);
+            const pending: DoubaoNativePending = {
                 base: target,
                 token,
-                state: result.state,
-                redirectUri: result.redirect_uri,
+                name,
                 createdAt: Date.now(),
             };
-            await AsyncStorage.setItem(DOUBAO_OPEN_PENDING_KEY, JSON.stringify(pending));
-            await openURL(result.applink);
-            setOpenMessage("已拉起豆包客户端：在豆包原生登录界面完成抖音/手机号/Apple 登录，并在授权页确认后自动返回。");
+            await AsyncStorage.setItem(DOUBAO_NATIVE_PENDING_KEY, JSON.stringify(pending));
+            await openURL("doubao://");
+            setNativeMessage("已打开豆包原生登录；登录成功后会自动回到无限画布并入池。");
         } catch (e) {
-            setOpenError(e instanceof Error ? e.message : "拉起豆包 App 失败，请确认已安装豆包客户端");
+            setNativeError(e instanceof Error ? e.message : "打开豆包失败，确认已安装豆包原生登录桥接版");
         } finally {
-            setOpenBusy(null);
+            setNativeBusy(null);
         }
-    }, [connected, targetBase, token]);
+    }, [accounts, connected, targetBase, token]);
 
     return (
         <ScrollView style={styles.root} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
@@ -839,26 +840,18 @@ export default function DoubaoLoginScreen() {
                 {message ? <Text style={styles.ok}>{message}</Text> : null}
             </Section>
 
-            <Section title="豆包 App 原生授权">
+            <Section title="豆包 App 原生登录">
                 <Text style={styles.hint}>
-                    通过豆包官方 Applink 拉起手机上的豆包客户端：抖音一键登录、手机号登录、Apple 登录由豆包客户端原生界面处理，在客户端内确认授权后自动返回本页。该授权走开放平台 OAuth，与下面号池账号的网页 session 分开管理。
+                    点击后拉起豆包原生登录界面；抖音一键登录、手机号登录、Apple 登录都在豆包客户端内完成。登录成功后，豆包会话会自动回到无限画布并加入号池。此入口需要使用注入会话桥的豆包 IPA。
                 </Text>
-                {openAuth?.logged_in ? (
-                    <Text style={styles.ok}>
-                        已授权：{String(openAuth.user?.name || openAuth.user?.en_name || openAuth.user?.open_id || "豆包用户")}
-                    </Text>
-                ) : null}
-                {openAuth?.missing?.length ? (
-                    <Text style={styles.error}>服务端缺少开放平台配置：{openAuth.missing.join("、")}</Text>
-                ) : null}
                 <Button
-                    title={openAuth?.logged_in ? "重新拉起豆包 App 授权" : "豆包 App 原生登录"}
-                    busy={openBusy === "start"}
-                    disabled={!connected || openBusy !== null || Boolean(openAuth?.missing?.length)}
-                    onPress={() => void startOpenAppAuth()}
+                    title="打开豆包原生登录"
+                    busy={nativeBusy === "start"}
+                    disabled={!connected || nativeBusy !== null}
+                    onPress={() => void startNativeAppLogin()}
                 />
-                {openMessage ? <Text style={styles.ok}>{openMessage}</Text> : null}
-                {openError ? <Text style={styles.error}>{openError}</Text> : null}
+                {nativeMessage ? <Text style={styles.ok}>{nativeMessage}</Text> : null}
+                {nativeError ? <Text style={styles.error}>{nativeError}</Text> : null}
             </Section>
 
             {jobName ? (

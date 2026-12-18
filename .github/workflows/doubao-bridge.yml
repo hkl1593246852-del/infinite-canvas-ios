@@ -1,0 +1,47 @@
+name: Build Doubao Native Bridge
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "doubao-bridge/**"
+      - ".github/workflows/doubao-bridge.yml"
+
+concurrency:
+  group: doubao-bridge-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build arm64 iOS dylib
+        run: |
+          set -euo pipefail
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          echo "SDK=$SDK"
+          xcrun clang \
+            -target arm64-apple-ios15.0 \
+            -isysroot "$SDK" \
+            -dynamiclib \
+            -fobjc-arc \
+            -fblocks \
+            -O2 \
+            -framework Foundation \
+            -framework UIKit \
+            -framework WebKit \
+            -install_name @rpath/libdoubanativebridge.dylib \
+            -o libdoubanativebridge.dylib \
+            doubao-bridge/DoubaoNativeBridge.m
+          file libdoubanativebridge.dylib
+          otool -L libdoubanativebridge.dylib
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libdoubanativebridge
+          path: libdoubanativebridge.dylib
+          if-no-files-found: error

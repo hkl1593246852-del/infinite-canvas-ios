@@ -48,6 +48,7 @@ export default function RootLayout() {
                     <Stack.Screen name="web" options={{ title: "完整版" }} />
                     <Stack.Screen name="oauth/douyin" options={{ title: "抖音授权登录" }} />
                     <Stack.Screen name="oauth/doubao-open" options={{ title: "豆包 App 授权" }} />
+                    <Stack.Screen name="oauth/doubao-native" options={{ title: "豆包原生登录" }} />
                     <Stack.Screen name="douyin-auth" options={{ title: "抖音官方授权" }} />
                     <Stack.Screen name="doubao-device-login" options={{ title: "豆包手机号登录" }} />
                     <Stack.Screen name="canvas/[id]" options={{ title: "画布", gestureEnabled: false, fullScreenGestureEnabled: false }} />
