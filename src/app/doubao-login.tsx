@@ -1,7 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { router } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Image, Linking, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Image, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 
 import {
     deriveDolaBase,
@@ -25,9 +25,9 @@ import {
     type DolaJob,
 } from "../lib/dola-admin";
 import { useHaptics } from "../lib/haptics";
+import { DOUBAO_DEVICE_PENDING_KEY, type DoubaoDevicePending } from "../lib/doubao-device";
 import {
     createDouyinOAuthState,
-    createDouyinOAuthUrl,
     DOUYIN_PENDING_KEY,
     type DouyinOAuthPending,
 } from "../lib/douyin-oauth";
@@ -309,43 +309,26 @@ export default function DoubaoLoginScreen() {
         }
     }, [connected, targetBase, token]);
 
-    const startDouyinJump = useCallback(async () => {
+    const startDoubaoDeviceLogin = useCallback(async () => {
         const target = targetBase();
         if (!connected || !target) return;
-        setBusy("douyin-jump");
+        setBusy("doubao-device");
         setError("");
         setMessage("");
         try {
             const list = await dolaListAccounts(target, token);
             setAccounts(list);
             const name = nextDolaAccountName(list);
-            const state = createDouyinOAuthState();
-            const pending: DouyinOAuthPending = {
+            const pending: DoubaoDevicePending = {
                 name,
-                state,
                 base: target,
                 token,
                 createdAt: Date.now(),
             };
-            await AsyncStorage.setItem(DOUYIN_PENDING_KEY, JSON.stringify(pending));
-            const oauthUrl = createDouyinOAuthUrl(state);
-            // 先走抖音 App 的 URL scheme，把官方授权页开在抖音 App 内；未安装抖音时回到系统浏览器。
-            const douyinAppUrl = `snssdk1128://webview?url=${encodeURIComponent(oauthUrl)}&from=webview&refer=web`;
-            let openedInApp = false;
-            try {
-                await Linking.openURL(douyinAppUrl);
-                openedInApp = true;
-            } catch {
-                openedInApp = false;
-            }
-            if (!openedInApp) await Linking.openURL(oauthUrl);
-            setMessage(
-                openedInApp
-                    ? "已打开抖音 App 授权页，完成授权后会自动回到 App 并加入号池。"
-                    : "已打开抖音官方授权页，完成授权后会自动回到 App 并加入号池。",
-            );
+            await AsyncStorage.setItem(DOUBAO_DEVICE_PENDING_KEY, JSON.stringify(pending));
+            router.push("/doubao-device-login");
         } catch (e) {
-            setError(e instanceof Error ? e.message : "发起抖音登录失败");
+            setError(e instanceof Error ? e.message : "发起豆包手机号登录失败");
         } finally {
             setBusy(null);
         }
@@ -604,17 +587,10 @@ export default function DoubaoLoginScreen() {
                 {method === "douyin" ? (
                     <View style={{ gap: gap.sm }}>
                         <Text style={styles.hint}>
-                            「抖音 App 一键登录」会打开抖音官方授权页，确认后跳回 App；「授权页登录」在 App 内用手机号验证码完成授权；扫码授权作为备用。
+                            「抖音一键登录」在 App 内打开抖音官方 OAuth 授权页，授权完成自动回到 App 并加入号池；扫码授权作为备用。
                         </Text>
                         <Button
-                            title="抖音 App 一键登录"
-                            busy={busy === "douyin-jump"}
-                            disabled={!connected || Boolean(jobName)}
-                            onPress={() => void startDouyinJump()}
-                        />
-                        <Button
-                            title="抖音授权页登录（App 内）"
-                            variant="ghost"
+                            title="抖音一键登录"
                             busy={busy === "douyin-web"}
                             disabled={!connected || Boolean(jobName)}
                             onPress={() => void startDouyinWebAuth()}
@@ -674,21 +650,14 @@ export default function DoubaoLoginScreen() {
                 ) : null}
                 {method === "phone" ? (
                     <View style={{ gap: gap.sm }}>
-                        <Text style={styles.hint}>填 11 位手机号，点发送；短信验证码在下方输入框填写，60 秒未收到会自动重发一次。</Text>
-                        <TextInput
-                            style={styles.input}
-                            value={phone}
-                            onChangeText={setPhone}
-                            keyboardType="phone-pad"
-                            maxLength={11}
-                            placeholder="请输入手机号"
-                            placeholderTextColor={c.textFaint}
-                        />
+                        <Text style={styles.hint}>
+                            打开豆包官方登录页，在页面里用手机号接收并填写验证码。登录成功后会把设备端真实登录态写入号池。
+                        </Text>
                         <Button
-                            title="发送验证码并登录"
-                            busy={busy === "phone"}
-                            disabled={!connected || Boolean(jobName) || phone.trim().length !== 11}
-                            onPress={() => void startPhone()}
+                            title="打开豆包手机号登录"
+                            busy={busy === "doubao-device"}
+                            disabled={!connected || Boolean(jobName)}
+                            onPress={() => void startDoubaoDeviceLogin()}
                         />
                     </View>
                 ) : null}

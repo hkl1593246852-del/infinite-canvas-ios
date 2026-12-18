@@ -55,7 +55,8 @@
       "expo-sharing",
       "expo-video",
       "expo-asset",
-      "expo-image"
+      "expo-image",
+      "./plugins/withDoubaoCookies"
     ]
   }
 }
