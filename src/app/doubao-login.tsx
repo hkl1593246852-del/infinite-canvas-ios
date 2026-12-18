@@ -36,6 +36,7 @@ import { font, gap, makeStyles, radius, useColors } from "../lib/theme";
 import { Button, Section } from "../lib/ui";
 
 const LOGIN_METHODS = [
+    { key: "web", label: "网页登录" },
     { key: "qr", label: "扫码登录" },
     { key: "douyin", label: "抖音登录" },
     { key: "feishu", label: "飞书登录" },
@@ -80,7 +81,7 @@ export default function DoubaoLoginScreen() {
     const [busy, setBusy] = useState<string | null>(null);
     const [error, setError] = useState("");
     const [message, setMessage] = useState("");
-    const [method, setMethod] = useState<LoginMethod>("qr");
+    const [method, setMethod] = useState<LoginMethod>("web");
     const [appleEmail, setAppleEmail] = useState("");
     const [applePassword, setApplePassword] = useState("");
     const [phone, setPhone] = useState("");
@@ -335,7 +336,7 @@ export default function DoubaoLoginScreen() {
             await AsyncStorage.setItem(DOUBAO_DEVICE_PENDING_KEY, JSON.stringify(pending));
             router.push("/doubao-device-login");
         } catch (e) {
-            setError(e instanceof Error ? e.message : "发起豆包手机号登录失败");
+            setError(e instanceof Error ? e.message : "发起豆包网页登录失败");
         } finally {
             setBusy(null);
         }
@@ -645,6 +646,19 @@ export default function DoubaoLoginScreen() {
                         </Pressable>
                     ))}
                 </View>
+                {method === "web" ? (
+                    <View style={{ gap: gap.sm }}>
+                        <Text style={styles.hint}>
+                            在应用内打开豆包网页登录页；二维码、手机号、抖音、Apple 都能在网页里完成。登录成功后自动读取网页会话并写入号池。
+                        </Text>
+                        <Button
+                            title="打开豆包网页登录"
+                            busy={busy === "doubao-device"}
+                            disabled={!connected || Boolean(jobName)}
+                            onPress={() => void startDoubaoDeviceLogin()}
+                        />
+                    </View>
+                ) : null}
                 {method === "qr" ? (
                     <Button
                         title={accounts.length ? "扫码登录新账号" : "生成豆包登录二维码"}

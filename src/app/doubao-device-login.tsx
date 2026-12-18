@@ -27,15 +27,13 @@ const LOGIN_JS = `(function () {
         if (close) close.click();
       }
     });
-    function clickPhone() {
+    function openLogin() {
       var login = document.querySelector('[data-testid="to_login_button"]');
       if (login) login.click();
-      var phone = document.querySelector('[data-testid="login_phone_verify_button"]');
-      if (phone) phone.click();
     }
-    setTimeout(clickPhone, 700);
-    setTimeout(clickPhone, 1600);
-    setTimeout(clickPhone, 2600);
+    setTimeout(openLogin, 700);
+    setTimeout(openLogin, 1600);
+    setTimeout(openLogin, 2600);
   } catch (e) {}
 })(); true;`;
 
@@ -49,7 +47,7 @@ export default function DoubaoDeviceLoginScreen() {
     const [pending, setPending] = useState<DoubaoDevicePending | null>(null);
     const [ready, setReady] = useState(false);
     const [phase, setPhase] = useState<Phase>("browsing");
-    const [status, setStatus] = useState("请在页面里用手机号登录豆包，登录成功后会自动写入号池。");
+    const [status, setStatus] = useState("请在豆包网页里完成登录（二维码、手机号、抖音或 Apple），登录成功后会自动写入号池。");
     const [error, setError] = useState("");
 
     useEffect(() => {
@@ -139,12 +137,12 @@ export default function DoubaoDeviceLoginScreen() {
         captureLock.current = false;
         setError("");
         setPhase("browsing");
-        setStatus("请继续在页面里完成手机号登录，登录成功后会自动写入号池。");
+        setStatus("请继续在豆包网页里完成登录，登录成功后会自动写入号池。");
     };
 
     return (
         <View style={{ flex: 1, backgroundColor: c.bg }}>
-            <Stack.Screen options={{ title: "豆包手机号登录" }} />
+            <Stack.Screen options={{ title: "豆包网页登录" }} />
             {!ready ? (
                 <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
                     <ActivityIndicator color={c.accent} />
