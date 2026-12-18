@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { router } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Image, Linking, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 
@@ -272,6 +273,33 @@ export default function DoubaoLoginScreen() {
             await dolaStartDoubaoDouyin(target, token, name);
             setJobName(name);
             setJob({ kind: "add", site: "doubao", method: "douyin", status: "running", phase: "pending", stage: "正在打开抖音一键登录" });
+        } catch (e) {
+            setError(e instanceof Error ? e.message : "发起抖音登录失败");
+        } finally {
+            setBusy(null);
+        }
+    }, [connected, targetBase, token]);
+
+    const startDouyinWebAuth = useCallback(async () => {
+        const target = targetBase();
+        if (!connected || !target) return;
+        setBusy("douyin-web");
+        setError("");
+        setMessage("");
+        try {
+            const list = await dolaListAccounts(target, token);
+            setAccounts(list);
+            const name = nextDolaAccountName(list);
+            const state = createDouyinOAuthState();
+            const pending: DouyinOAuthPending = {
+                name,
+                state,
+                base: target,
+                token,
+                createdAt: Date.now(),
+            };
+            await AsyncStorage.setItem(DOUYIN_PENDING_KEY, JSON.stringify(pending));
+            router.push("/douyin-auth");
         } catch (e) {
             setError(e instanceof Error ? e.message : "发起抖音登录失败");
         } finally {
@@ -560,13 +588,20 @@ export default function DoubaoLoginScreen() {
                 {method === "douyin" ? (
                     <View style={{ gap: gap.sm }}>
                         <Text style={styles.hint}>
-                            「抖音一键登录」会打开抖音官方授权页，手机确认后自动回到 App 完成登录；手机装了抖音 App 时会直接跳到抖音 App。
+                            「抖音 App 一键登录」会打开抖音官方授权页，确认后跳回 App；「授权页登录」在 App 内用手机号验证码完成授权；扫码授权作为备用。
                         </Text>
                         <Button
-                            title="抖音一键登录"
+                            title="抖音 App 一键登录"
                             busy={busy === "douyin-jump"}
                             disabled={!connected || Boolean(jobName)}
                             onPress={() => void startDouyinJump()}
+                        />
+                        <Button
+                            title="抖音授权页登录（App 内）"
+                            variant="ghost"
+                            busy={busy === "douyin-web"}
+                            disabled={!connected || Boolean(jobName)}
+                            onPress={() => void startDouyinWebAuth()}
                         />
                         <Button
                             title="扫码授权（备用）"

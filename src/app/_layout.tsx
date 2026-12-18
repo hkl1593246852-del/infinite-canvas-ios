@@ -47,6 +47,7 @@ export default function RootLayout() {
                     <Stack.Screen name="profile" options={{ title: "账号与数据" }} />
                     <Stack.Screen name="web" options={{ title: "完整版" }} />
                     <Stack.Screen name="oauth/douyin" options={{ title: "抖音授权登录" }} />
+                    <Stack.Screen name="douyin-auth" options={{ title: "抖音官方授权" }} />
                     <Stack.Screen name="canvas/[id]" options={{ title: "画布", gestureEnabled: false, fullScreenGestureEnabled: false }} />
                 </Stack>
             </SafeAreaProvider>
