@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { router } from "expo-router";
+import { openURL } from "expo-linking";
+import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Image, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 
@@ -8,6 +9,8 @@ import {
     dolaAdminLogin,
     dolaAnswerLogin,
     dolaCancelLogin,
+    dolaDoubaoOpenStart,
+    dolaDoubaoOpenStatus,
     dolaListAccounts,
     dolaListJobs,
     dolaPreferAccount,
@@ -22,10 +25,12 @@ import {
     nextDolaAccountName,
     type DolaAccount,
     type DolaJob,
+    type DoubaoOpenStatus,
 } from "../lib/dola-admin";
 import { useHaptics } from "../lib/haptics";
 import { DOUBAO_DEVICE_PENDING_KEY, type DoubaoDevicePending } from "../lib/doubao-device";
 import { sendNativePhoneCode, verifyNativePhoneCode } from "../lib/doubao-native-phone";
+import { DOUBAO_OPEN_PENDING_KEY, type DoubaoOpenPending } from "../lib/doubao-open-oauth";
 import {
     createDouyinOAuthState,
     DOUYIN_PENDING_KEY,
@@ -91,6 +96,10 @@ export default function DoubaoLoginScreen() {
     const [phoneBusy, setPhoneBusy] = useState<string | null>(null);
     const [phoneMessage, setPhoneMessage] = useState("");
     const [phoneError, setPhoneError] = useState("");
+    const [openAuth, setOpenAuth] = useState<DoubaoOpenStatus | null>(null);
+    const [openBusy, setOpenBusy] = useState<string | null>(null);
+    const [openMessage, setOpenMessage] = useState("");
+    const [openError, setOpenError] = useState("");
     const [codeInput, setCodeInput] = useState("");
     const [cookieText, setCookieText] = useState("");
 
@@ -552,6 +561,54 @@ export default function DoubaoLoginScreen() {
         }
     }, [jobName, targetBase, token]);
 
+    const refreshOpenAuth = useCallback(async () => {
+        if (!connected) {
+            setOpenAuth(null);
+            return;
+        }
+        try {
+            const status = await dolaDoubaoOpenStatus(targetBase(), token);
+            setOpenAuth(status);
+        } catch (e) {
+            setOpenError(e instanceof Error ? e.message : "读取豆包 App 授权状态失败");
+        }
+    }, [connected, targetBase, token]);
+
+    useFocusEffect(
+        useCallback(() => {
+            void refreshOpenAuth();
+        }, [refreshOpenAuth]),
+    );
+
+    const startOpenAppAuth = useCallback(async () => {
+        const target = targetBase();
+        if (!connected || !target) return;
+        setOpenBusy("start");
+        setOpenError("");
+        setOpenMessage("");
+        try {
+            const result = await dolaDoubaoOpenStart(target, token);
+            if (!result.ok || !result.applink || !result.state) {
+                setOpenAuth({ ok: false, missing: result.missing });
+                throw new Error(result.message || "豆包 App 原生授权启动失败");
+            }
+            const pending: DoubaoOpenPending = {
+                base: target,
+                token,
+                state: result.state,
+                redirectUri: result.redirect_uri,
+                createdAt: Date.now(),
+            };
+            await AsyncStorage.setItem(DOUBAO_OPEN_PENDING_KEY, JSON.stringify(pending));
+            await openURL(result.applink);
+            setOpenMessage("已拉起豆包客户端：在豆包原生登录界面完成抖音/手机号/Apple 登录，并在授权页确认后自动返回。");
+        } catch (e) {
+            setOpenError(e instanceof Error ? e.message : "拉起豆包 App 失败，请确认已安装豆包客户端");
+        } finally {
+            setOpenBusy(null);
+        }
+    }, [connected, targetBase, token]);
+
     return (
         <ScrollView style={styles.root} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
             <Section
@@ -780,6 +837,28 @@ export default function DoubaoLoginScreen() {
                 ) : null}
                 {error ? <Text style={styles.error}>{error}</Text> : null}
                 {message ? <Text style={styles.ok}>{message}</Text> : null}
+            </Section>
+
+            <Section title="豆包 App 原生授权">
+                <Text style={styles.hint}>
+                    通过豆包官方 Applink 拉起手机上的豆包客户端：抖音一键登录、手机号登录、Apple 登录由豆包客户端原生界面处理，在客户端内确认授权后自动返回本页。该授权走开放平台 OAuth，与下面号池账号的网页 session 分开管理。
+                </Text>
+                {openAuth?.logged_in ? (
+                    <Text style={styles.ok}>
+                        已授权：{String(openAuth.user?.name || openAuth.user?.en_name || openAuth.user?.open_id || "豆包用户")}
+                    </Text>
+                ) : null}
+                {openAuth?.missing?.length ? (
+                    <Text style={styles.error}>服务端缺少开放平台配置：{openAuth.missing.join("、")}</Text>
+                ) : null}
+                <Button
+                    title={openAuth?.logged_in ? "重新拉起豆包 App 授权" : "豆包 App 原生登录"}
+                    busy={openBusy === "start"}
+                    disabled={!connected || openBusy !== null || Boolean(openAuth?.missing?.length)}
+                    onPress={() => void startOpenAppAuth()}
+                />
+                {openMessage ? <Text style={styles.ok}>{openMessage}</Text> : null}
+                {openError ? <Text style={styles.error}>{openError}</Text> : null}
             </Section>
 
             {jobName ? (

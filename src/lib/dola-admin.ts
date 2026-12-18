@@ -201,3 +201,50 @@ export function nextDolaAccountName(accounts: DolaAccount[]): string {
     }
     return `doubao${Date.now().toString(36)}`;
 }
+
+/* ---------------- 豆包 App 原生授权（Open Platform Applink OAuth） ---------------- */
+
+export type DoubaoOpenStart = {
+    ok: boolean;
+    applink?: string;
+    authorize_url?: string;
+    state?: string;
+    redirect_uri?: string;
+    scope?: string;
+    missing?: string[];
+    message?: string;
+};
+
+export async function dolaDoubaoOpenStart(base: string, token: string) {
+    return request<DoubaoOpenStart>(base, "/api/admin/doubao-open/oauth/start", token, { method: "POST" });
+}
+
+export type DoubaoOpenExchange = {
+    ok: boolean;
+    user?: Record<string, unknown>;
+    user_error?: string;
+    expires_at?: number;
+    scope?: string;
+};
+
+export async function dolaDoubaoOpenExchange(base: string, token: string, code: string, state: string) {
+    return request<DoubaoOpenExchange>(base, "/api/admin/doubao-open/oauth/exchange", token, {
+        method: "POST",
+        body: { code, state },
+    });
+}
+
+export type DoubaoOpenStatus = {
+    ok: boolean;
+    logged_in?: boolean;
+    user?: Record<string, unknown>;
+    expires_at?: number;
+    expired?: boolean;
+    scope?: string;
+    has_refresh_token?: boolean;
+    missing?: string[];
+};
+
+export async function dolaDoubaoOpenStatus(base: string, token: string) {
+    return request<DoubaoOpenStatus>(base, "/api/admin/doubao-open/oauth/status", token);
+}
