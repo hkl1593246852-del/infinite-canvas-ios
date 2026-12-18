@@ -146,7 +146,7 @@ const ACTION_ITEMS: { key: ActionKey; label: string; prompt: string; working: st
     { key: "allboards", label: "全剧分镜", prompt: "全剧分镜", working: "正在设计全剧分镜（技能 storyboard）…" },
     { key: "allvideos", label: "全剧视频", prompt: "全剧视频", working: "正在生成全剧视频…" },
     { key: "full", label: "全剧制作", prompt: "全剧制作", working: "正在全剧制作（剧本 → 资产 → 分镜 → 视频）…" },
-    { key: "script", label: "写剧本", prompt: "按剧本自由创作技能写故事设定、分集梗概和第 1 集正文", working: "正在加载剧本自由创作技能…" },
+    { key: "script", label: "写剧本", prompt: "请按当前对话自由写出剧本", working: "技能 novel-script-creation · 正在自由写剧本…" },
 ];
 
 const uid = (p = "m") => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -155,7 +155,7 @@ const DEFAULT_STYLE =
     DRAMA_STYLES.find((s) => s.styleId === "1779094923772_style") ?? DRAMA_STYLES[0];
 
 const OPENING =
-    "我是短剧编剧 Agent。把故事想法发给我，可以同时说题材、画面风格和集数，例如「现代都市，外卖员捡到会说话的猫，1 集」。我会先给故事设定，你确认后再写分集大纲和第 1 集正文。角色与场景图、故事板和视频可以点上方制作按钮，或直接说「拆解资产」「生成形象图」「设计分镜」「生成视频」。画幅、图片/视频模型、角色版式、分镜单段最大时长（15/30/45 秒）、总集数（最高 100 集）、当前集和首帧参考在「制作设置」里选；下方「全剧」一排可写完每集、生成全剧分镜和全剧视频，或点「全剧制作」一次跑完这三步。";
+    "把故事想法、小说原文、剧本片段或修改要求直接发给我。题材、集数、风格、格式由你定，缺的部分我会补全；可以一次写完整剧本、分集大纲、单集正文或只改一段台词。需要拆解资产、生成形象图、设计分镜或生成视频时，点上方制作按钮，或直接说「拆解资产」「生成形象图」「设计分镜」「生成视频」。";
 
 function initialMessages(): Msg[] {
     return [{ id: uid("a"), role: "assistant", text: OPENING }];
@@ -163,24 +163,17 @@ function initialMessages(): Msg[] {
 
 function detectAction(text: string): ActionKey | null {
     const t = text.replace(/\s+/g, "");
-    if (/全剧制作|整部短剧.*(制作|做完)|一键.*全剧|完整.*短剧/.test(t)) return "full";
-    if (/(全剧|所有集|每集|整部).*(分镜|故事板)|(分镜|故事板).*(全剧|所有集|每集|整部)/.test(t)) return "allboards";
-    if (/(全剧|所有集|每集|整部).*(视频|片段)|(视频|片段).*(全剧|所有集|每集|整部)/.test(t)) return "allvideos";
-    if (/每集都写|写完全剧|写完每集|全剧写本|全剧剧本|整套剧本|(全剧|所有集|每集|整部).*(写|正文|剧本)/.test(t)) {
-        return "episodes";
+    if (/全剧制作|整部短剧.*(制作|做完)|一键.*全剧/.test(t)) return "full";
+    if (/(设计|生成|做|出).*(全剧|所有集|每集|整部).*(分镜|故事板)|(全剧|所有集|每集|整部).*(分镜|故事板).*(生成|设计|做|出)/.test(t)) {
+        return "allboards";
+    }
+    if (/(生成|做|出).*(全剧|所有集|每集|整部).*(视频|片段)|(全剧|所有集|每集|整部).*(视频|片段).*(生成|做|出)/.test(t)) {
+        return "allvideos";
     }
     if (/(剧本分析|拆解.*(角色|场景|资产)|(角色|场景|资产).*拆解)/.test(t)) return "assets";
     if (/(生成|出|补|画).*(形象图|角色图|场景图)/.test(t) || /补图/.test(t)) return "images";
     if (/(设计|生成|写).*(分镜|故事板)/.test(t)) return "storyboard";
     if (/(生成|出|做).*(视频|片段)/.test(t) || /试拍/.test(t)) return "video";
-    if (
-        /(剧本创作|写剧本|写故事|开始写|开始创作|故事设定|分集梗概|分集大纲|写第.*集|第.*集正文)/.test(t) ||
-        /(小说|原著|长文|文章).*(改编|改成|转成|转|写成).*(剧本|短剧)/.test(t) ||
-        /(改编|改写).*(小说|原著|剧本)/.test(t) ||
-        /(把|将).*(小说|原著).*(改|写).*(剧本|短剧)/.test(t)
-    ) {
-        return "script";
-    }
     return null;
 }
 
@@ -869,13 +862,51 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
         scrollToEnd();
         try {
             const history = buildHistory(baseMessages);
-            const reply = await chatCompletion({
+            const request = {
                 fitBaseUrl: textBase,
                 fitKey: textKey,
                 model,
-                messages: [{ role: "system", content: buildDramaChatSystemPrompt(styleForTurn) }, ...history],
+                messages: [
+                    { role: "system" as const, content: buildDramaChatSystemPrompt(styleForTurn) },
+                    ...history,
+                ],
                 temperature: 0.85,
-            });
+            };
+            const paint = (text: string, stillBusy = true) =>
+                setMessages((prev) =>
+                    prev.map((m) => (m.id === workingId ? { ...m, text, busy: stillBusy } : m)),
+                );
+            let timer: ReturnType<typeof setTimeout> | null = null;
+            let painted = "";
+            let lastAt = 0;
+            const clearPaint = () => {
+                if (timer) {
+                    clearTimeout(timer);
+                    timer = null;
+                }
+            };
+            const onDelta = (_chunk: string, full: string) => {
+                painted = full;
+                const now = Date.now();
+                if (now - lastAt > 60) {
+                    lastAt = now;
+                    paint(full);
+                } else if (!timer) {
+                    timer = setTimeout(() => {
+                        timer = null;
+                        lastAt = Date.now();
+                        paint(painted);
+                    }, 60);
+                }
+            };
+            let reply = "";
+            try {
+                reply = await chatCompletion({ ...request, stream: true, onDelta });
+            } catch {
+                reply = "";
+            }
+            clearPaint();
+            if (!reply.trim()) reply = await chatCompletion({ ...request, stream: false });
             const normalized = reply.trim();
             if (!normalized) throw new Error("文本模型返回空内容");
             setMessages((prev) =>
@@ -941,118 +972,80 @@ export default function DramaChat({ sink }: { sink?: DramaNodeSink }) {
             if (mentionedTotal) setTotalEpisodes(mentionedTotal);
 
             if (action === "script") {
-                // 对应即梦短剧 Agent 的真实技能调用：load_skill(novel-script-creation) →
-                // novel_script_generate_story_outline → episode_synopses → episode
                 if (!textBase || !textKey) throw new Error("缺少文本接口配置，先到设置里填写文本 API 与 Key。");
                 const model = textModel || textModels[0] || "gpt-4o-mini";
-                const fromText = triggerText
-                    ? label
-                          .replace(/^(写剧本|剧本创作|写故事|写第.*集正文|写第.*集|故事设定|分集梗概|分集大纲)[：:，,\s]*/, "")
-                          .trim()
-                    : "";
-                const idea = pickStoryIdea(messages, fromText.length >= 6 ? fromText : "");
-                if (!idea) {
-                    finishWorking("先发一句故事想法（或整段小说），再点「写剧本」或说「写剧本」。");
-                    return;
-                }
-                let storyIdea = idea;
-                if (storyIdea.length > 3000) {
-                    // 小说 / 长文：先提炼改编要点，再走故事设定 → 分集梗概 → 第 1 集正文
-                    updateWorking(
-                        `小说/长文改编预处理：正在提炼人物、主线与可拍摄场次（原文字数 ${storyIdea.length}）…`,
+                const replyId = uid("a");
+                insertBeforeWorking({ id: replyId, role: "assistant", text: "", busy: true });
+                updateWorking("技能 novel-script-creation · 正在按对话自由写剧本…");
+                const paint = (text: string, stillBusy = true) =>
+                    setMessages((prev) =>
+                        prev.map((m) => (m.id === replyId ? { ...m, text, busy: stillBusy } : m)),
                     );
-                    const brief = (
-                        await chatCompletion({
-                            fitBaseUrl: textBase,
-                            fitKey: textKey,
-                            model,
-                            messages: [
-                                {
-                                    role: "system",
-                                    content:
-                                        "你是短剧改编编辑。把用户给出的小说/长文提炼成可直接写剧本的改编要点：人物小传、主线冲突、按顺序排列的关键场次、结局与钩子。保留原作核心设定与名场面，压缩次要支线；输出中文。",
-                                },
-                                { role: "user", content: storyIdea.slice(0, 24000) },
-                            ],
-                            temperature: 0.4,
-                        })
-                    ).trim();
-                    if (brief) storyIdea = brief;
+                let timer: ReturnType<typeof setTimeout> | null = null;
+                let painted = "";
+                let lastAt = 0;
+                const clearPaint = () => {
+                    if (timer) {
+                        clearTimeout(timer);
+                        timer = null;
+                    }
+                };
+                const onDelta = (_chunk: string, full: string) => {
+                    painted = full;
+                    const now = Date.now();
+                    if (now - lastAt > 60) {
+                        lastAt = now;
+                        paint(full);
+                    } else if (!timer) {
+                        timer = setTimeout(() => {
+                            timer = null;
+                            lastAt = Date.now();
+                            paint(painted);
+                        }, 60);
+                    }
+                };
+                const request = {
+                    fitBaseUrl: textBase,
+                    fitKey: textKey,
+                    model,
+                    temperature: 0.85,
+                    messages: [
+                        { role: "system" as const, content: buildDramaChatSystemPrompt(styleForTurn) },
+                        ...buildHistory(baseMessages),
+                        {
+                            role: "user" as const,
+                            content:
+                                "根据以上对话，直接写出用户想要的剧本。题材、集数、格式、风格按上下文处理，一次写完整剧本或所需部分，未指定的合理补全，别逐步确认。",
+                        },
+                    ],
+                };
+                let reply = "";
+                try {
+                    reply = await chatCompletion({ ...request, stream: true, onDelta });
+                } catch {
+                    reply = "";
                 }
-                const genre =
-                    DRAMA_GENRES.find((g) => label.includes(g.label) || idea.includes(g.label)) ??
-                    DRAMA_GENRES.find((g) => g.label === "现代") ??
-                    DRAMA_GENRES[0];
-                const draft = { idea: storyIdea, genre, style: styleForTurn, episodes: totalForTurn };
-                updateWorking(
-                    `技能调用：load_skill(SkillName="novel-script-creation")\n工具调用：novel_script_generate_story_outline(episode_count=${totalForTurn})\n正在写故事设定…`,
-                );
-                const setting = (
-                    await chatCompletion({
-                        fitBaseUrl: textBase,
-                        fitKey: textKey,
-                        model,
-                        messages: buildDramaSettingMessages(draft),
-                        temperature: 0.75,
-                    })
-                ).trim();
-                if (!setting) throw new Error("故事设定返回空内容");
-                insertBeforeWorking({
-                    id: uid("a"),
-                    role: "assistant",
-                    text: `故事设定（novel_script_generate_story_outline）\n\n${setting}`,
-                });
-                updateWorking(
-                    `技能调用：novel_script_generate_episode_synopses(episode_count=${totalForTurn})\n正在写分集梗概…`,
-                );
-                const outline = (
-                    await chatCompletion({
-                        fitBaseUrl: textBase,
-                        fitKey: textKey,
-                        model,
-                        messages: buildDramaOutlineMessages(draft, setting),
-                        temperature: 0.75,
-                    })
-                ).trim();
-                if (!outline) throw new Error("分集梗概返回空内容");
-                insertBeforeWorking({
-                    id: uid("a"),
-                    role: "assistant",
-                    text: `分集梗概（novel_script_generate_episode_synopses）\n\n${outline}`,
-                });
-                updateWorking(
-                    `技能调用：novel_script_generate_episode(episode_index=1, episode_scope="outline")\n正在写第 1 集正文…`,
-                );
-                const episodeText = (
-                    await chatCompletion({
-                        fitBaseUrl: textBase,
-                        fitKey: textKey,
-                        model,
-                        messages: buildDramaEpisodeMessages(draft, setting, outline),
-                        temperature: 0.8,
-                    })
-                ).trim();
-                if (!episodeText) throw new Error("第 1 集正文返回空内容");
-                insertBeforeWorking({
-                    id: uid("a"),
-                    role: "assistant",
-                    text: `第 1 集正文（novel_script_generate_episode）\n\n${episodeText}`,
-                });
-                setEpisodeScripts((prev) => ({ ...prev, [1]: episodeText }));
+                clearPaint();
+                if (!reply.trim()) reply = await chatCompletion({ ...request, stream: false });
+                const normalized = reply.trim();
+                if (!normalized) throw new Error("文本模型返回空内容");
+                paint(normalized, false);
+                const targetEpisode = parseEpisodeNumber(label) ?? episode;
+                setEpisodeScripts((prev) => ({ ...prev, [targetEpisode]: normalized }));
                 setStoryboards((prev) => {
                     const next = { ...prev };
-                    delete next[1];
+                    delete next[targetEpisode];
                     return next;
                 });
-                setEpisode(1);
+                if (parseEpisodeNumber(label)) setEpisode(targetEpisode);
                 if (sink?.addText) {
                     try {
-                        await sink.addText("第 1 集剧本", episodeText);
+                        await sink.addText(`第 ${targetEpisode} 集剧本`, normalized);
                     } catch {
                         /* 画布写入失败不影响对话输出 */
                     }
                 }
-                finishWorking(`技能 novel-script-creation 已执行完：故事设定 → 分集梗概 → 第 1 集正文（${totalForTurn} 集）。`);
+                finishWorking("剧本已写好；可以继续在对话里修改，或点上方「拆解资产」「设计分镜」继续制作。");
                 return;
             }
 

@@ -18,7 +18,6 @@ import {
 import {
     ArrowUp,
     ChevronRight,
-    Clapperboard,
     FileText,
     ImagePlus,
     Images,
@@ -64,7 +63,6 @@ const NAV = [
     { key: "projects", label: "我的画布", icon: LayoutGrid },
     { key: "image", label: "生图工作台", icon: ImagePlus },
     { key: "video", label: "视频创作台", icon: VideoIcon },
-    { key: "drama", label: "短剧", icon: Clapperboard },
     { key: "prompts", label: "提示词库", icon: FileText },
     { key: "assets", label: "我的素材", icon: Images },
 ];
@@ -360,7 +358,6 @@ export default function HomeScreen() {
         if (key === "projects") return setTab("projects");
         if (key === "image") return router.push("/studio");
         if (key === "video") return router.push("/video");
-        if (key === "drama") return router.push("/drama");
         if (key === "prompts" || key === "assets") return router.push("/library");
     };
 

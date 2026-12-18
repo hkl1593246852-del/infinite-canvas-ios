@@ -328,8 +328,22 @@ export default function DoubaoLoginScreen() {
                 createdAt: Date.now(),
             };
             await AsyncStorage.setItem(DOUYIN_PENDING_KEY, JSON.stringify(pending));
-            await Linking.openURL(createDouyinOAuthUrl(state));
-            setMessage("已打开抖音官方授权页，完成授权后会自动回到 App 并加入号池。");
+            const oauthUrl = createDouyinOAuthUrl(state);
+            // 先走抖音 App 的 URL scheme，把官方授权页开在抖音 App 内；未安装抖音时回到系统浏览器。
+            const douyinAppUrl = `snssdk1128://webview?url=${encodeURIComponent(oauthUrl)}&from=webview&refer=web`;
+            let openedInApp = false;
+            try {
+                await Linking.openURL(douyinAppUrl);
+                openedInApp = true;
+            } catch {
+                openedInApp = false;
+            }
+            if (!openedInApp) await Linking.openURL(oauthUrl);
+            setMessage(
+                openedInApp
+                    ? "已打开抖音 App 授权页，完成授权后会自动回到 App 并加入号池。"
+                    : "已打开抖音官方授权页，完成授权后会自动回到 App 并加入号池。",
+            );
         } catch (e) {
             setError(e instanceof Error ? e.message : "发起抖音登录失败");
         } finally {

@@ -44,9 +44,9 @@ const AGENT_CFG_KEY = "infinite-canvas-agent-config-v1";
 type AgentSettings = { textApiMode: "chat" | "responses"; textStreaming: boolean; autoGenerateMedia: boolean };
 
 const SYSTEM_AGENT = `你是「无限画布」的创作 Agent，运行在手机里。规则：
-1. 用中文回答，先给方案，再给英文图片提示词（每条以 PROMPT: 开头）；
-2. 需要往画布写内容时，输出 JSON 代码块：{"tool":"insert_text","title":"…","content":"…"} 或 {"tool":"insert_image","title":"…","prompt":"…"}；
-3. 一次最多 3 个操作，不要输出表格。`;
+1. 用中文回答。用户发来任何创作想法、小说原文、剧本需求或修改要求，都直接理解并产出；写短剧、剧本、分集大纲、人物设定、台词或小说改编时，按用户指定的题材、集数、风格、格式自由创作，一次写完整也可以，未指定的部分合理补全，别套固定模板，别要求用户逐步确认。
+2. 直接输出正文；需要往画布写内容时，才输出 JSON 代码块：{"tool":"insert_text","title":"…","content":"…"} 或 {"tool":"insert_image","title":"…","prompt":"…"}；图片提示词每条以 PROMPT: 开头。
+3. 一次最多 3 个画布操作，不要输出表格。`;
 
 const SYSTEM_CODEX = `你是「无限画布」的 Codex 模式助手。用中文、以工程师口吻回答：
 1. 直接给可执行的改动清单与代码/命令；
@@ -233,7 +233,7 @@ export function CanvasAgentPanel({
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [dramaOpen, setDramaOpen] = useState(false);
     // 官方 CanvasAgentConfig 的三项：文本接口 / 流式响应 / 自动生成媒体
-    const [cfg, setCfg] = useState<AgentSettings>({ textApiMode: "chat", textStreaming: false, autoGenerateMedia: false });
+    const [cfg, setCfg] = useState<AgentSettings>({ textApiMode: "chat", textStreaming: true, autoGenerateMedia: false });
     const patchCfg = useCallback((patch: Partial<AgentSettings>) => {
         setCfg((prev) => {
             const next = { ...prev, ...patch };
@@ -247,6 +247,16 @@ export function CanvasAgentPanel({
     const [refPicker, setRefPicker] = useState(false);
     const [historyOpen, setHistoryOpen] = useState(false);
     const sessionId = useRef(uid());
+
+    useEffect(() => {
+        AsyncStorage.getItem(AGENT_CFG_KEY)
+            .then((raw) => {
+                if (!raw) return;
+                const parsed = JSON.parse(raw) as Partial<AgentSettings>;
+                setCfg((prev) => ({ ...prev, ...parsed }));
+            })
+            .catch(() => undefined);
+    }, []);
 
     useEffect(() => {
         AsyncStorage.getItem(CHAT_KEY)
@@ -416,13 +426,57 @@ export function CanvasAgentPanel({
             let reply = "";
             let usedModel = models.chosen;
             let lastError: unknown = null;
+            const updatePending = (text: string, stillBusy = true) =>
+                setMsgs((m) => m.map((x) => (x.id === pending.id ? { ...x, text, busy: stillBusy } : x)));
             for (const candidate of candidates) {
+                let timer: ReturnType<typeof setTimeout> | null = null;
+                let painted = "";
+                let lastAt = 0;
+                const clearPaint = () => {
+                    if (timer) {
+                        clearTimeout(timer);
+                        timer = null;
+                    }
+                };
+                const paintStream = (full: string) => {
+                    const now = Date.now();
+                    if (now - lastAt > 60) {
+                        lastAt = now;
+                        updatePending(full, true);
+                    } else if (!timer) {
+                        timer = setTimeout(() => {
+                            timer = null;
+                            lastAt = Date.now();
+                            updatePending(painted, true);
+                        }, 60);
+                    }
+                };
                 try {
-                    reply = await chatCompletion({ fitBaseUrl, fitKey, model: candidate, messages: history });
+                    if (cfg.textStreaming) updatePending("", true);
+                    const request = { fitBaseUrl, fitKey, model: candidate, messages: history };
+                    try {
+                        reply = await chatCompletion({
+                            ...request,
+                            stream: cfg.textStreaming,
+                            onDelta: (_chunk, full) => {
+                                painted = full;
+                                if (cfg.textStreaming) paintStream(full);
+                            },
+                        });
+                    } catch (streamErr) {
+                        if (!cfg.textStreaming) throw streamErr;
+                        // 个别中转站不接受 stream，退回非流式再试同一模型
+                        reply = await chatCompletion({ ...request, stream: false });
+                    }
+                    clearPaint();
+                    if (!reply.trim() && cfg.textStreaming) {
+                        reply = await chatCompletion({ ...request, stream: false });
+                    }
                     usedModel = candidate;
                     lastError = null;
                     break;
                 } catch (err) {
+                    clearPaint();
                     lastError = err;
                     const msg = err instanceof Error ? err.message : String(err);
                     if (!/model_not_found|is not supported by any configured account|does not exist|invalid model/i.test(msg)) break;
@@ -554,7 +608,7 @@ export function CanvasAgentPanel({
                             <Sparkles size={20} color={c.textDim} strokeWidth={1.8} />
                         </View>
                         <Text style={styles.emptyTitle}>从一个想法开始</Text>
-                        <Text style={styles.emptyText}>描述故事、宣传片或现有素材，Agent 会与你沟通并直接操作当前画布</Text>
+                        <Text style={styles.emptyText}>写短剧、写剧本，或描述故事、宣传片、现有素材；Agent 会边聊边写并直接操作当前画布。整套短剧制作可点上方「短剧」。</Text>
                     </View>
                 ) : (
                     msgs.map((m) => (
@@ -632,7 +686,7 @@ export function CanvasAgentPanel({
                     <TextInput
                         value={input}
                         onChangeText={setInput}
-                        placeholder="描述创作目标，或让我继续操作画布"
+                        placeholder="写短剧剧本、描述创作目标，或让我继续操作画布"
                         placeholderTextColor={c.textFaint}
                         multiline
                         style={styles.composerInput}
@@ -645,6 +699,17 @@ export function CanvasAgentPanel({
                             </Pressable>
                             <Pressable style={styles.iconBtn} hitSlop={6} onPress={() => setSkillOpen(true)}>
                                 <Wrench size={16} color={skills.length ? c.accent : c.text} strokeWidth={2} />
+                            </Pressable>
+                            <Pressable
+                                style={[styles.paramChip, compact && styles.paramChipCompact]}
+                                onPress={() => setPicker("model")}
+                            >
+                                <Bot size={14} color={c.text} strokeWidth={2} />
+                                {compact ? null : (
+                                    <Text style={styles.paramText} numberOfLines={1}>
+                                        {models.chosen || "选择模型"}
+                                    </Text>
+                                )}
                             </Pressable>
                             <Pressable
                                 style={[styles.paramChip, compact && styles.paramChipCompact, { borderColor: c.accent }]}

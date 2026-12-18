@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { fetch as expoFetch } from "expo/fetch";
 
 import { ApiError, apiRequest } from "./api";
 import { ensureDolaVideoKey } from "./dola-video";
@@ -405,10 +406,43 @@ function readResponsesText(json: unknown): string {
     return parts.join("");
 }
 
+function sseChunkFromData(data: string): string {
+    if (!data || data === "[DONE]") return "";
+    try {
+        const evt = JSON.parse(data) as {
+            choices?: { delta?: { content?: string } }[];
+            delta?: string;
+            type?: string;
+            text?: string;
+        };
+        const chunk =
+            evt.choices?.[0]?.delta?.content ??
+            evt.delta ??
+            (evt.type === "response.output_text.delta" ? evt.text : "");
+        return chunk ?? "";
+    } catch {
+        return "";
+    }
+}
+
 /** 读取 SSE 流，把增量拼起来；解析不了的行直接跳过 */
 async function readSse(res: Response, onDelta?: (chunk: string, full: string) => void): Promise<string> {
     const reader = res.body?.getReader?.();
-    if (!reader) return (await res.text()).trim();
+    if (!reader) {
+        const raw = (await res.text()).trim();
+        if (!raw) return "";
+        let full = "";
+        for (const rawLine of raw.split("\n")) {
+            const line = rawLine.trim();
+            if (!line.startsWith("data:")) continue;
+            const chunk = sseChunkFromData(line.slice(5).trim());
+            if (chunk) {
+                full += chunk;
+                onDelta?.(chunk, full);
+            }
+        }
+        return full || raw;
+    }
     const decoder = new TextDecoder();
     let buffer = "";
     let full = "";
@@ -421,23 +455,19 @@ async function readSse(res: Response, onDelta?: (chunk: string, full: string) =>
         for (const raw of lines) {
             const line = raw.trim();
             if (!line.startsWith("data:")) continue;
-            const data = line.slice(5).trim();
-            if (!data || data === "[DONE]") continue;
-            try {
-                const evt = JSON.parse(data) as {
-                    choices?: { delta?: { content?: string } }[];
-                    delta?: string;
-                    type?: string;
-                    text?: string;
-                };
-                const chunk = evt.choices?.[0]?.delta?.content ?? evt.delta ?? (evt.type === "response.output_text.delta" ? evt.text : "");
-                if (chunk) {
-                    full += chunk;
-                    onDelta?.(chunk, full);
-                }
-            } catch {
-                /* 忽略非 JSON 行 */
+            const chunk = sseChunkFromData(line.slice(5).trim());
+            if (chunk) {
+                full += chunk;
+                onDelta?.(chunk, full);
             }
+        }
+    }
+    const tail = buffer.trim();
+    if (tail.startsWith("data:")) {
+        const chunk = sseChunkFromData(tail.slice(5).trim());
+        if (chunk) {
+            full += chunk;
+            onDelta?.(chunk, full);
         }
     }
     return full;
@@ -452,6 +482,8 @@ export async function chatCompletion(params: ChatOptions): Promise<string> {
     const apiMode = params.apiMode ?? "chat";
     const stream = params.stream === true;
     const headers = { "Content-Type": "application/json", Authorization: `Bearer ${params.fitKey}` };
+    // 流式 SSE 需要可读取 ReadableStream 的 fetch；React Native 的全局 fetch 拿不到 reader
+    const httpFetch = (stream ? expoFetch : fetch) as typeof fetch;
 
     if (apiMode === "responses") {
         const body: Record<string, unknown> = {
@@ -459,7 +491,7 @@ export async function chatCompletion(params: ChatOptions): Promise<string> {
             input: flattenMessageText(params.messages),
             stream,
         };
-        const res = await fetch(`${base}/v1/responses`, {
+        const res = await httpFetch(`${base}/v1/responses`, {
             method: "POST",
             headers,
             body: JSON.stringify(body),
@@ -473,7 +505,7 @@ export async function chatCompletion(params: ChatOptions): Promise<string> {
         return readResponsesText(JSON.parse(text)) || "";
     }
 
-    const res = await fetch(`${base}/v1/chat/completions`, {
+    const res = await httpFetch(`${base}/v1/chat/completions`, {
         method: "POST",
         headers,
         body: JSON.stringify({
