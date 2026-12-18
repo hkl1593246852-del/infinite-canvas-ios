@@ -185,6 +185,7 @@ export default function DoubaoDeviceLoginScreen() {
                         onShouldStartLoadWithRequest={(request) =>
                             /^(https?:|about:|data:|blob:)/i.test(request.url)
                         }
+                        setSupportMultipleWindows={false}
                         sharedCookiesEnabled
                         thirdPartyCookiesEnabled
                         startInLoadingState
