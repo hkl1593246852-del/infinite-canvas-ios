@@ -205,8 +205,10 @@ export default function DoubaoLoginScreen() {
                 }
                 if (next.status === "failed" || next.status === "cancelled") {
                     setJobName("");
-                    if (next.status === "failed") setError(next.error || "登录超时，重新试一次");
-                    else setMessage("已取消本次登录");
+                    if (next.status === "failed") {
+                        setMessage("");
+                        setError(next.error || "登录超时，重新试一次");
+                    } else setMessage("已取消本次登录");
                     return;
                 }
             } catch (e) {
@@ -658,7 +660,7 @@ export default function DoubaoLoginScreen() {
                 ) : null}
                 {method === "phone" ? (
                     <View style={{ gap: gap.sm }}>
-                        <Text style={styles.hint}>填 11 位手机号，点发送；短信验证码在下方输入框填写。</Text>
+                        <Text style={styles.hint}>填 11 位手机号，点发送；短信验证码在下方输入框填写，60 秒未收到会自动重发一次。</Text>
                         <TextInput
                             style={styles.input}
                             value={phone}
@@ -736,7 +738,7 @@ export default function DoubaoLoginScreen() {
                     <Text style={styles.stage}>{job?.stage || "正在处理登录"}</Text>
                     {job?.challenge?.kind === "code" ? (
                         <View style={{ gap: gap.sm }}>
-                            <Text style={styles.hint}>短信验证码已发送，填 6 位验证码完成登录（有效期 5 分钟）。</Text>
+                            <Text style={styles.hint}>短信验证码已发送，填 6 位验证码完成登录（有效期 5 分钟；60 秒未收到会自动重发）。</Text>
                             <TextInput
                                 style={styles.input}
                                 value={codeInput}
