@@ -112,6 +112,22 @@ export async function dolaStartDoubaoDouyin(base: string, token: string, name: s
     });
 }
 
+/** 豆包「飞书一键登录」：服务端打开 accounts.feishu.cn 授权页并截图二维码推给 App */
+export async function dolaStartDoubaoFeishu(base: string, token: string, name: string) {
+    return request<{ ok?: boolean; job?: string }>(base, "/api/admin/accounts", token, {
+        method: "POST",
+        body: { site: "doubao", login_method: "feishu", name, proxy_id: null },
+    });
+}
+
+/** 豆包「通过 Apple 登录」：dola-pool 加载 Apple 官方组件，用 Apple 账号密码授权 */
+export async function dolaStartDoubaoApple(base: string, token: string, name: string, email: string, password: string) {
+    return request<{ ok?: boolean; job?: string }>(base, "/api/admin/accounts", token, {
+        method: "POST",
+        body: { site: "doubao", login_method: "apple", name, email, password, proxy_id: null },
+    });
+}
+
 /** 豆包手机号 + 短信验证码登录（dola-pool 用浏览器走官网手机号流程） */
 export async function dolaStartDoubaoPhone(base: string, token: string, name: string, phone: string) {
     return request<{ ok?: boolean; job?: string }>(base, "/api/admin/accounts", token, {

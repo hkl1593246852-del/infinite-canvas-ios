@@ -12,7 +12,9 @@ import {
     dolaRefreshQr,
     dolaSetAccountScheduling,
     dolaStartDoubaoCookie,
+    dolaStartDoubaoApple,
     dolaStartDoubaoDouyin,
+    dolaStartDoubaoFeishu,
     dolaStartDoubaoPhone,
     dolaStartDoubaoQr,
     DolaAdminError,
@@ -28,6 +30,8 @@ import { Button, Section } from "../lib/ui";
 const LOGIN_METHODS = [
     { key: "qr", label: "扫码登录" },
     { key: "douyin", label: "抖音登录" },
+    { key: "feishu", label: "飞书登录" },
+    { key: "apple", label: "Apple 登录" },
     { key: "phone", label: "手机号登录" },
     { key: "cookie", label: "Cookie 导入" },
 ] as const;
@@ -69,6 +73,8 @@ export default function DoubaoLoginScreen() {
     const [error, setError] = useState("");
     const [message, setMessage] = useState("");
     const [method, setMethod] = useState<LoginMethod>("qr");
+    const [appleEmail, setAppleEmail] = useState("");
+    const [applePassword, setApplePassword] = useState("");
     const [phone, setPhone] = useState("");
     const [codeInput, setCodeInput] = useState("");
     const [cookieText, setCookieText] = useState("");
@@ -266,6 +272,52 @@ export default function DoubaoLoginScreen() {
         }
     }, [connected, targetBase, token]);
 
+    const startFeishu = useCallback(async () => {
+        const target = targetBase();
+        if (!connected || !target) return;
+        setBusy("feishu");
+        setError("");
+        setMessage("");
+        try {
+            const list = await dolaListAccounts(target, token);
+            setAccounts(list);
+            const name = nextDolaAccountName(list);
+            await dolaStartDoubaoFeishu(target, token, name);
+            setJobName(name);
+            setJob({ kind: "add", site: "doubao", method: "feishu", status: "running", phase: "pending", stage: "正在打开飞书一键登录" });
+        } catch (e) {
+            setError(e instanceof Error ? e.message : "发起飞书登录失败");
+        } finally {
+            setBusy(null);
+        }
+    }, [connected, targetBase, token]);
+
+    const startApple = useCallback(async () => {
+        const target = targetBase();
+        if (!connected || !target) return;
+        const email = appleEmail.trim();
+        if (!email || !applePassword) {
+            setError("先填 Apple 账号和密码");
+            return;
+        }
+        setBusy("apple");
+        setError("");
+        setMessage("");
+        try {
+            const list = await dolaListAccounts(target, token);
+            setAccounts(list);
+            const name = nextDolaAccountName(list);
+            await dolaStartDoubaoApple(target, token, name, email, applePassword);
+            setApplePassword("");
+            setJobName(name);
+            setJob({ kind: "add", site: "doubao", method: "apple", status: "running", phase: "pending", stage: "正在打开 Apple 一键登录" });
+        } catch (e) {
+            setError(e instanceof Error ? e.message : "发起 Apple 登录失败");
+        } finally {
+            setBusy(null);
+        }
+    }, [appleEmail, applePassword, connected, targetBase, token]);
+
     const startPhone = useCallback(async () => {
         const target = targetBase();
         if (!connected || !target) return;
@@ -395,7 +447,7 @@ export default function DoubaoLoginScreen() {
                 }
             >
                 <Text style={styles.hint}>
-                    支持豆包/飞书扫码登录、抖音扫码授权、手机号验证码登录、Cookie 导入，登录成功即进入号池。
+                    支持豆包/飞书扫码、抖音一键登录、飞书一键登录、Apple 登录、手机号验证码、Cookie 导入，登录成功即进入号池。
                 </Text>
                 {showSettings ? (
                     <View style={{ gap: gap.sm }}>
@@ -481,6 +533,50 @@ export default function DoubaoLoginScreen() {
                         />
                     </View>
                 ) : null}
+                {method === "feishu" ? (
+                    <View style={{ gap: gap.sm }}>
+                        <Text style={styles.hint}>走豆包官网的「飞书一键登录」：打开 accounts.feishu.cn 授权页，用豆包/飞书 App 扫码。</Text>
+                        <Button
+                            title="飞书扫码登录"
+                            busy={busy === "feishu"}
+                            disabled={!connected || Boolean(jobName)}
+                            onPress={() => void startFeishu()}
+                        />
+                    </View>
+                ) : null}
+                {method === "apple" ? (
+                    <View style={{ gap: gap.sm }}>
+                        <Text style={styles.hint}>
+                            走豆包官网的「通过 Apple 登录」：服务端加载 Apple 官方登录组件，双重验证码推送到受信任设备后在下方填写。
+                        </Text>
+                        <TextInput
+                            style={styles.input}
+                            value={appleEmail}
+                            onChangeText={setAppleEmail}
+                            autoCapitalize="none"
+                            autoCorrect={false}
+                            keyboardType="email-address"
+                            placeholder="Apple 账号（Apple ID 邮箱）"
+                            placeholderTextColor={c.textFaint}
+                        />
+                        <TextInput
+                            style={styles.input}
+                            value={applePassword}
+                            onChangeText={setApplePassword}
+                            autoCapitalize="none"
+                            autoCorrect={false}
+                            secureTextEntry
+                            placeholder="Apple 密码"
+                            placeholderTextColor={c.textFaint}
+                        />
+                        <Button
+                            title="Apple 登录"
+                            busy={busy === "apple"}
+                            disabled={!connected || Boolean(jobName) || !appleEmail.trim() || !applePassword}
+                            onPress={() => void startApple()}
+                        />
+                    </View>
+                ) : null}
                 {method === "phone" ? (
                     <View style={{ gap: gap.sm }}>
                         <Text style={styles.hint}>填 11 位手机号，点发送；短信验证码在下方输入框填写。</Text>
@@ -537,10 +633,14 @@ export default function DoubaoLoginScreen() {
                               ? `Cookie 导入 · ${jobName}`
                               : job?.method === "douyin"
                                 ? `抖音扫码授权 · ${jobName}`
-                                : `扫码登录 · ${jobName}`
+                                : job?.method === "feishu"
+                                  ? `飞书扫码授权 · ${jobName}`
+                                  : job?.method === "apple"
+                                    ? `Apple 登录 · ${jobName}`
+                                    : `扫码登录 · ${jobName}`
                     }
                 >
-                    {job?.method === "qr" || job?.method === "douyin" || !job?.method ? (
+                    {job?.method === "qr" || job?.method === "douyin" || job?.method === "feishu" || !job?.method ? (
                         <View style={styles.qrBox}>
                             {job?.qr_image ? (
                                 <Image source={{ uri: job.qr_image }} style={styles.qr} resizeMode="contain" />
@@ -569,7 +669,7 @@ export default function DoubaoLoginScreen() {
                         </View>
                     ) : null}
                     <View style={styles.row}>
-                        {job?.method === "qr" || job?.method === "douyin" ? (
+                        {job?.method === "qr" || job?.method === "douyin" || job?.method === "feishu" ? (
                             <View style={{ flex: 1 }}>
                                 <Button
                                     title="刷新二维码"
