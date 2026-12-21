@@ -33,24 +33,30 @@ static void SimLog(NSString *message) {
     [self.window makeKeyAndVisible];
     SimLog(@"host launched");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        NSString *path = [[[NSBundle mainBundle] bundlePath] stringByAppendingPathComponent:@"Frameworks/GraceLogin.dylib"];
-        void *handle = dlopen(path.fileSystemRepresentation, RTLD_NOW | RTLD_GLOBAL);
-        const char *err = dlerror();
-        SimLog([NSString stringWithFormat:@"dlopen handle=%p err=%s", handle, err ? err : "none"]);
-        if (!handle) {
-            SimLog(@"dlopen failed");
-            exit(2);
-        }
-        Class cls = NSClassFromString(@"TTAccount");
-        SimLog([NSString stringWithFormat:@"TTAccount class=%p", cls]);
-        if (!cls) {
-            SimLog(@"TTAccount missing");
-            exit(3);
-        }
-        SEL sel = NSSelectorFromString(@"currentXttToken");
-        id token = ((id (*)(id, SEL))objc_msgSend)(cls, sel);
-        SimLog([NSString stringWithFormat:@"token=%@", token ? [token description] : @"nil"]);
-        exit(0);
+        SimLog(@"about to dlopen");
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            SimLog(@"host alive after 30s");
+        });
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+            NSString *path = [[[NSBundle mainBundle] bundlePath] stringByAppendingPathComponent:@"Frameworks/GraceLogin.dylib"];
+            void *handle = dlopen(path.fileSystemRepresentation, RTLD_NOW | RTLD_GLOBAL);
+            const char *err = dlerror();
+            SimLog([NSString stringWithFormat:@"dlopen handle=%p err=%s", handle, err ? err : "none"]);
+            if (!handle) {
+                SimLog(@"dlopen failed");
+                exit(2);
+            }
+            Class cls = NSClassFromString(@"TTAccount");
+            SimLog([NSString stringWithFormat:@"TTAccount class=%p", cls]);
+            if (!cls) {
+                SimLog(@"TTAccount missing");
+                exit(3);
+            }
+            SEL sel = NSSelectorFromString(@"currentXttToken");
+            id token = ((id (*)(id, SEL))objc_msgSend)(cls, sel);
+            SimLog([NSString stringWithFormat:@"token=%@", token ? [token description] : @"nil"]);
+            exit(0);
+        });
     });
     return YES;
 }
