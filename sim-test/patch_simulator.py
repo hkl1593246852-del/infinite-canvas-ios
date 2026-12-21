@@ -2,7 +2,28 @@ import struct, sys
 from pathlib import Path
 
 MAGIC = 0xfeedfacf
+LC_SEGMENT_64 = 0x19
+LC_VERSION_MIN_IPHONEOS = 0x25
+LC_SOURCE_VERSION = 0x2a
 LC_BUILD_VERSION = 0x32
+
+
+def first_data_offset(b, ncmds, sizeofcmds):
+    off = 32
+    best = None
+    for _ in range(ncmds):
+        cmd, cs = struct.unpack_from("<II", b, off)
+        if cmd == LC_SEGMENT_64:
+            nsects = struct.unpack_from("<I", b, off + 64)[0]
+            so = off + 72
+            for _ in range(nsects):
+                size = struct.unpack_from("<Q", b, so + 40)[0]
+                fileoff = struct.unpack_from("<I", b, so + 48)[0]
+                if size > 0 and fileoff > 0:
+                    best = fileoff if best is None else min(best, fileoff)
+                so += 80
+        off += cs
+    return best if best is not None else 32 + sizeofcmds
 
 
 def patch_file(path: Path):
@@ -12,18 +33,34 @@ def patch_file(path: Path):
         return
     if len(b) < 32 or struct.unpack_from("<I", b, 0)[0] != MAGIC:
         return
-    ncmds = struct.unpack_from("<I", b, 16)[0]
+    ncmds, sizeofcmds = struct.unpack_from("<II", b, 16)
     off = 32
-    changed = False
+    saw_build = False
+    version_min_off = None
     for _ in range(ncmds):
         cmd, cs = struct.unpack_from("<II", b, off)
         if cmd == LC_BUILD_VERSION:
             struct.pack_into("<I", b, off + 8, 7)
-            changed = True
+            saw_build = True
+        elif cmd == LC_VERSION_MIN_IPHONEOS:
+            version_min_off = off
         off += cs
+    changed = saw_build or version_min_off is not None
+    if version_min_off is not None:
+        # turn the old 16-byte version-min command into a no-op source-version command
+        struct.pack_into("<IIQ", b, version_min_off, LC_SOURCE_VERSION, 16, 0)
+        end = 32 + sizeofcmds
+        first = first_data_offset(b, ncmds, sizeofcmds)
+        if end + 24 > first:
+            print("no room", path, end, first)
+            return
+        struct.pack_into("<IIIIII", b, end, LC_BUILD_VERSION, 24, 7, 0x0f0000, 0x120000, 0)
+        ncmds += 1
+        sizeofcmds += 24
+        struct.pack_into("<II", b, 16, ncmds, sizeofcmds)
     if changed:
         path.write_bytes(b)
-        print("patched", path)
+        print("patched", path, "build" if saw_build else "version-min")
 
 
 def main():
