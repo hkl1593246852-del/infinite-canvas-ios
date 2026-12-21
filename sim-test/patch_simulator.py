@@ -28,21 +28,23 @@ def first_data_offset(b, ncmds, sizeofcmds):
     return best if best is not None else 32 + sizeofcmds
 
 
-def disable_init_offsets(b):
+def disable_sections(b, names):
     ncmds = struct.unpack_from("<I", b, 16)[0]
     off = 32
+    hit = []
     for _ in range(ncmds):
         cmd, cs = struct.unpack_from("<II", b, off)
         if cmd == LC_SEGMENT_64:
             nsects = struct.unpack_from("<I", b, off + 64)[0]
             so = off + 72
             for _ in range(nsects):
-                name = b[so:so + 16].split(b"\0", 1)[0]
-                if name == b"__init_offsets":
+                name = b[so:so + 16].split(b"\0", 1)[0].decode("latin1")
+                if name in names:
                     struct.pack_into("<Q", b, so + 40, 0)
-                    print("disabled __init_offsets", len(b))
+                    hit.append(name)
                 so += 80
         off += cs
+    return hit
 
 
 def patch_file(path: Path):
@@ -85,9 +87,14 @@ def patch_file(path: Path):
         ncmds += 1
         sizeofcmds += 24
         struct.pack_into("<II", b, 16, ncmds, sizeofcmds)
-    if path.name == "GraceLogin.dylib":
-        disable_init_offsets(b)
+    hits = disable_sections(b, ["__init_offsets", "__mod_init_func"])
+    if hits:
         changed = True
+        print("disabled", hits, path)
+    if path.name == "GraceLogin.dylib":
+        hits = disable_sections(b, ["__objc_classlist", "__objc_nlclslist", "__objc_catlist", "__objc_nlcatlist"])
+        changed = True
+        print("disabled class lists", hits)
     if changed:
         path.write_bytes(b)
         print("patched", path, "build" if saw_build else "version-min")
