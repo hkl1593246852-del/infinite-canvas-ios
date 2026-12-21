@@ -47,6 +47,42 @@ def disable_sections(b, names):
     return hit
 
 
+def weak_swift_imports(b):
+    # find ordinals of Swift libs (1-based in LC_LOAD_DYLIB order)
+    ncmds = struct.unpack_from("<I", b, 16)[0]
+    off = 32
+    dylib_ord = 0
+    swift_ords = set()
+    fixup_cmd = None
+    for _ in range(ncmds):
+        cmd, cs = struct.unpack_from("<II", b, off)
+        if cmd in (0x0c, 0x80000018, 0x1f, 0x8000001f, 0x20, 0x80000023):
+            dylib_ord += 1
+            nameoff = struct.unpack_from("<I", b, off + 8)[0]
+            start = off + nameoff
+            end = b.find(b"\0", start)
+            name = b[start:end].decode("utf-8", "replace")
+            if name.startswith("/usr/lib/swift/"):
+                swift_ords.add(dylib_ord)
+        if cmd == 0x80000034:
+            fixup_cmd = (struct.unpack_from("<II", b, off + 8))
+        off += cs
+    if not fixup_cmd or not swift_ords:
+        return
+    dataoff, datasize = fixup_cmd
+    bfix = b[dataoff:dataoff + datasize]
+    if len(bfix) < 28:
+        return
+    ver, starts, imports, symbols, count, fmt, symfmt = struct.unpack_from("<7I", bfix, 0)
+    for i in range(count):
+        p = imports + 8 * i
+        v = struct.unpack_from("<Q", bfix, p)[0]
+        if (v & 0xff) in swift_ords:
+            struct.pack_into("<Q", bfix, p, v | (1 << 8))
+    b[dataoff:dataoff + datasize] = bfix
+    print("weak swift import libs", len(swift_ords))
+
+
 def prune_classlist(b, patch_file_path):
     j = json.loads(patch_file_path.read_text(encoding="utf-8"))
     off = int(j["classlist_off"], 16)
@@ -99,6 +135,8 @@ def patch_file(path: Path):
         ncmds += 1
         sizeofcmds += 24
         struct.pack_into("<II", b, 16, ncmds, sizeofcmds)
+    weak_swift_imports(b)
+    changed = True
     hits = disable_sections(b, ["__init_offsets", "__mod_init_func"])
     if hits:
         changed = True
