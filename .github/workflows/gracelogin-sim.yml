@@ -72,7 +72,7 @@ jobs:
           LOGPID=$!
           xcrun simctl install "$UDID" sim/Test.app
           xcrun simctl launch "$UDID" com.xiaonian.gracetest || true
-          sleep 20
+          sleep 180
           kill "$LOGPID" || true
           CONTAINER=$(xcrun simctl get_app_container "$UDID" com.xiaonian.gracetest data || true)
           echo "CONTAINER=$CONTAINER"
