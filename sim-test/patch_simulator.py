@@ -6,6 +6,8 @@ LC_SEGMENT_64 = 0x19
 LC_VERSION_MIN_IPHONEOS = 0x25
 LC_SOURCE_VERSION = 0x2a
 LC_BUILD_VERSION = 0x32
+LC_LOAD_DYLIB = 0x0c
+LC_LOAD_WEAK_DYLIB = 0x80000018
 
 
 def first_data_offset(b, ncmds, sizeofcmds):
@@ -36,6 +38,7 @@ def patch_file(path: Path):
     ncmds, sizeofcmds = struct.unpack_from("<II", b, 16)
     off = 32
     saw_build = False
+    changed = False
     version_min_off = None
     for _ in range(ncmds):
         cmd, cs = struct.unpack_from("<II", b, off)
@@ -44,8 +47,15 @@ def patch_file(path: Path):
             saw_build = True
         elif cmd == LC_VERSION_MIN_IPHONEOS:
             version_min_off = off
+        if cmd == LC_LOAD_DYLIB:
+            nameoff = struct.unpack_from("<I", b, off + 8)[0]
+            name = b[off + nameoff:b.find(b"\0", off + nameoff)].decode("utf-8", "replace")
+            if name.startswith("/usr/lib/swift/"):
+                struct.pack_into("<I", b, off, LC_LOAD_WEAK_DYLIB)
+                changed = True
+                print("weak", name, path)
         off += cs
-    changed = saw_build or version_min_off is not None
+    changed = changed or saw_build or version_min_off is not None
     if version_min_off is not None:
         # turn the old 16-byte version-min command into a no-op source-version command
         struct.pack_into("<IIQ", b, version_min_off, LC_SOURCE_VERSION, 16, 0)
