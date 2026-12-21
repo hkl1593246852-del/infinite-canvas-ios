@@ -251,9 +251,6 @@ class DoubaoCookies: NSObject {
                 if (row["isSecure"] as? Bool) == true || (row["secure"] as? Bool) == true {
                     props[.secure] = "TRUE"
                 }
-                if (row["isHttpOnly"] as? Bool) == true || (row["httpOnly"] as? Bool) == true {
-                    props[.httpOnly] = "TRUE"
-                }
                 if let expires = row["expires"] as? Double, expires > 0 {
                     props[.expires] = Date(timeIntervalSince1970: expires)
                 }
