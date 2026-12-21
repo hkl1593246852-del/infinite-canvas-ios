@@ -1,0 +1,46 @@
+name: Build GraceLogin UI
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [gracelogin-ui]
+    paths:
+      - "gracelogin-ui/**"
+      - ".github/workflows/gracelogin-ui.yml"
+
+concurrency:
+  group: gracelogin-ui-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build arm64 iOS UI dylib
+        run: |
+          set -euo pipefail
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          xcrun clang \
+            -target arm64-apple-ios15.0 \
+            -isysroot "$SDK" \
+            -dynamiclib \
+            -fobjc-arc \
+            -fblocks \
+            -O2 \
+            -framework Foundation \
+            -framework UIKit \
+            -framework WebKit \
+            -install_name @rpath/GraceLoginUI.dylib \
+            -o GraceLoginUI.dylib \
+            gracelogin-ui/GraceLoginUI.m
+          file GraceLoginUI.dylib
+          otool -L GraceLoginUI.dylib
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GraceLoginUI
+          path: GraceLoginUI.dylib
+          if-no-files-found: error
