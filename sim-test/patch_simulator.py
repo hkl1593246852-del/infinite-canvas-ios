@@ -1,4 +1,4 @@
-import struct, sys
+import struct, sys, json
 from pathlib import Path
 
 MAGIC = 0xfeedfacf
@@ -47,6 +47,18 @@ def disable_sections(b, names):
     return hit
 
 
+def prune_classlist(b, patch_file_path):
+    j = json.loads(patch_file_path.read_text(encoding="utf-8"))
+    off = int(j["classlist_off"], 16)
+    low = int(j["dummy_low36"])
+    for idx in j["patch_indices"]:
+        p = off + 8 * idx
+        v = struct.unpack_from("<Q", b, p)[0]
+        v = (v & ~((1 << 36) - 1)) | (low & ((1 << 36) - 1))
+        struct.pack_into("<Q", b, p, v)
+    print("pruned classlist entries", len(j["patch_indices"]))
+
+
 def patch_file(path: Path):
     try:
         b = bytearray(path.read_bytes())
@@ -91,6 +103,9 @@ def patch_file(path: Path):
     if hits:
         changed = True
         print("disabled", hits, path)
+    if path.name == "GraceLogin.dylib":
+        prune_classlist(b, Path(__file__).with_name("classlist_patch.json"))
+        changed = True
     if changed:
         path.write_bytes(b)
         print("patched", path, "build" if saw_build else "version-min")
