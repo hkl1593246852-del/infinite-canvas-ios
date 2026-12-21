@@ -1,7 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Image, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Image, Linking, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 
 import {
     deriveDolaBase,
@@ -25,6 +25,7 @@ import {
 } from "../lib/dola-admin";
 import { useHaptics } from "../lib/haptics";
 import { DOUBAO_DEVICE_PENDING_KEY, type DoubaoDevicePending } from "../lib/doubao-device";
+import { DOUBAO_NATIVE_PENDING_KEY, type DoubaoNativePending } from "../lib/doubao-native-bridge";
 import { sendNativePhoneCode, verifyNativePhoneCode } from "../lib/doubao-native-phone";
 import {
     createDouyinOAuthState,
@@ -337,6 +338,31 @@ export default function DoubaoLoginScreen() {
             router.push("/doubao-device-login");
         } catch (e) {
             setError(e instanceof Error ? e.message : "发起豆包网页登录失败");
+        } finally {
+            setBusy(null);
+        }
+    }, [connected, targetBase, token]);
+
+    const openDoubaoNativeLogin = useCallback(async () => {
+        const target = targetBase();
+        if (!connected || !target) return;
+        setBusy("app");
+        setError("");
+        setMessage("");
+        try {
+            const list = await dolaListAccounts(target, token);
+            setAccounts(list);
+            const name = nextDolaAccountName(list);
+            const pending: DoubaoNativePending = {
+                name,
+                base: target,
+                token,
+                createdAt: Date.now(),
+            };
+            await AsyncStorage.setItem(DOUBAO_NATIVE_PENDING_KEY, JSON.stringify(pending));
+            await Linking.openURL("doubao://");
+        } catch (e) {
+            setError(e instanceof Error ? e.message : "打开豆包 App 失败");
         } finally {
             setBusy(null);
         }
@@ -734,54 +760,17 @@ export default function DoubaoLoginScreen() {
                 {method === "phone" ? (
                     <View style={{ gap: gap.sm }}>
                         <Text style={styles.hint}>
-                            通过豆包 App 原生短信通道（aid 482431）在本机发送验证码，验证码在下方输入；登录成功后把设备端会话写入号池。当前请求使用豆包测试 App 的原生设备和 XTT 登录环境。
+                            验证码由真机豆包 App 的原生 SDK 发送和校验。点下面按钮打开豆包 App，完成手机号登录后会自动把会话写回号池；要加新账号，就在豆包 App 里走「添加账号」。
                         </Text>
-                        <TextInput
-                            style={styles.input}
-                            value={phone}
-                            onChangeText={setPhone}
-                            keyboardType="phone-pad"
-                            maxLength={11}
-                            editable={phoneBusy === null && !phoneSent}
-                            placeholder="请输入 11 位手机号"
-                            placeholderTextColor={c.textFaint}
+                        <Button
+                            title="打开豆包 App 登录"
+                            busy={busy === "app"}
+                            disabled={!connected || Boolean(jobName)}
+                            onPress={() => void openDoubaoNativeLogin()}
                         />
-                        {!phoneSent ? (
-                            <Button
-                                title="发送豆包原生短信验证码"
-                                busy={phoneBusy === "send"}
-                                disabled={!connected || phoneBusy !== null || phone.length !== 11}
-                                onPress={() => void sendNativePhone()}
-                            />
-                        ) : (
-                            <>
-                                <TextInput
-                                    style={styles.input}
-                                    value={phoneCode}
-                                    onChangeText={setPhoneCode}
-                                    keyboardType="number-pad"
-                                    maxLength={6}
-                                    editable={phoneBusy === null}
-                                    placeholder="请输入 6 位短信验证码"
-                                    placeholderTextColor={c.textFaint}
-                                />
-                                <Button
-                                    title="验证并加入号池"
-                                    busy={phoneBusy === "verify" || phoneBusy === "import"}
-                                    disabled={!connected || phoneBusy !== null || phoneCode.length !== 6}
-                                    onPress={() => void verifyNativePhone()}
-                                />
-                                <Button
-                                    title="重新发送验证码"
-                                    variant="ghost"
-                                    busy={phoneBusy === "send"}
-                                    disabled={!connected || phoneBusy !== null}
-                                    onPress={() => void sendNativePhone()}
-                                />
-                            </>
-                        )}
-                        {phoneMessage ? <Text style={styles.ok}>{phoneMessage}</Text> : null}
-                        {phoneError ? <Text style={styles.error}>{phoneError}</Text> : null}
+                        <Text style={styles.hint}>
+                            豆包 App 登录完成后通过深链自动回到无限画布，当前号池会自动刷新。
+                        </Text>
                     </View>
                 ) : null}
                 {method === "cookie" ? (
