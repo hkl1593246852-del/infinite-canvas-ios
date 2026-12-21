@@ -25,7 +25,12 @@ import {
 } from "../lib/dola-admin";
 import { useHaptics } from "../lib/haptics";
 import { DOUBAO_DEVICE_PENDING_KEY, type DoubaoDevicePending } from "../lib/doubao-device";
-import { DOUBAO_NATIVE_PENDING_KEY, type DoubaoNativePending } from "../lib/doubao-native-bridge";
+import {
+    DOUBAO_NATIVE_CONTEXT_KEY,
+    DOUBAO_NATIVE_PENDING_KEY,
+    type DoubaoNativeContext,
+    type DoubaoNativePending,
+} from "../lib/doubao-native-bridge";
 import { sendNativePhoneCode, verifyNativePhoneCode } from "../lib/doubao-native-phone";
 import {
     createDouyinOAuthState,
@@ -359,7 +364,9 @@ export default function DoubaoLoginScreen() {
                 token,
                 createdAt: Date.now(),
             };
+            const context: DoubaoNativeContext = { base: target, token };
             await AsyncStorage.setItem(DOUBAO_NATIVE_PENDING_KEY, JSON.stringify(pending));
+            await AsyncStorage.setItem(DOUBAO_NATIVE_CONTEXT_KEY, JSON.stringify(context));
             await Linking.openURL("doubao://");
         } catch (e) {
             setError(e instanceof Error ? e.message : "打开豆包 App 失败");
