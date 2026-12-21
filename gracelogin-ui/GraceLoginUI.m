@@ -5,7 +5,7 @@
 #import <WebKit/WebKit.h>
 
 static BOOL gPresenting = NO;
-static void (^gOriginalOpenURL3)(id, SEL, NSURL *, NSDictionary *, void (^)(BOOL));
+static void (*gOriginalOpenURL3)(id, SEL, NSURL *, NSDictionary *, void (^)(BOOL));
 static BOOL (*gOriginalOpenURL)(id, SEL, NSURL *);
 
 static NSString *PercentEncode(NSString *value) {
