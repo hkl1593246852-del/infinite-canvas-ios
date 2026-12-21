@@ -222,6 +222,75 @@ class DoubaoCookies: NSObject {
             resolve(["status": status, "body": text, "cookies": cookies])
         }.resume()
     }
+
+    @objc(clearCookies:rejecter:)
+    func clearCookies(resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+        if let cookies = HTTPCookieStorage.shared.cookies {
+            for cookie in cookies where cookie.domain.lowercased().contains("doubao.com") {
+                HTTPCookieStorage.shared.deleteCookie(cookie)
+            }
+        }
+        resolve(nil)
+    }
+
+    @objc(postNative:body:headers:cookies:resolver:rejecter:)
+    func postNative(_ urlString: String, body: String, headers: NSDictionary, cookies: NSArray, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+        guard let url = URL(string: urlString) else {
+            reject("bad_url", "URL invalid", nil)
+            return
+        }
+        if let rows = cookies as? [[String: Any]] {
+            for row in rows {
+                guard let name = row["name"] as? String, let value = row["value"] as? String, let domain = row["domain"] as? String else { continue }
+                var props: [HTTPCookiePropertyKey: Any] = [
+                    .name: name,
+                    .value: value,
+                    .domain: domain,
+                    .path: (row["path"] as? String) ?? "/"
+                ]
+                if (row["isSecure"] as? Bool) == true || (row["secure"] as? Bool) == true {
+                    props[.secure] = "TRUE"
+                }
+                if (row["isHttpOnly"] as? Bool) == true || (row["httpOnly"] as? Bool) == true {
+                    props[.httpOnly] = "TRUE"
+                }
+                if let expires = row["expires"] as? Double, expires > 0 {
+                    props[.expires] = Date(timeIntervalSince1970: expires)
+                }
+                if let cookie = HTTPCookie(properties: props) {
+                    HTTPCookieStorage.shared.setCookie(cookie)
+                }
+            }
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.httpBody = body.data(using: .utf8)
+        if let dict = headers as? [String: Any] {
+            for (key, value) in dict {
+                if let text = value as? String {
+                    request.setValue(text, forHTTPHeaderField: key)
+                }
+            }
+        }
+        if request.value(forHTTPHeaderField: "Content-Type") == nil {
+            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        }
+        let config = URLSessionConfiguration.default
+        config.httpCookieStorage = HTTPCookieStorage.shared
+        config.httpShouldSetCookies = true
+        config.httpCookieAcceptPolicy = .always
+        let session = URLSession(configuration: config)
+        session.dataTask(with: request) { data, response, error in
+            if let error = error {
+                reject("network", error.localizedDescription, error)
+                return
+            }
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let text = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            let cookies = DoubaoCookies.collectDoubaoCookies()
+            resolve(["status": status, "body": text, "cookies": cookies])
+        }.resume()
+    }
 }
 `;
 
@@ -232,6 +301,8 @@ RCT_EXTERN_METHOD(getCookies:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromis
 RCT_EXTERN_METHOD(getCsrf:(NSString *)aid deviceId:(NSString *)deviceId resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(aidSign:(NSString *)aid path:(NSString *)path ts:(NSString *)ts resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(postForm:(NSString *)url body:(NSString *)body csrf:(NSString *)csrf aidSign:(NSString *)aidSign resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(clearCookies:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(postNative:(NSString *)url body:(NSString *)body headers:(NSDictionary *)headers cookies:(NSArray *)cookies resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 @end
 `;
 

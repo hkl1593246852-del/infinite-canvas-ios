@@ -23,6 +23,13 @@ type CookieModule = {
         csrf: string,
         aidSign: string,
     ) => Promise<{ status?: number; body?: string; cookies?: DoubaoDeviceCookie[] }>;
+    clearCookies?: () => Promise<void>;
+    postNative?: (
+        url: string,
+        body: string,
+        headers: Record<string, string>,
+        cookies: DoubaoDeviceCookie[],
+    ) => Promise<{ status?: number; body?: string; cookies?: DoubaoDeviceCookie[] }>;
 };
 
 export type DoubaoNativeFormResponse = {
@@ -47,6 +54,41 @@ export async function postDoubaoNativeForm(url: string, body: string, csrf = "",
         body: String(result?.body ?? ""),
         cookies,
     };
+}
+
+/**
+ * 用原生 URLSession 发豆包 App 通道请求，允许传入完整请求头，并让共享
+ * HTTPCookieStorage 保存服务端下发的会话 Cookie。调用方可以在发送前通过
+ * clearDoubaoNativeCookies() 清掉旧会话。
+ */
+export async function postDoubaoAppNative(
+    url: string,
+    body: string,
+    headers: Record<string, string>,
+    cookies: DoubaoDeviceCookie[],
+): Promise<DoubaoNativeFormResponse> {
+    if (Platform.OS !== "ios") throw new Error("豆包 App 原生登录只在 iOS 上提供");
+    const native = (NativeModules as Record<string, CookieModule | undefined>).DoubaoCookies;
+    if (typeof native?.postNative !== "function") {
+        throw new Error("当前安装包缺少豆包 App 原生登录桥，请安装新的原生构建包");
+    }
+    const result = await native.postNative(url, body, headers, cookies);
+    const rows = (Array.isArray(result?.cookies) ? result.cookies : []).filter(
+        (cookie) => cookie && cookie.name && cookie.value && String(cookie.domain || "").toLowerCase().includes("doubao.com"),
+    );
+    return {
+        status: Number(result?.status ?? 0),
+        body: String(result?.body ?? ""),
+        cookies: rows,
+    };
+}
+
+export async function clearDoubaoNativeCookies(): Promise<void> {
+    if (Platform.OS !== "ios") return;
+    const native = (NativeModules as Record<string, CookieModule | undefined>).DoubaoCookies;
+    if (typeof native?.clearCookies === "function") {
+        await native.clearCookies();
+    }
 }
 
 export async function getDoubaoCsrf(aid: string, deviceId: string): Promise<string> {

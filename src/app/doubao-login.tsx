@@ -734,7 +734,7 @@ export default function DoubaoLoginScreen() {
                 {method === "phone" ? (
                     <View style={{ gap: gap.sm }}>
                         <Text style={styles.hint}>
-                            通过豆包 FlowAccount 登录通道（aid 582478）在本机直连发送验证码，验证码在下方输入；登录成功后把设备端会话写入号池。手机号登录使用 582478；482431 在该通道返回“该应用无权限”。
+                            通过豆包 App 原生短信通道（aid 482431）在本机发送验证码，验证码在下方输入；登录成功后把设备端会话写入号池。当前请求使用豆包测试 App 的原生设备和 XTT 登录环境。
                         </Text>
                         <TextInput
                             style={styles.input}

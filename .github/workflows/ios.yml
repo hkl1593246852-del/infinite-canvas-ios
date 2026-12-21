@@ -11,6 +11,7 @@ on:
       - "app.json"
       - "package.json"
       - "assets/**"
+      - "plugins/**"
       - ".github/workflows/ios.yml"
 
 concurrency:
@@ -46,6 +47,22 @@ jobs:
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
+
+      - name: Materialize native login data
+        env:
+          DOUBAO_APP_NATIVE_CONFIG_B64: ${{ secrets.DOUBAO_APP_NATIVE_CONFIG_B64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DOUBAO_APP_NATIVE_CONFIG_B64}" ]; then
+            echo "missing DOUBAO_APP_NATIVE_CONFIG_B64 repository secret"
+            exit 1
+          fi
+          python3 - <<'PY'
+          import base64, os
+          data = base64.b64decode(os.environ["DOUBAO_APP_NATIVE_CONFIG_B64"])
+          with open("src/lib/doubao-app-native-data.ts", "wb") as handle:
+              handle.write(data)
+          PY
 
       - name: Typecheck
         run: bunx tsc --noEmit
@@ -160,6 +177,22 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
+
+      - name: Materialize native login data
+        env:
+          DOUBAO_APP_NATIVE_CONFIG_B64: ${{ secrets.DOUBAO_APP_NATIVE_CONFIG_B64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DOUBAO_APP_NATIVE_CONFIG_B64}" ]; then
+            echo "missing DOUBAO_APP_NATIVE_CONFIG_B64 repository secret"
+            exit 1
+          fi
+          python3 - <<'PY'
+          import base64, os
+          data = base64.b64decode(os.environ["DOUBAO_APP_NATIVE_CONFIG_B64"])
+          with open("src/lib/doubao-app-native-data.ts", "wb") as handle:
+              handle.write(data)
+          PY
 
       - name: Import signing material
         env:

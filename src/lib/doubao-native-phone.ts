@@ -1,51 +1,15 @@
 import {
-    getDoubaoAidSign,
-    getDoubaoCsrf,
+    clearDoubaoNativeCookies,
     hasDoubaoSession,
-    postDoubaoNativeForm,
-    readDoubaoDeviceCookies,
+    postDoubaoAppNative,
     type DoubaoDeviceCookie,
 } from "./doubao-cookies";
-
-const NATIVE_HOST = "https://accounts.doubao.com";
-const FLOW_AID = "582478";
-const FLOW_DEVICE_ID = "2380865206488144";
-const FLOW_FP = "verify_2380865206488144";
-const SEND_PATH = "/passport/web/send_code/";
-const LOGIN_PATH = "/passport/web/sms_login/";
+import { DOUBAO_APP_NATIVE } from "./doubao-app-native-data";
 
 function encodeForm(values: Record<string, string>) {
     return Object.entries(values)
         .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`)
         .join("&");
-}
-
-function currentTs() {
-    const now = new Date();
-    return String(Math.floor(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 12, 0, 0) / 1000));
-}
-
-function endpoint(path: string, ts: string) {
-    return `${NATIVE_HOST}${path}?${encodeForm({
-        passport_jssdk_version: "4.4.6",
-        passport_jssdk_type: "normal",
-        is_from_ttaccountsdk: "1",
-        aid: FLOW_AID,
-        language: "zh",
-        account_app_language: "zh-CN",
-        ts,
-        multi_login: "1",
-        account_sdk_source: "web",
-        device_platform: "desktop",
-        device_id: FLOW_DEVICE_ID,
-        os_type: "1",
-        terminal_type: "1",
-        version_code: "2.40.8",
-        p_ca: "4.0.26",
-        p_ca_real: "1.0.0.1105",
-        fp: FLOW_FP,
-        verifyFp: FLOW_FP,
-    })}`;
 }
 
 function mixString(value: string) {
@@ -121,38 +85,47 @@ function synthesizeSessionCookie(value: string): DoubaoDeviceCookie {
     } as DoubaoDeviceCookie;
 }
 
+const STATIC_COOKIES: DoubaoDeviceCookie[] = DOUBAO_APP_NATIVE.cookies.map((cookie) => ({ ...cookie }));
+
+function appNativeHeaders(csrf: string): Record<string, string> {
+    return {
+        ...DOUBAO_APP_NATIVE.headers,
+        Accept: "*/*",
+        "Content-Type": "application/x-www-form-urlencoded",
+        "User-Agent": DOUBAO_APP_NATIVE.userAgent,
+        "tt-request-time": String(Date.now()),
+        "x-tt-passport-csrf-token": csrf || DOUBAO_APP_NATIVE.csrf,
+    };
+}
+
 export type NativeSmsSendResult = { ok: boolean; error?: string; csrf?: string; mobileTicket?: string };
 
 export async function sendNativePhoneCode(phone: string): Promise<NativeSmsSendResult> {
     const digits = phone.replace(/\D/g, "");
     if (!/^1\d{10}$/.test(digits)) return { ok: false, error: "请填写 11 位手机号" };
     try {
-        const csrfToken = await getDoubaoCsrf(FLOW_AID, FLOW_DEVICE_ID);
-        if (!csrfToken) return { ok: false, error: "豆包登录通道未返回 CSRF token" };
-        const ts = currentTs();
-        const sign = await getDoubaoAidSign(FLOW_AID, SEND_PATH, ts);
+        // 这次发送使用测试 App 的 App 通道身份；先清掉旧会话，再种入设备级
+        // Cookie，验证码校验阶段继续使用发送阶段拿到的 CSRF 和设备 Cookie。
+        await clearDoubaoNativeCookies();
         const body = encodeForm({
-            mobile: mixString(wirePhone(digits)),
-            mix_mode: "1",
-            type: "3731",
+            check_register: "1",
             is6Digits: "1",
-            isAssistMobile: "0",
-            fixed_mix_mode: "1",
+            mix_mode: "1",
+            mobile: mixString(wirePhone(digits)),
+            type: "3731",
+            unbind_exist: "35",
         });
-        const response = await postDoubaoNativeForm(endpoint(SEND_PATH, ts), body, csrfToken, sign);
+        const response = await postDoubaoAppNative(
+            DOUBAO_APP_NATIVE.sendUrl,
+            body,
+            appNativeHeaders(DOUBAO_APP_NATIVE.csrf),
+            STATIC_COOKIES,
+        );
         if (response.status >= 400) return { ok: false, error: errorText(null, response.status) };
         const data = parseJson(response.body);
         if (!isSuccess(data)) return { ok: false, error: errorText(data, response.status) };
-        let csrf = response.cookies.find((cookie) => cookie.name === "passport_csrf_token")?.value || csrfToken;
-        if (!csrf) {
-            try {
-                const cookies = await readDoubaoDeviceCookies();
-                csrf = cookies.find((cookie) => cookie.name === "passport_csrf_token")?.value || "";
-            } catch {
-                /* 后续请求没有 CSRF 头时仍交给服务端判定 */
-            }
-        }
         const inner = data?.data && typeof data.data === "object" ? data.data : {};
+        const csrf = response.cookies.find((cookie) => cookie.name === "passport_csrf_token")?.value || DOUBAO_APP_NATIVE.csrf;
         return { ok: true, csrf, mobileTicket: inner.mobile_ticket ? String(inner.mobile_ticket) : undefined };
     } catch (error) {
         return { ok: false, error: error instanceof Error ? error.message : "豆包短信发送请求失败" };
@@ -167,35 +140,16 @@ export async function verifyNativePhoneCode(phone: string, code: string, csrf = 
     if (!/^1\d{10}$/.test(digits)) return { ok: false, error: "请填写 11 位手机号" };
     if (!/^\d{6}$/.test(smsCode)) return { ok: false, error: "短信验证码应为 6 位数字" };
     try {
-        let csrfToken = csrf;
-        if (!csrfToken) {
-            try {
-                csrfToken = await getDoubaoCsrf(FLOW_AID, FLOW_DEVICE_ID);
-            } catch {
-                csrfToken = "";
-            }
-        }
-        if (!csrfToken) {
-            try {
-                const cookies = await readDoubaoDeviceCookies();
-                csrfToken = cookies.find((cookie) => cookie.name === "passport_csrf_token")?.value || "";
-            } catch {
-                csrfToken = "";
-            }
-        }
-        if (!csrfToken) return { ok: false, error: "豆包登录通道未返回 CSRF token" };
-        const ts = currentTs();
-        const sign = await getDoubaoAidSign(FLOW_AID, LOGIN_PATH, ts);
         const body = encodeForm({
             mobile: mixString(wirePhone(digits)),
             code: mixString(smsCode),
-            mix_mode: "1",
-            type: "3731",
-            is6Digits: "1",
-            isAssistMobile: "0",
-            fixed_mix_mode: "1",
         });
-        const response = await postDoubaoNativeForm(endpoint(LOGIN_PATH, ts), body, csrfToken, sign);
+        const response = await postDoubaoAppNative(
+            DOUBAO_APP_NATIVE.loginUrl,
+            body,
+            appNativeHeaders(csrf),
+            [],
+        );
         if (response.status >= 400) return { ok: false, error: errorText(null, response.status) };
         const data = parseJson(response.body);
         if (!isSuccess(data)) return { ok: false, error: errorText(data, response.status) };
@@ -204,14 +158,6 @@ export async function verifyNativePhoneCode(phone: string, code: string, csrf = 
             const inner = data?.data && typeof data.data === "object" ? data.data : {};
             const sessionValue = inner.sessionid || inner.session_id || inner.session_key;
             if (sessionValue) cookies.push(synthesizeSessionCookie(String(sessionValue)));
-        }
-        if (!hasDoubaoSession(cookies)) {
-            try {
-                const deviceCookies = await readDoubaoDeviceCookies();
-                cookies = normalizeCookies([...cookies, ...deviceCookies]);
-            } catch {
-                /* 下面统一判断 */
-            }
         }
         if (!hasDoubaoSession(cookies)) {
             return { ok: false, error: "豆包登录未返回 sessionid，请重试" };
