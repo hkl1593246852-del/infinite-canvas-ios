@@ -91,10 +91,6 @@ def patch_file(path: Path):
     if hits:
         changed = True
         print("disabled", hits, path)
-    if path.name == "GraceLogin.dylib":
-        hits = disable_sections(b, ["__objc_classlist", "__objc_nlclslist", "__objc_catlist", "__objc_nlcatlist"])
-        changed = True
-        print("disabled class lists", hits)
     if changed:
         path.write_bytes(b)
         print("patched", path, "build" if saw_build else "version-min")
