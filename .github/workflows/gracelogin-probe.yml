@@ -1,0 +1,45 @@
+name: Build GraceLogin Probe
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [gracelogin-probe]
+    paths:
+      - "gracelogin-probe/**"
+      - ".github/workflows/gracelogin-probe.yml"
+
+concurrency:
+  group: gracelogin-probe-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build arm64 iOS probe dylib
+        run: |
+          set -euo pipefail
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          xcrun clang \
+            -target arm64-apple-ios15.0 \
+            -isysroot "$SDK" \
+            -dynamiclib \
+            -fobjc-arc \
+            -fblocks \
+            -O2 \
+            -framework Foundation \
+            -framework UIKit \
+            -install_name @rpath/GraceLoginProbe.dylib \
+            -o GraceLoginProbe.dylib \
+            gracelogin-probe/GraceLoginProbe.m
+          file GraceLoginProbe.dylib
+          otool -L GraceLoginProbe.dylib
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GraceLoginProbe
+          path: GraceLoginProbe.dylib
+          if-no-files-found: error
