@@ -146,6 +146,28 @@ static UIViewController *TopViewController(void) {
         [self setStatus:@"请输入手机号" color:UIColor.systemRedColor];
         return;
     }
+    Class accountClass = NSClassFromString(@"TTAccount");
+    if (accountClass) {
+        SEL confSel = NSSelectorFromString(@"accountConf");
+        if ([accountClass respondsToSelector:confSel]) {
+            id conf = ((id (*)(id, SEL))objc_msgSend)(accountClass, confSel);
+            SEL setDomain = NSSelectorFromString(@"setDomain:");
+            if (conf && [conf respondsToSelector:setDomain]) {
+                ((void (*)(id, SEL, NSString *))objc_msgSend)(conf, setDomain, @"api-normal.doubao.com");
+            }
+        }
+    }
+    Class networkClass = NSClassFromString(@"TTNetworkManagerChromium");
+    if (networkClass) {
+        SEL shareSel = NSSelectorFromString(@"shareInstance");
+        if ([networkClass respondsToSelector:shareSel]) {
+            id network = ((id (*)(id, SEL))objc_msgSend)(networkClass, shareSel);
+            SEL startSel = NSSelectorFromString(@"start");
+            if (network && [network respondsToSelector:startSel]) {
+                ((void (*)(id, SEL))objc_msgSend)(network, startSel);
+            }
+        }
+    }
     Class cls = NSClassFromString(@"TTAccount");
     SEL sel = NSSelectorFromString(@"sendSMSCodeWithPhoneToLogin:completion:");
     if (!cls || ![cls respondsToSelector:sel]) {
