@@ -151,17 +151,69 @@ static UIViewController *TopViewController(void) {
     self.sending = YES;
     self.sendButton.enabled = NO;
     Class accountClass = NSClassFromString(@"TTAccount");
+    Class setupManagerClass = NSClassFromString(@"_TtC14FlowAccountSDK24FlowAccountConfigManager");
+    Class setupClass = NSClassFromString(@"TTAccountSDKSetup");
+    id accountConfig = nil;
+    id setupManager = nil;
     if (accountClass) {
         SEL confSel = NSSelectorFromString(@"accountConf");
         if ([accountClass respondsToSelector:confSel]) {
-            id conf = ((id (*)(id, SEL))objc_msgSend)(accountClass, confSel);
+            accountConfig = ((id (*)(id, SEL))objc_msgSend)(accountClass, confSel);
+        }
+        if (setupManagerClass) {
+            id allocated = ((id (*)(id, SEL))objc_msgSend)(setupManagerClass, NSSelectorFromString(@"alloc"));
+            if (allocated) {
+                setupManager = ((id (*)(id, SEL))objc_msgSend)(allocated, NSSelectorFromString(@"init"));
+            }
+        }
+        if (accountConfig && setupManager) {
+            SEL setSetupConfig = NSSelectorFromString(@"setSetupConfig:");
+            if ([accountConfig respondsToSelector:setSetupConfig]) {
+                ((void (*)(id, SEL, id))objc_msgSend)(accountConfig, setSetupConfig, setupManager);
+            }
+            SEL businessSel = NSSelectorFromString(@"bussinessDomain");
+            NSString *businessDomain = nil;
+            if ([setupManager respondsToSelector:businessSel]) {
+                businessDomain = ((id (*)(id, SEL))objc_msgSend)(setupManager, businessSel);
+            }
+            if (businessDomain.length) {
+                SEL setDomain = NSSelectorFromString(@"setDomain:");
+                if ([accountConfig respondsToSelector:setDomain]) {
+                    ((void (*)(id, SEL, NSString *))objc_msgSend)(accountConfig, setDomain, businessDomain);
+                }
+            }
+            SEL requiredParamsSel = NSSelectorFromString(@"appRequiredParams");
+            NSDictionary *requiredParams = nil;
+            if ([setupManager respondsToSelector:requiredParamsSel]) {
+                requiredParams = ((id (*)(id, SEL))objc_msgSend)(setupManager, requiredParamsSel);
+            }
+            SEL configAddParams = NSSelectorFromString(@"addExtraNetworkParams:");
+            if (requiredParams.count && [accountConfig respondsToSelector:configAddParams]) {
+                ((void (*)(id, SEL, id))objc_msgSend)(accountConfig, configAddParams, requiredParams);
+            }
+        }
+        if (accountConfig) {
+            NSString *domain = @"api-normal.doubao.com";
+            if (setupManager) {
+                SEL businessSel = NSSelectorFromString(@"bussinessDomain");
+                if ([setupManager respondsToSelector:businessSel]) {
+                    NSString *businessDomain = ((id (*)(id, SEL))objc_msgSend)(setupManager, businessSel);
+                    if (businessDomain.length) domain = businessDomain;
+                }
+            }
             SEL setDomain = NSSelectorFromString(@"setDomain:");
-            if (conf && [conf respondsToSelector:setDomain]) {
-                ((void (*)(id, SEL, NSString *))objc_msgSend)(conf, setDomain, @"api-normal.doubao.com");
+            if ([accountConfig respondsToSelector:setDomain]) {
+                ((void (*)(id, SEL, NSString *))objc_msgSend)(accountConfig, setDomain, domain);
             }
             SEL setLoginPaths = NSSelectorFromString(@"setConfigLoginPaths:");
-            if (conf && [conf respondsToSelector:setLoginPaths]) {
-                ((void (*)(id, SEL, id))objc_msgSend)(conf, setLoginPaths, @[@"/passport/auth/validate_mobile_login/"]);
+            if ([accountConfig respondsToSelector:setLoginPaths]) {
+                ((void (*)(id, SEL, id))objc_msgSend)(accountConfig, setLoginPaths, @[@"/passport/auth/validate_mobile_login/"]);
+            }
+        }
+        if (setupClass && accountConfig) {
+            SEL startWithConfig = NSSelectorFromString(@"startWithConfig:");
+            if ([setupClass respondsToSelector:startWithConfig]) {
+                ((void (*)(id, SEL, id))objc_msgSend)(setupClass, startWithConfig, accountConfig);
             }
         }
         SEL addParams = NSSelectorFromString(@"addExtraNetworkParams:");
