@@ -3,6 +3,7 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <WebKit/WebKit.h>
+#import <stdlib.h>
 
 static BOOL gPresenting = NO;
 static void (*gOriginalOpenURL3)(id, SEL, NSURL *, NSDictionary *, void (^)(BOOL));
@@ -257,6 +258,11 @@ static void InstallSwizzles(void) {
         method_setImplementation(m1, (IMP)SwizzledOpenURL);
     }
     NSLog(@"[GraceLoginUI] swizzles installed");
+    if (getenv("GRACE_AUTO_LOGIN")) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            PresentLogin();
+        });
+    }
 }
 
 __attribute__((constructor)) static void GraceLoginUIInit(void) {
