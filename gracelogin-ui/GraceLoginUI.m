@@ -167,10 +167,6 @@ static UIViewController *TopViewController(void) {
             }
         }
         if (accountConfig && setupManager) {
-            SEL setSetupConfig = NSSelectorFromString(@"setSetupConfig:");
-            if ([accountConfig respondsToSelector:setSetupConfig]) {
-                ((void (*)(id, SEL, id))objc_msgSend)(accountConfig, setSetupConfig, setupManager);
-            }
             SEL businessSel = NSSelectorFromString(@"bussinessDomain");
             NSString *businessDomain = nil;
             if ([setupManager respondsToSelector:businessSel]) {
@@ -181,15 +177,6 @@ static UIViewController *TopViewController(void) {
                 if ([accountConfig respondsToSelector:setDomain]) {
                     ((void (*)(id, SEL, NSString *))objc_msgSend)(accountConfig, setDomain, businessDomain);
                 }
-            }
-            SEL requiredParamsSel = NSSelectorFromString(@"appRequiredParams");
-            NSDictionary *requiredParams = nil;
-            if ([setupManager respondsToSelector:requiredParamsSel]) {
-                requiredParams = ((id (*)(id, SEL))objc_msgSend)(setupManager, requiredParamsSel);
-            }
-            SEL configAddParams = NSSelectorFromString(@"addExtraNetworkParams:");
-            if (requiredParams.count && [accountConfig respondsToSelector:configAddParams]) {
-                ((void (*)(id, SEL, id))objc_msgSend)(accountConfig, configAddParams, requiredParams);
             }
         }
         if (accountConfig) {
@@ -209,11 +196,15 @@ static UIViewController *TopViewController(void) {
             if ([accountConfig respondsToSelector:setLoginPaths]) {
                 ((void (*)(id, SEL, id))objc_msgSend)(accountConfig, setLoginPaths, @[@"/passport/auth/validate_mobile_login/"]);
             }
+            SEL disableTuring = NSSelectorFromString(@"setDisableBDTuringInterface:");
+            if ([accountConfig respondsToSelector:disableTuring]) {
+                ((void (*)(id, SEL, BOOL))objc_msgSend)(accountConfig, disableTuring, YES);
+            }
         }
-        if (setupClass && accountConfig) {
+        if (setupClass && setupManager) {
             SEL startWithConfig = NSSelectorFromString(@"startWithConfig:");
             if ([setupClass respondsToSelector:startWithConfig]) {
-                ((void (*)(id, SEL, id))objc_msgSend)(setupClass, startWithConfig, accountConfig);
+                ((void (*)(id, SEL, id))objc_msgSend)(setupClass, startWithConfig, setupManager);
             }
         }
         SEL addParams = NSSelectorFromString(@"addExtraNetworkParams:");
