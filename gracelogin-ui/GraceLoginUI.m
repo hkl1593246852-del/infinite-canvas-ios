@@ -74,6 +74,7 @@ static UIViewController *TopViewController(void) {
 @property(nonatomic, strong) UIButton *sendButton;
 @property(nonatomic, strong) UIButton *loginButton;
 @property(nonatomic, strong) UILabel *statusLabel;
+@property(nonatomic, assign) BOOL sending;
 @end
 
 @implementation GraceLoginViewController
@@ -146,6 +147,9 @@ static UIViewController *TopViewController(void) {
         [self setStatus:@"请输入手机号" color:UIColor.systemRedColor];
         return;
     }
+    if (self.sending) return;
+    self.sending = YES;
+    self.sendButton.enabled = NO;
     Class accountClass = NSClassFromString(@"TTAccount");
     if (accountClass) {
         SEL confSel = NSSelectorFromString(@"accountConf");
@@ -171,13 +175,22 @@ static UIViewController *TopViewController(void) {
     Class cls = NSClassFromString(@"TTAccount");
     SEL sel = NSSelectorFromString(@"sendSMSCodeWithPhoneToLogin:completion:");
     if (!cls || ![cls respondsToSelector:sel]) {
+        self.sending = NO;
+        self.sendButton.enabled = YES;
         [self setStatus:@"TTAccount sendSMSCode selector missing" color:UIColor.systemRedColor];
         return;
     }
     [self setStatus:@"发送中..." color:UIColor.secondaryLabelColor];
     void (^done)(id, id) = ^(id a, id b) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            [self setStatus:@"验证码已请求，等待短信" color:UIColor.systemGreenColor];
+            self.sending = NO;
+            self.sendButton.enabled = YES;
+            if (b) {
+                NSString *message = [b isKindOfClass:NSError.class] ? [b localizedDescription] : [b description];
+                [self setStatus:[NSString stringWithFormat:@"发送结果：%@", message] color:UIColor.systemRedColor];
+            } else {
+                [self setStatus:@"验证码已请求，等待短信" color:UIColor.systemGreenColor];
+            }
         });
     };
     ((id (*)(id, SEL, id, id))objc_msgSend)(cls, sel, phone, done);
