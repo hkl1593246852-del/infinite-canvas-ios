@@ -159,6 +159,19 @@ static UIViewController *TopViewController(void) {
             if (conf && [conf respondsToSelector:setDomain]) {
                 ((void (*)(id, SEL, NSString *))objc_msgSend)(conf, setDomain, @"api-normal.doubao.com");
             }
+            SEL setLoginPaths = NSSelectorFromString(@"setConfigLoginPaths:");
+            if (conf && [conf respondsToSelector:setLoginPaths]) {
+                ((void (*)(id, SEL, id))objc_msgSend)(conf, setLoginPaths, @[@"/passport/auth/validate_mobile_login/"]);
+            }
+        }
+        SEL addParams = NSSelectorFromString(@"addExtraNetworkParams:");
+        if ([accountClass respondsToSelector:addParams]) {
+            NSDictionary *params = @{
+                @"aid": @482431,
+                @"device_id": @"1650790209460824",
+                @"install_id": @"1650790209464920",
+            };
+            ((void (*)(id, SEL, id))objc_msgSend)(accountClass, addParams, params);
         }
     }
     Class networkClass = NSClassFromString(@"TTNetworkManagerChromium");
