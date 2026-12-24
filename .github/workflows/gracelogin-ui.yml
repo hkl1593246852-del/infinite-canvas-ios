@@ -8,9 +8,6 @@ on:
       - "gracelogin-ui/**"
       - ".github/workflows/gracelogin-ui.yml"
 
-concurrency:
-  group: gracelogin-ui-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   build:
