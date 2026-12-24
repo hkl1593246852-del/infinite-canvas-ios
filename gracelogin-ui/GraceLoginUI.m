@@ -72,6 +72,92 @@ static UIViewController *TopViewController(void) {
 static id gFlowAccountManager = nil;
 static BOOL gFlowSDKReady = NO;
 
+// The account configuration asks these blocks for the host app's parameters
+// while FlowAccountConfigManager is constructed. Install them before the
+// official FlowAccount setup chain runs.
+static void InstallAccountConfigurationHandlers(void) {
+    Class accountClass = NSClassFromString(@"TTAccount");
+    SEL confSel = NSSelectorFromString(@"accountConf");
+    if (!accountClass || ![accountClass respondsToSelector:confSel]) return;
+    id conf = ((id (*)(id, SEL))objc_msgSend)(accountClass, confSel);
+    if (!conf) return;
+    NSDictionary *(^appHandler)(void) = ^NSDictionary *(void) {
+        return @{
+            @"aid": @"482431",
+            @"device_id": @"1650790209460824",
+            @"install_id": @"1650790209464920",
+        };
+    };
+    NSDictionary *(^networkHandler)(void) = ^NSDictionary *(void) {
+        return @{
+            @"ac": @"WIFI",
+            @"aid": @"482431",
+            @"app_language": @"zh",
+            @"app_name": @"nova_ai",
+            @"app_version": @"16.2.0",
+            @"app_version_in_dbact_sdk": @"16.2.0.41",
+            @"build_number": @"16020041",
+            @"channel": @"App Store",
+            @"device_brand": @"iPhone",
+            @"device_id": @"1650790209460824",
+            @"device_platform": @"iphone",
+            @"device_type": @"iPhone14,3",
+            @"disable_dynamic_renewal": @"0",
+            @"doubao_account_sdk_version": @"0.0.2",
+            @"doubao_device_brand": @"iPhone",
+            @"doubao_device_platform": @"iphone",
+            @"doubao_device_type": @"iPhone14,3",
+            @"doubao_os_version": @"27.0.1",
+            @"doubao_update_version_code": @"16020041",
+            @"dora_status": @"0",
+            @"enterprise_mode": @"0",
+            @"flow_app_variant": @"doubao",
+            @"flow_build_branch": @"release/261207",
+            @"flow_build_job_id": @"1012012015",
+            @"flow_git_commit_id": @"b8a278543280955fb12b773765c3452181eb9171",
+            @"flow_process_id": [NSString stringWithFormat:@"%d", NSProcessInfo.processInfo.processIdentifier],
+            @"flow_process_name": @"Grace",
+            @"iid": @"1650790209464920",
+            @"install_id": @"1650790209464920",
+            @"is_dora_user": @"0",
+            @"is_from_ttaccountsdk": @"1",
+            @"is_new_user": @"0",
+            @"language": @"zh",
+            @"mcc_mnc": @"6553565535",
+            @"multi_login": @"1",
+            @"openudid": @"",
+            @"os_type": @"5",
+            @"os_version": @"27.0.1",
+            @"passport-sdk-version": @"5.19.0",
+            @"passport_support_flow": @"flow_ban,verify",
+            @"pkg_type": @"release_version",
+            @"region": @"CN",
+            @"resolution": @"1284*2778",
+            @"screen_height": @"926.0",
+            @"screen_width": @"428.0",
+            @"sim_region": @"",
+            @"system_language_detail": @"zh-CN",
+            @"terminal_type": @"4",
+            @"tz_name": @"Asia/Shanghai",
+            @"uid": @"",
+            @"update_version_code": @"16020041",
+            @"use-olympus-account": @"1",
+            @"use_new_token_expire_rule": @"1",
+            @"user_is_login": @"0",
+            @"version_code": @"16.2.0",
+            @"version_name": @"16.2.0",
+        };
+    };
+    SEL appSel = NSSelectorFromString(@"setAppRequiredParamsHandler:");
+    SEL netSel = NSSelectorFromString(@"setNetworkParamsHandler:");
+    if ([conf respondsToSelector:appSel]) {
+        ((void (*)(id, SEL, id))objc_msgSend)(conf, appSel, [appHandler copy]);
+    }
+    if ([conf respondsToSelector:netSel]) {
+        ((void (*)(id, SEL, id))objc_msgSend)(conf, netSel, [networkHandler copy]);
+    }
+}
+
 // Swift methods keep self in x20. The official FlowAccount startup path calls
 // these methods on the singleton TTAccountManager before the UI is shown.
 __attribute__((naked)) static void GraceCallSwiftSelf(void *value, void *function) {
@@ -96,6 +182,7 @@ static BOOL PrepareEmbeddedFlowSDK(void) {
     Dl_info imageInfo;
     if (!dladdr((__bridge void *)managerClass, &imageInfo) || !imageInfo.dli_fbase) return NO;
     uintptr_t base = (uintptr_t)imageInfo.dli_fbase;
+    InstallAccountConfigurationHandlers();
     void **slot = (void **)(base + 0x22fd6ec0);
     id manager = (__bridge id)(*slot);
     if (!manager) {
