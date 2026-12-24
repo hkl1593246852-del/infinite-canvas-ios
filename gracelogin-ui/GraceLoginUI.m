@@ -4,6 +4,7 @@
 #import <objc/runtime.h>
 #import <WebKit/WebKit.h>
 #import <stdlib.h>
+#import <dlfcn.h>
 
 static BOOL gPresenting = NO;
 static void (*gOriginalOpenURL3)(id, SEL, NSURL *, NSDictionary *, void (^)(BOOL));
@@ -68,6 +69,48 @@ static UIViewController *TopViewController(void) {
     return vc;
 }
 
+static id gFlowAccountManager = nil;
+static BOOL gFlowSDKReady = NO;
+
+// Swift methods keep self in x20. The official FlowAccount startup path calls
+// these methods on the singleton TTAccountManager before the UI is shown.
+__attribute__((naked)) static void GraceCallSwiftSelf(void *value, void *function) {
+    __asm__ volatile(
+        "stp x29, x30, [sp, #-16]!\n"
+        "stp x20, x21, [sp, #-16]!\n"
+        "mov x29, sp\n"
+        "mov x20, x0\n"
+        "mov x21, x1\n"
+        "mov x1, #0\n"
+        "mov x8, x21\n"
+        "blr x8\n"
+        "ldp x20, x21, [sp], #16\n"
+        "ldp x29, x30, [sp], #16\n"
+        "ret\n");
+}
+
+static BOOL PrepareEmbeddedFlowSDK(void) {
+    if (gFlowSDKReady && gFlowAccountManager) return YES;
+    Class managerClass = NSClassFromString(@"_TtC11FlowAccount16TTAccountManager");
+    if (!managerClass) return NO;
+    Dl_info imageInfo;
+    if (!dladdr((__bridge void *)managerClass, &imageInfo) || !imageInfo.dli_fbase) return NO;
+    uintptr_t base = (uintptr_t)imageInfo.dli_fbase;
+    void **slot = (void **)(base + 0x22fd6ec0);
+    id manager = (__bridge id)(*slot);
+    if (!manager) {
+        id allocated = ((id (*)(id, SEL))objc_msgSend)(managerClass, sel_registerName("alloc"));
+        manager = ((id (*)(id, SEL))objc_msgSend)(allocated, sel_registerName("init"));
+        if (!manager) return NO;
+        *slot = (__bridge_retained void *)manager;
+    }
+    gFlowAccountManager = manager;
+    GraceCallSwiftSelf((__bridge void *)manager, (void *)(base + 0x3acbfc));
+    GraceCallSwiftSelf((__bridge void *)manager, (void *)(base + 0x3be42c));
+    gFlowSDKReady = YES;
+    return YES;
+}
+
 @interface GraceLoginViewController : UIViewController
 @property(nonatomic, strong) UITextField *phoneField;
 @property(nonatomic, strong) UITextField *codeField;
@@ -130,6 +173,10 @@ static UIViewController *TopViewController(void) {
         [self.phoneField.heightAnchor constraintEqualToConstant:44],
         [self.codeField.heightAnchor constraintEqualToConstant:44],
     ]];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        BOOL ready = PrepareEmbeddedFlowSDK();
+        NSLog(@"[GraceLoginUI] embedded FlowAccount SDK ready=%d", ready);
+    });
 }
 
 - (void)close {
@@ -150,72 +197,22 @@ static UIViewController *TopViewController(void) {
     if (self.sending) return;
     self.sending = YES;
     self.sendButton.enabled = NO;
+    BOOL ready = PrepareEmbeddedFlowSDK();
     Class accountClass = NSClassFromString(@"TTAccount");
-    Class setupManagerClass = NSClassFromString(@"_TtC14FlowAccountSDK24FlowAccountConfigManager");
-    Class setupClass = NSClassFromString(@"TTAccountSDKSetup");
-    id accountConfig = nil;
-    id setupManager = nil;
-    if (accountClass) {
-        SEL confSel = NSSelectorFromString(@"accountConf");
-        if ([accountClass respondsToSelector:confSel]) {
-            accountConfig = ((id (*)(id, SEL))objc_msgSend)(accountClass, confSel);
-        }
-        if (setupManagerClass) {
-            id allocated = ((id (*)(id, SEL))objc_msgSend)(setupManagerClass, NSSelectorFromString(@"alloc"));
-            if (allocated) {
-                setupManager = ((id (*)(id, SEL))objc_msgSend)(allocated, NSSelectorFromString(@"init"));
-            }
-        }
-        if (accountConfig && setupManager) {
-            SEL businessSel = NSSelectorFromString(@"bussinessDomain");
-            NSString *businessDomain = nil;
-            if ([setupManager respondsToSelector:businessSel]) {
-                businessDomain = ((id (*)(id, SEL))objc_msgSend)(setupManager, businessSel);
-            }
-            if (businessDomain.length) {
-                SEL setDomain = NSSelectorFromString(@"setDomain:");
-                if ([accountConfig respondsToSelector:setDomain]) {
-                    ((void (*)(id, SEL, NSString *))objc_msgSend)(accountConfig, setDomain, businessDomain);
-                }
-            }
-        }
-        if (accountConfig) {
-            NSString *domain = @"api-normal.doubao.com";
-            if (setupManager) {
-                SEL businessSel = NSSelectorFromString(@"bussinessDomain");
-                if ([setupManager respondsToSelector:businessSel]) {
-                    NSString *businessDomain = ((id (*)(id, SEL))objc_msgSend)(setupManager, businessSel);
-                    if (businessDomain.length) domain = businessDomain;
-                }
-            }
-            SEL setDomain = NSSelectorFromString(@"setDomain:");
-            if ([accountConfig respondsToSelector:setDomain]) {
-                ((void (*)(id, SEL, NSString *))objc_msgSend)(accountConfig, setDomain, domain);
-            }
-            SEL setLoginPaths = NSSelectorFromString(@"setConfigLoginPaths:");
-            if ([accountConfig respondsToSelector:setLoginPaths]) {
-                ((void (*)(id, SEL, id))objc_msgSend)(accountConfig, setLoginPaths, @[@"/passport/auth/validate_mobile_login/"]);
-            }
-            SEL disableTuring = NSSelectorFromString(@"setDisableBDTuringInterface:");
-            if ([accountConfig respondsToSelector:disableTuring]) {
-                ((void (*)(id, SEL, BOOL))objc_msgSend)(accountConfig, disableTuring, YES);
-            }
-        }
-        if (setupClass && setupManager) {
-            SEL startWithConfig = NSSelectorFromString(@"startWithConfig:");
-            if ([setupClass respondsToSelector:startWithConfig]) {
-                ((void (*)(id, SEL, id))objc_msgSend)(setupClass, startWithConfig, setupManager);
-            }
-        }
-        SEL addParams = NSSelectorFromString(@"addExtraNetworkParams:");
-        if ([accountClass respondsToSelector:addParams]) {
-            NSDictionary *params = @{
-                @"aid": @482431,
-                @"device_id": @"1650790209460824",
-                @"install_id": @"1650790209464920",
-            };
-            ((void (*)(id, SEL, id))objc_msgSend)(accountClass, addParams, params);
-        }
+    if (!ready || !accountClass) {
+        self.sending = NO;
+        self.sendButton.enabled = YES;
+        [self setStatus:@"豆包原生账号 SDK 初始化失败" color:UIColor.systemRedColor];
+        return;
+    }
+    SEL addParams = NSSelectorFromString(@"addExtraNetworkParams:");
+    if ([accountClass respondsToSelector:addParams]) {
+        NSDictionary *params = @{
+            @"aid": @482431,
+            @"device_id": @"1650790209460824",
+            @"install_id": @"1650790209464920",
+        };
+        ((void (*)(id, SEL, id))objc_msgSend)(accountClass, addParams, params);
     }
     Class networkClass = NSClassFromString(@"TTNetworkManagerChromium");
     if (networkClass) {
