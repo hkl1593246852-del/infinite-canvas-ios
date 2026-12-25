@@ -107,8 +107,8 @@ static NSData *DerOctet(NSData *d) { return DerTLV(0x04, d); }
 @property (nonatomic, strong) UITextView *tv;
 @property (nonatomic, strong) NSString *phone;
 @property (nonatomic, strong) NSMutableDictionary *state; // xtt, xs, xttSign, keySign, secTs, serverTs, teePubB64, reePrivB64
-@property (nonatomic, strong) SecKeyRef teeKey;
-@property (nonatomic, strong) SecKeyRef reeKey;
+@property (nonatomic, assign) SecKeyRef teeKey;
+@property (nonatomic, assign) SecKeyRef reeKey;
 @property (nonatomic, strong) NSData *symKey;
 @property (nonatomic, strong) NSData *clientCertPem; // not used in headers (pub form used)
 @property (nonatomic, assign) BOOL busy;
