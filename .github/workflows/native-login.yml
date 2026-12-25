@@ -1,0 +1,28 @@
+name: Build Native Login Test App
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build unsigned IPA
+        run: |
+          set -euo pipefail
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          mkdir -p Payload/NativeLogin.app
+          xcrun clang -target arm64-apple-ios15.0 -isysroot "$SDK" \
+            -fobjc-arc -fblocks -O2 \
+            -framework Foundation -framework UIKit -framework Security \
+            -o Payload/NativeLogin.app/NativeLogin native-login/NativeLoginApp.m
+          cp native-login/Info.plist Payload/NativeLogin.app/Info.plist
+          /usr/libexec/PlistBuddy -c "Add :CFBundleExecutable string NativeLogin" Payload/NativeLogin.app/Info.plist || true
+          zip -qry NativeLogin-unsigned.ipa Payload
+          ls -la NativeLogin-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NativeLogin-unsigned-ipa
+          path: NativeLogin-unsigned.ipa
