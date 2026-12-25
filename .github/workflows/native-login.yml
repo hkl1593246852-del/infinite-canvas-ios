@@ -16,7 +16,7 @@ jobs:
           mkdir -p Payload/NativeLogin.app
           xcrun clang -target arm64-apple-ios15.0 -isysroot "$SDK" \
             -fobjc-arc -fblocks -O2 \
-            -framework Foundation -framework UIKit -framework Security \
+            -framework Foundation -framework UIKit -framework Security -framework CoreGraphics \
             -o Payload/NativeLogin.app/NativeLogin native-login/NativeLoginApp.m
           cp native-login/Info.plist Payload/NativeLogin.app/Info.plist
           /usr/libexec/PlistBuddy -c "Add :CFBundleExecutable string NativeLogin" Payload/NativeLogin.app/Info.plist || true
